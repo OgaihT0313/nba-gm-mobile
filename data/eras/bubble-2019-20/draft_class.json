@@ -1,0 +1,305 @@
+{
+  "draftYear": "2020",
+  "picks": [
+    {
+      "overallPick": 1,
+      "playerId": "anthony_edwards",
+      "playerName": "Anthony Edwards"
+    },
+    {
+      "overallPick": 2,
+      "playerId": "james_wiseman",
+      "playerName": "James Wiseman"
+    },
+    {
+      "overallPick": 3,
+      "playerId": "lamelo_ball",
+      "playerName": "LaMelo Ball"
+    },
+    {
+      "overallPick": 4,
+      "playerId": "patrick_williams",
+      "playerName": "Patrick Williams"
+    },
+    {
+      "overallPick": 5,
+      "playerId": "isaac_okoro",
+      "playerName": "Isaac Okoro"
+    },
+    {
+      "overallPick": 6,
+      "playerId": "onyeka_okongwu",
+      "playerName": "Onyeka Okongwu"
+    },
+    {
+      "overallPick": 7,
+      "playerId": "killian_hayes",
+      "playerName": "Killian Hayes"
+    },
+    {
+      "overallPick": 8,
+      "playerId": "obi_toppin",
+      "playerName": "Obi Toppin"
+    },
+    {
+      "overallPick": 9,
+      "playerId": "deni_avdija",
+      "playerName": "Deni Avdija"
+    },
+    {
+      "overallPick": 10,
+      "playerId": "jalen_smith",
+      "playerName": "Jalen Smith"
+    },
+    {
+      "overallPick": 11,
+      "playerId": "devin_vassell",
+      "playerName": "Devin Vassell"
+    },
+    {
+      "overallPick": 12,
+      "playerId": "tyrese_haliburton",
+      "playerName": "Tyrese Haliburton"
+    },
+    {
+      "overallPick": 13,
+      "playerId": "kira_lewis_jr",
+      "playerName": "Kira Lewis Jr."
+    },
+    {
+      "overallPick": 14,
+      "playerId": "aaron_nesmith",
+      "playerName": "Aaron Nesmith"
+    },
+    {
+      "overallPick": 15,
+      "playerId": "cole_anthony",
+      "playerName": "Cole Anthony"
+    },
+    {
+      "overallPick": 16,
+      "playerId": "isaiah_stewart",
+      "playerName": "Isaiah Stewart"
+    },
+    {
+      "overallPick": 17,
+      "playerId": "aleksej_pokusevski",
+      "playerName": "Aleksej Pokusevski"
+    },
+    {
+      "overallPick": 18,
+      "playerId": "josh_green",
+      "playerName": "Josh Green"
+    },
+    {
+      "overallPick": 19,
+      "playerId": "saddiq_bey",
+      "playerName": "Saddiq Bey"
+    },
+    {
+      "overallPick": 20,
+      "playerId": "precious_achiuwa",
+      "playerName": "Precious Achiuwa"
+    },
+    {
+      "overallPick": 21,
+      "playerId": "tyrese_maxey",
+      "playerName": "Tyrese Maxey"
+    },
+    {
+      "overallPick": 22,
+      "playerId": "zeke_nnaji",
+      "playerName": "Zeke Nnaji"
+    },
+    {
+      "overallPick": 23,
+      "playerId": "leandro_bolmaro",
+      "playerName": "Leandro Bolmaro"
+    },
+    {
+      "overallPick": 24,
+      "playerId": "r_j_hampton",
+      "playerName": "R.J. Hampton"
+    },
+    {
+      "overallPick": 25,
+      "playerId": "immanuel_quickley",
+      "playerName": "Immanuel Quickley"
+    },
+    {
+      "overallPick": 26,
+      "playerId": "payton_pritchard",
+      "playerName": "Payton Pritchard"
+    },
+    {
+      "overallPick": 27,
+      "playerId": "udoka_azubuike",
+      "playerName": "Udoka Azubuike"
+    },
+    {
+      "overallPick": 28,
+      "playerId": "jaden_mcdaniels",
+      "playerName": "Jaden McDaniels"
+    },
+    {
+      "overallPick": 29,
+      "playerId": "malachi_flynn",
+      "playerName": "Malachi Flynn"
+    },
+    {
+      "overallPick": 30,
+      "playerId": "desmond_bane",
+      "playerName": "Desmond Bane"
+    },
+    {
+      "overallPick": 31,
+      "playerId": "tyrell_terry",
+      "playerName": "Tyrell Terry"
+    },
+    {
+      "overallPick": 32,
+      "playerId": "vernon_carey_jr",
+      "playerName": "Vernon Carey Jr."
+    },
+    {
+      "overallPick": 33,
+      "playerId": "daniel_oturu",
+      "playerName": "Daniel Oturu"
+    },
+    {
+      "overallPick": 34,
+      "playerId": "theo_maledon",
+      "playerName": "Theo Maledon"
+    },
+    {
+      "overallPick": 35,
+      "playerId": "xavier_tillman",
+      "playerName": "Xavier Tillman"
+    },
+    {
+      "overallPick": 36,
+      "playerId": "tyler_bey",
+      "playerName": "Tyler Bey"
+    },
+    {
+      "overallPick": 37,
+      "playerId": "vit_krejci",
+      "playerName": "Vít Krejčí"
+    },
+    {
+      "overallPick": 38,
+      "playerId": "saben_lee",
+      "playerName": "Saben Lee"
+    },
+    {
+      "overallPick": 39,
+      "playerId": "elijah_hughes",
+      "playerName": "Elijah Hughes"
+    },
+    {
+      "overallPick": 40,
+      "playerId": "robert_woodard_ii",
+      "playerName": "Robert Woodard II"
+    },
+    {
+      "overallPick": 41,
+      "playerId": "tre_jones",
+      "playerName": "Tre Jones"
+    },
+    {
+      "overallPick": 42,
+      "playerId": "nick_richards",
+      "playerName": "Nick Richards"
+    },
+    {
+      "overallPick": 43,
+      "playerId": "jahmi_us_ramsey",
+      "playerName": "Jahmi'us Ramsey"
+    },
+    {
+      "overallPick": 44,
+      "playerId": "marko_simonovic",
+      "playerName": "Marko Simonovic"
+    },
+    {
+      "overallPick": 45,
+      "playerId": "jordan_nwora",
+      "playerName": "Jordan Nwora"
+    },
+    {
+      "overallPick": 46,
+      "playerId": "cj_elleby",
+      "playerName": "CJ Elleby"
+    },
+    {
+      "overallPick": 47,
+      "playerId": "yam_madar",
+      "playerName": "Yam Madar"
+    },
+    {
+      "overallPick": 48,
+      "playerId": "nico_mannion",
+      "playerName": "Nico Mannion"
+    },
+    {
+      "overallPick": 49,
+      "playerId": "isaiah_joe",
+      "playerName": "Isaiah Joe"
+    },
+    {
+      "overallPick": 50,
+      "playerId": "skylar_mays",
+      "playerName": "Skylar Mays"
+    },
+    {
+      "overallPick": 51,
+      "playerId": "justinian_jessup",
+      "playerName": "Justinian Jessup"
+    },
+    {
+      "overallPick": 52,
+      "playerId": "kj_martin",
+      "playerName": "KJ Martin"
+    },
+    {
+      "overallPick": 53,
+      "playerId": "cassius_winston",
+      "playerName": "Cassius Winston"
+    },
+    {
+      "overallPick": 54,
+      "playerId": "cassius_stanley",
+      "playerName": "Cassius Stanley"
+    },
+    {
+      "overallPick": 55,
+      "playerId": "jay_scrubb",
+      "playerName": "Jay Scrubb"
+    },
+    {
+      "overallPick": 56,
+      "playerId": "grant_riller",
+      "playerName": "Grant Riller"
+    },
+    {
+      "overallPick": 57,
+      "playerId": "reggie_perry",
+      "playerName": "Reggie Perry"
+    },
+    {
+      "overallPick": 58,
+      "playerId": "paul_reed",
+      "playerName": "Paul Reed"
+    },
+    {
+      "overallPick": 59,
+      "playerId": "jalen_harris",
+      "playerName": "Jalen Harris"
+    },
+    {
+      "overallPick": 60,
+      "playerId": "sam_merrill",
+      "playerName": "Sam Merrill"
+    }
+  ]
+}

@@ -39,6 +39,11 @@ export const ERA_VISUALS: { [visualId: string]: EraVisual } = {
     accentSecondary: '#FFC72C', // Warriors gold
     floorTone: '#caa271', // matches Court3D's modern default (light maple) — this era already looks like "now"
   },
+  'modern-parity-era': {
+    accentPrimary: '#007AC1', // Thunder blue — caps the five-champion parity stretch
+    accentSecondary: '#00471B', // Bucks forest green — opens the stretch in 2020-21
+    floorTone: '#caa271', // modern light maple
+  },
 };
 
 export const getEraVisual = (visualId: string | undefined): EraVisual | undefined =>

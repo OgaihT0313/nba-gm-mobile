@@ -47,6 +47,7 @@ node scripts/build_photo_index.js
 | `nba_model.py` | Modelo Ridge + mapeamento por quantil calibrado contra os ratings validados de 2025-26 (`OVR` Spearman 0,969 / MAE 1,12; `OFF` r 0,976; `DEF` r 0,898; atributos r 0,82–0,98), com blend por minutos com a temporada anterior e priors de draft para calouros |
 | `nba_params.json` | Pesos e escala de OVR calibrados (gerados via `--calibrate`) |
 | `sync_live_league.py` | Orquestrador CLI que grava `data/players.json` e `data/teams.json` |
+| `build_era_nba.py` | Gera as eras modernas (`2020-21` a `2024-25`, item E5), classes de draft (`2020`–`2025`), `offseason_moves.json`, técnicos reais, `era_records.json` e fotos por temporada direto pela `nba_api` |
 
 ---
 

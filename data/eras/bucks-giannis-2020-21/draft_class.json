@@ -1,0 +1,305 @@
+{
+  "draftYear": "2021",
+  "picks": [
+    {
+      "overallPick": 1,
+      "playerId": "cade_cunningham",
+      "playerName": "Cade Cunningham"
+    },
+    {
+      "overallPick": 2,
+      "playerId": "jalen_green",
+      "playerName": "Jalen Green"
+    },
+    {
+      "overallPick": 3,
+      "playerId": "evan_mobley",
+      "playerName": "Evan Mobley"
+    },
+    {
+      "overallPick": 4,
+      "playerId": "scottie_barnes",
+      "playerName": "Scottie Barnes"
+    },
+    {
+      "overallPick": 5,
+      "playerId": "jalen_suggs",
+      "playerName": "Jalen Suggs"
+    },
+    {
+      "overallPick": 6,
+      "playerId": "josh_giddey",
+      "playerName": "Josh Giddey"
+    },
+    {
+      "overallPick": 7,
+      "playerId": "jonathan_kuminga",
+      "playerName": "Jonathan Kuminga"
+    },
+    {
+      "overallPick": 8,
+      "playerId": "franz_wagner",
+      "playerName": "Franz Wagner"
+    },
+    {
+      "overallPick": 9,
+      "playerId": "davion_mitchell",
+      "playerName": "Davion Mitchell"
+    },
+    {
+      "overallPick": 10,
+      "playerId": "ziaire_williams",
+      "playerName": "Ziaire Williams"
+    },
+    {
+      "overallPick": 11,
+      "playerId": "james_bouknight",
+      "playerName": "James Bouknight"
+    },
+    {
+      "overallPick": 12,
+      "playerId": "joshua_primo",
+      "playerName": "Joshua Primo"
+    },
+    {
+      "overallPick": 13,
+      "playerId": "chris_duarte",
+      "playerName": "Chris Duarte"
+    },
+    {
+      "overallPick": 14,
+      "playerId": "moses_moody",
+      "playerName": "Moses Moody"
+    },
+    {
+      "overallPick": 15,
+      "playerId": "corey_kispert",
+      "playerName": "Corey Kispert"
+    },
+    {
+      "overallPick": 16,
+      "playerId": "alperen_sengun",
+      "playerName": "Alperen Sengun"
+    },
+    {
+      "overallPick": 17,
+      "playerId": "trey_murphy_iii",
+      "playerName": "Trey Murphy III"
+    },
+    {
+      "overallPick": 18,
+      "playerId": "tre_mann",
+      "playerName": "Tre Mann"
+    },
+    {
+      "overallPick": 19,
+      "playerId": "kai_jones",
+      "playerName": "Kai Jones"
+    },
+    {
+      "overallPick": 20,
+      "playerId": "jalen_johnson",
+      "playerName": "Jalen Johnson"
+    },
+    {
+      "overallPick": 21,
+      "playerId": "keon_johnson",
+      "playerName": "Keon Johnson"
+    },
+    {
+      "overallPick": 22,
+      "playerId": "isaiah_jackson",
+      "playerName": "Isaiah Jackson"
+    },
+    {
+      "overallPick": 23,
+      "playerId": "usman_garuba",
+      "playerName": "Usman Garuba"
+    },
+    {
+      "overallPick": 24,
+      "playerId": "josh_christopher",
+      "playerName": "Josh Christopher"
+    },
+    {
+      "overallPick": 25,
+      "playerId": "quentin_grimes",
+      "playerName": "Quentin Grimes"
+    },
+    {
+      "overallPick": 26,
+      "playerId": "bones_hyland",
+      "playerName": "Bones Hyland"
+    },
+    {
+      "overallPick": 27,
+      "playerId": "cam_thomas",
+      "playerName": "Cam Thomas"
+    },
+    {
+      "overallPick": 28,
+      "playerId": "jaden_springer",
+      "playerName": "Jaden Springer"
+    },
+    {
+      "overallPick": 29,
+      "playerId": "day_ron_sharpe",
+      "playerName": "Day'Ron Sharpe"
+    },
+    {
+      "overallPick": 30,
+      "playerId": "santi_aldama",
+      "playerName": "Santi Aldama"
+    },
+    {
+      "overallPick": 31,
+      "playerId": "isaiah_todd",
+      "playerName": "Isaiah Todd"
+    },
+    {
+      "overallPick": 32,
+      "playerId": "jeremiah_robinson_earl",
+      "playerName": "Jeremiah Robinson-Earl"
+    },
+    {
+      "overallPick": 33,
+      "playerId": "jason_preston",
+      "playerName": "Jason Preston"
+    },
+    {
+      "overallPick": 34,
+      "playerId": "rokas_jokubaitis",
+      "playerName": "Rokas Jokubaitis"
+    },
+    {
+      "overallPick": 35,
+      "playerId": "herbert_jones",
+      "playerName": "Herbert Jones"
+    },
+    {
+      "overallPick": 36,
+      "playerId": "miles_mcbride",
+      "playerName": "Miles McBride"
+    },
+    {
+      "overallPick": 37,
+      "playerId": "jt_thor",
+      "playerName": "JT Thor"
+    },
+    {
+      "overallPick": 38,
+      "playerId": "ayo_dosunmu",
+      "playerName": "Ayo Dosunmu"
+    },
+    {
+      "overallPick": 39,
+      "playerId": "neemias_queta",
+      "playerName": "Neemias Queta"
+    },
+    {
+      "overallPick": 40,
+      "playerId": "jared_butler",
+      "playerName": "Jared Butler"
+    },
+    {
+      "overallPick": 41,
+      "playerId": "joe_wieskamp",
+      "playerName": "Joe Wieskamp"
+    },
+    {
+      "overallPick": 42,
+      "playerId": "isaiah_livers",
+      "playerName": "Isaiah Livers"
+    },
+    {
+      "overallPick": 43,
+      "playerId": "greg_brown_iii",
+      "playerName": "Greg Brown III"
+    },
+    {
+      "overallPick": 44,
+      "playerId": "kessler_edwards",
+      "playerName": "Kessler Edwards"
+    },
+    {
+      "overallPick": 45,
+      "playerId": "juhann_begarin",
+      "playerName": "Juhann Begarin"
+    },
+    {
+      "overallPick": 46,
+      "playerId": "dalano_banton",
+      "playerName": "Dalano Banton"
+    },
+    {
+      "overallPick": 47,
+      "playerId": "david_johnson",
+      "playerName": "David Johnson"
+    },
+    {
+      "overallPick": 48,
+      "playerId": "sharife_cooper",
+      "playerName": "Sharife Cooper"
+    },
+    {
+      "overallPick": 49,
+      "playerId": "marcus_zegarowski",
+      "playerName": "Marcus Zegarowski"
+    },
+    {
+      "overallPick": 50,
+      "playerId": "filip_petrusev",
+      "playerName": "Filip Petrusev"
+    },
+    {
+      "overallPick": 51,
+      "playerId": "brandon_boston",
+      "playerName": "Brandon Boston"
+    },
+    {
+      "overallPick": 52,
+      "playerId": "luka_garza",
+      "playerName": "Luka Garza"
+    },
+    {
+      "overallPick": 53,
+      "playerId": "charles_bassey",
+      "playerName": "Charles Bassey"
+    },
+    {
+      "overallPick": 54,
+      "playerId": "sandro_mamukelashvili",
+      "playerName": "Sandro Mamukelashvili"
+    },
+    {
+      "overallPick": 55,
+      "playerId": "aaron_wiggins",
+      "playerName": "Aaron Wiggins"
+    },
+    {
+      "overallPick": 56,
+      "playerId": "scottie_lewis",
+      "playerName": "Scottie Lewis"
+    },
+    {
+      "overallPick": 57,
+      "playerId": "balsa_koprivica",
+      "playerName": "Balsa Koprivica"
+    },
+    {
+      "overallPick": 58,
+      "playerId": "jericho_sims",
+      "playerName": "Jericho Sims"
+    },
+    {
+      "overallPick": 59,
+      "playerId": "raiquan_gray",
+      "playerName": "RaiQuan Gray"
+    },
+    {
+      "overallPick": 60,
+      "playerId": "georgios_kalaitzakis",
+      "playerName": "Georgios Kalaitzakis"
+    }
+  ]
+}

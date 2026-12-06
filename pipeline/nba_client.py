@@ -214,6 +214,42 @@ def fetch_nba_team_roster(nba_team_id: int, season: str, refresh: bool = False) 
     return data
 
 
+def fetch_draft_history(draft_year: int, refresh: bool = False) -> list[dict]:
+    """Fetch official NBA Draft picks (overall pick, person_id, player_name) for a draft year."""
+    key = f'nba_draft_{draft_year}'
+    cached = _read_cache(key, refresh)
+    if cached is not None:
+        return cached
+    from nba_api.stats.endpoints import drafthistory
+
+    def _call():
+        time.sleep(0.6)
+        res = drafthistory.DraftHistory(season_year_nullable=str(draft_year), timeout=30)
+        return _df_to_records(res.get_data_frames()[0])
+
+    data = _retry(_call, f'DraftHistory {draft_year}')
+    _write_cache(key, data)
+    return data
+
+
+def fetch_standings(season: str, refresh: bool = False) -> list[dict]:
+    """Fetch official regular-season standings (team wins/losses) for a season."""
+    key = f'nba_standings_{season}'
+    cached = _read_cache(key, refresh)
+    if cached is not None:
+        return cached
+    from nba_api.stats.endpoints import leaguestandingsv3
+
+    def _call():
+        time.sleep(0.6)
+        res = leaguestandingsv3.LeagueStandingsV3(season=season, timeout=30)
+        return _df_to_records(res.get_data_frames()[0])
+
+    data = _retry(_call, f'LeagueStandingsV3 {season}')
+    _write_cache(key, data)
+    return data
+
+
 # --- ESPN Public API -----------------------------------------------------------
 
 def fetch_espn_teams(refresh: bool = False) -> list[dict]:

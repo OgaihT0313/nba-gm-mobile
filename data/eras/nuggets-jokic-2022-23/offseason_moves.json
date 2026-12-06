@@ -1,0 +1,996 @@
+{
+  "fromSeason": "2022-23",
+  "toSeason": "2023-24",
+  "moves": [
+    {
+      "playerId": "john_collins",
+      "playerName": "John Collins",
+      "fromTeamId": "atl",
+      "toTeamId": "uta"
+    },
+    {
+      "playerId": "aaron_holiday",
+      "playerName": "Aaron Holiday",
+      "fromTeamId": "atl",
+      "toTeamId": "hou"
+    },
+    {
+      "playerId": "spencer_dinwiddie_203915",
+      "playerName": "Spencer Dinwiddie",
+      "fromTeamId": "bkn",
+      "toTeamId": "lal"
+    },
+    {
+      "playerId": "seth_curry",
+      "playerName": "Seth Curry",
+      "fromTeamId": "bkn",
+      "toTeamId": "cha"
+    },
+    {
+      "playerId": "royce_o_neale",
+      "playerName": "Royce O'Neale",
+      "fromTeamId": "bkn",
+      "toTeamId": "phx"
+    },
+    {
+      "playerId": "yuta_watanabe",
+      "playerName": "Yuta Watanabe",
+      "fromTeamId": "bkn",
+      "toTeamId": "mem"
+    },
+    {
+      "playerId": "patty_mills",
+      "playerName": "Patty Mills",
+      "fromTeamId": "bkn",
+      "toTeamId": "mia"
+    },
+    {
+      "playerId": "raiquan_gray",
+      "playerName": "RaiQuan Gray",
+      "fromTeamId": "bkn",
+      "toTeamId": "sas"
+    },
+    {
+      "playerId": "dru_smith",
+      "playerName": "Dru Smith",
+      "fromTeamId": "bkn",
+      "toTeamId": "mia"
+    },
+    {
+      "playerId": "david_duke_jr",
+      "playerName": "David Duke Jr.",
+      "fromTeamId": "bkn",
+      "toTeamId": "sas"
+    },
+    {
+      "playerId": "malcolm_brogdon",
+      "playerName": "Malcolm Brogdon",
+      "fromTeamId": "bos",
+      "toTeamId": "por"
+    },
+    {
+      "playerId": "marcus_smart",
+      "playerName": "Marcus Smart",
+      "fromTeamId": "bos",
+      "toTeamId": "mem"
+    },
+    {
+      "playerId": "mike_muscala",
+      "playerName": "Mike Muscala",
+      "fromTeamId": "bos",
+      "toTeamId": "okc"
+    },
+    {
+      "playerId": "grant_williams",
+      "playerName": "Grant Williams",
+      "fromTeamId": "bos",
+      "toTeamId": "cha"
+    },
+    {
+      "playerId": "justin_champagnie",
+      "playerName": "Justin Champagnie",
+      "fromTeamId": "bos",
+      "toTeamId": "was"
+    },
+    {
+      "playerId": "justin_jackson",
+      "playerName": "Justin Jackson",
+      "fromTeamId": "bos",
+      "toTeamId": "min"
+    },
+    {
+      "playerId": "terry_rozier",
+      "playerName": "Terry Rozier",
+      "fromTeamId": "cha",
+      "toTeamId": "mia"
+    },
+    {
+      "playerId": "kelly_oubre_jr",
+      "playerName": "Kelly Oubre Jr.",
+      "fromTeamId": "cha",
+      "toTeamId": "phi"
+    },
+    {
+      "playerId": "p_j_washington",
+      "playerName": "P.J. Washington",
+      "fromTeamId": "cha",
+      "toTeamId": "dal"
+    },
+    {
+      "playerId": "gordon_hayward",
+      "playerName": "Gordon Hayward",
+      "fromTeamId": "cha",
+      "toTeamId": "okc"
+    },
+    {
+      "playerId": "dennis_smith_jr",
+      "playerName": "Dennis Smith Jr.",
+      "fromTeamId": "cha",
+      "toTeamId": "bkn"
+    },
+    {
+      "playerId": "theo_maledon",
+      "playerName": "Theo Maledon",
+      "fromTeamId": "cha",
+      "toTeamId": "phx"
+    },
+    {
+      "playerId": "svi_mykhailiuk",
+      "playerName": "Svi Mykhailiuk",
+      "fromTeamId": "cha",
+      "toTeamId": "bos"
+    },
+    {
+      "playerId": "patrick_beverley",
+      "playerName": "Patrick Beverley",
+      "fromTeamId": "chi",
+      "toTeamId": "mil"
+    },
+    {
+      "playerId": "derrick_jones_jr",
+      "playerName": "Derrick Jones Jr.",
+      "fromTeamId": "chi",
+      "toTeamId": "dal"
+    },
+    {
+      "playerId": "cedi_osman",
+      "playerName": "Cedi Osman",
+      "fromTeamId": "cle",
+      "toTeamId": "sas"
+    },
+    {
+      "playerId": "lamar_stevens",
+      "playerName": "Lamar Stevens",
+      "fromTeamId": "cle",
+      "toTeamId": "mem"
+    },
+    {
+      "playerId": "dylan_windler",
+      "playerName": "Dylan Windler",
+      "fromTeamId": "cle",
+      "toTeamId": "atl"
+    },
+    {
+      "playerId": "mamadi_diakite",
+      "playerName": "Mamadi Diakite",
+      "fromTeamId": "cle",
+      "toTeamId": "nyk"
+    },
+    {
+      "playerId": "robin_lopez",
+      "playerName": "Robin Lopez",
+      "fromTeamId": "cle",
+      "toTeamId": "mil"
+    },
+    {
+      "playerId": "christian_wood",
+      "playerName": "Christian Wood",
+      "fromTeamId": "dal",
+      "toTeamId": "lal"
+    },
+    {
+      "playerId": "javale_mcgee",
+      "playerName": "JaVale McGee",
+      "fromTeamId": "dal",
+      "toTeamId": "sac"
+    },
+    {
+      "playerId": "reggie_bullock_jr",
+      "playerName": "Reggie Bullock Jr.",
+      "fromTeamId": "dal",
+      "toTeamId": "hou"
+    },
+    {
+      "playerId": "davis_bertans",
+      "playerName": "Davis Bertans",
+      "fromTeamId": "dal",
+      "toTeamId": "cha"
+    },
+    {
+      "playerId": "justin_holiday",
+      "playerName": "Justin Holiday",
+      "fromTeamId": "dal",
+      "toTeamId": "den"
+    },
+    {
+      "playerId": "bruce_brown",
+      "playerName": "Bruce Brown",
+      "fromTeamId": "den",
+      "toTeamId": "tor"
+    },
+    {
+      "playerId": "thomas_bryant",
+      "playerName": "Thomas Bryant",
+      "fromTeamId": "den",
+      "toTeamId": "mia"
+    },
+    {
+      "playerId": "jeff_green",
+      "playerName": "Jeff Green",
+      "fromTeamId": "den",
+      "toTeamId": "hou"
+    },
+    {
+      "playerId": "jack_white",
+      "playerName": "Jack White",
+      "fromTeamId": "den",
+      "toTeamId": "okc"
+    },
+    {
+      "playerId": "ish_smith",
+      "playerName": "Ish Smith",
+      "fromTeamId": "den",
+      "toTeamId": "cha"
+    },
+    {
+      "playerId": "bojan_bogdanovic",
+      "playerName": "Bojan Bogdanovic",
+      "fromTeamId": "det",
+      "toTeamId": "nyk"
+    },
+    {
+      "playerId": "alec_burks",
+      "playerName": "Alec Burks",
+      "fromTeamId": "det",
+      "toTeamId": "nyk"
+    },
+    {
+      "playerId": "hamidou_diallo",
+      "playerName": "Hamidou Diallo",
+      "fromTeamId": "det",
+      "toTeamId": "was"
+    },
+    {
+      "playerId": "marvin_bagley_iii",
+      "playerName": "Marvin Bagley III",
+      "fromTeamId": "det",
+      "toTeamId": "was"
+    },
+    {
+      "playerId": "cory_joseph",
+      "playerName": "Cory Joseph",
+      "fromTeamId": "det",
+      "toTeamId": "gsw"
+    },
+    {
+      "playerId": "braxton_key",
+      "playerName": "Braxton Key",
+      "fromTeamId": "det",
+      "toTeamId": "den"
+    },
+    {
+      "playerId": "eugene_omoruyi",
+      "playerName": "Eugene Omoruyi",
+      "fromTeamId": "det",
+      "toTeamId": "was"
+    },
+    {
+      "playerId": "jordan_poole",
+      "playerName": "Jordan Poole",
+      "fromTeamId": "gsw",
+      "toTeamId": "was"
+    },
+    {
+      "playerId": "donte_divincenzo",
+      "playerName": "Donte DiVincenzo",
+      "fromTeamId": "gsw",
+      "toTeamId": "nyk"
+    },
+    {
+      "playerId": "ty_jerome",
+      "playerName": "Ty Jerome",
+      "fromTeamId": "gsw",
+      "toTeamId": "cle"
+    },
+    {
+      "playerId": "patrick_baldwin_jr",
+      "playerName": "Patrick Baldwin Jr.",
+      "fromTeamId": "gsw",
+      "toTeamId": "was"
+    },
+    {
+      "playerId": "ryan_rollins",
+      "playerName": "Ryan Rollins",
+      "fromTeamId": "gsw",
+      "toTeamId": "mil"
+    },
+    {
+      "playerId": "kj_martin",
+      "playerName": "KJ Martin",
+      "fromTeamId": "hou",
+      "toTeamId": "phi"
+    },
+    {
+      "playerId": "usman_garuba",
+      "playerName": "Usman Garuba",
+      "fromTeamId": "hou",
+      "toTeamId": "gsw"
+    },
+    {
+      "playerId": "tyty_washington_jr",
+      "playerName": "TyTy Washington Jr.",
+      "fromTeamId": "hou",
+      "toTeamId": "mil"
+    },
+    {
+      "playerId": "daishen_nix",
+      "playerName": "Daishen Nix",
+      "fromTeamId": "hou",
+      "toTeamId": "min"
+    },
+    {
+      "playerId": "buddy_hield",
+      "playerName": "Buddy Hield",
+      "fromTeamId": "ind",
+      "toTeamId": "phi"
+    },
+    {
+      "playerId": "jordan_nwora",
+      "playerName": "Jordan Nwora",
+      "fromTeamId": "ind",
+      "toTeamId": "tor"
+    },
+    {
+      "playerId": "daniel_theis",
+      "playerName": "Daniel Theis",
+      "fromTeamId": "ind",
+      "toTeamId": "lac"
+    },
+    {
+      "playerId": "oshae_brissett",
+      "playerName": "Oshae Brissett",
+      "fromTeamId": "ind",
+      "toTeamId": "bos"
+    },
+    {
+      "playerId": "chris_duarte",
+      "playerName": "Chris Duarte",
+      "fromTeamId": "ind",
+      "toTeamId": "sac"
+    },
+    {
+      "playerId": "robert_covington",
+      "playerName": "Robert Covington",
+      "fromTeamId": "lac",
+      "toTeamId": "phi"
+    },
+    {
+      "playerId": "eric_gordon",
+      "playerName": "Eric Gordon",
+      "fromTeamId": "lac",
+      "toTeamId": "phx"
+    },
+    {
+      "playerId": "marcus_morris_sr",
+      "playerName": "Marcus Morris Sr.",
+      "fromTeamId": "lac",
+      "toTeamId": "cle"
+    },
+    {
+      "playerId": "nicolas_batum",
+      "playerName": "Nicolas Batum",
+      "fromTeamId": "lac",
+      "toTeamId": "phi"
+    },
+    {
+      "playerId": "moses_brown",
+      "playerName": "Moses Brown",
+      "fromTeamId": "lac",
+      "toTeamId": "por"
+    },
+    {
+      "playerId": "jason_preston",
+      "playerName": "Jason Preston",
+      "fromTeamId": "lac",
+      "toTeamId": "uta"
+    },
+    {
+      "playerId": "mo_bamba",
+      "playerName": "Mo Bamba",
+      "fromTeamId": "lal",
+      "toTeamId": "phi"
+    },
+    {
+      "playerId": "malik_beasley",
+      "playerName": "Malik Beasley",
+      "fromTeamId": "lal",
+      "toTeamId": "mil"
+    },
+    {
+      "playerId": "dennis_schroder",
+      "playerName": "Dennis Schröder",
+      "fromTeamId": "lal",
+      "toTeamId": "bkn"
+    },
+    {
+      "playerId": "lonnie_walker_iv",
+      "playerName": "Lonnie Walker IV",
+      "fromTeamId": "lal",
+      "toTeamId": "bkn"
+    },
+    {
+      "playerId": "troy_brown_jr",
+      "playerName": "Troy Brown Jr.",
+      "fromTeamId": "lal",
+      "toTeamId": "det"
+    },
+    {
+      "playerId": "wenyen_gabriel",
+      "playerName": "Wenyen Gabriel",
+      "fromTeamId": "lal",
+      "toTeamId": "bos"
+    },
+    {
+      "playerId": "scotty_pippen_jr",
+      "playerName": "Scotty Pippen Jr.",
+      "fromTeamId": "lal",
+      "toTeamId": "mem"
+    },
+    {
+      "playerId": "cole_swider",
+      "playerName": "Cole Swider",
+      "fromTeamId": "lal",
+      "toTeamId": "mia"
+    },
+    {
+      "playerId": "tyus_jones",
+      "playerName": "Tyus Jones",
+      "fromTeamId": "mem",
+      "toTeamId": "was"
+    },
+    {
+      "playerId": "xavier_tillman",
+      "playerName": "Xavier Tillman",
+      "fromTeamId": "mem",
+      "toTeamId": "bos"
+    },
+    {
+      "playerId": "dillon_brooks",
+      "playerName": "Dillon Brooks",
+      "fromTeamId": "mem",
+      "toTeamId": "hou"
+    },
+    {
+      "playerId": "kenneth_lofton_jr",
+      "playerName": "Kenneth Lofton Jr.",
+      "fromTeamId": "mem",
+      "toTeamId": "uta"
+    },
+    {
+      "playerId": "jacob_gilyard",
+      "playerName": "Jacob Gilyard",
+      "fromTeamId": "mem",
+      "toTeamId": "bkn"
+    },
+    {
+      "playerId": "david_roddy",
+      "playerName": "David Roddy",
+      "fromTeamId": "mem",
+      "toTeamId": "phx"
+    },
+    {
+      "playerId": "kyle_lowry",
+      "playerName": "Kyle Lowry",
+      "fromTeamId": "mia",
+      "toTeamId": "phi"
+    },
+    {
+      "playerId": "max_strus",
+      "playerName": "Max Strus",
+      "fromTeamId": "mia",
+      "toTeamId": "cle"
+    },
+    {
+      "playerId": "gabe_vincent",
+      "playerName": "Gabe Vincent",
+      "fromTeamId": "mia",
+      "toTeamId": "lal"
+    },
+    {
+      "playerId": "omer_yurtseven",
+      "playerName": "Omer Yurtseven",
+      "fromTeamId": "mia",
+      "toTeamId": "uta"
+    },
+    {
+      "playerId": "cody_zeller",
+      "playerName": "Cody Zeller",
+      "fromTeamId": "mia",
+      "toTeamId": "nop"
+    },
+    {
+      "playerId": "jamaree_bouyea",
+      "playerName": "Jamaree Bouyea",
+      "fromTeamId": "mia",
+      "toTeamId": "sas"
+    },
+    {
+      "playerId": "jrue_holiday",
+      "playerName": "Jrue Holiday",
+      "fromTeamId": "mil",
+      "toTeamId": "bos"
+    },
+    {
+      "playerId": "grayson_allen",
+      "playerName": "Grayson Allen",
+      "fromTeamId": "mil",
+      "toTeamId": "phx"
+    },
+    {
+      "playerId": "jevon_carter",
+      "playerName": "Jevon Carter",
+      "fromTeamId": "mil",
+      "toTeamId": "chi"
+    },
+    {
+      "playerId": "joe_ingles",
+      "playerName": "Joe Ingles",
+      "fromTeamId": "mil",
+      "toTeamId": "orl"
+    },
+    {
+      "playerId": "wesley_matthews",
+      "playerName": "Wesley Matthews",
+      "fromTeamId": "mil",
+      "toTeamId": "atl"
+    },
+    {
+      "playerId": "jaylen_nowell",
+      "playerName": "Jaylen Nowell",
+      "fromTeamId": "min",
+      "toTeamId": "sac"
+    },
+    {
+      "playerId": "taurean_prince",
+      "playerName": "Taurean Prince",
+      "fromTeamId": "min",
+      "toTeamId": "lal"
+    },
+    {
+      "playerId": "matt_ryan",
+      "playerName": "Matt Ryan",
+      "fromTeamId": "min",
+      "toTeamId": "nop"
+    },
+    {
+      "playerId": "josh_richardson",
+      "playerName": "Josh Richardson",
+      "fromTeamId": "nop",
+      "toTeamId": "mia"
+    },
+    {
+      "playerId": "jaxson_hayes",
+      "playerName": "Jaxson Hayes",
+      "fromTeamId": "nop",
+      "toTeamId": "lal"
+    },
+    {
+      "playerId": "kira_lewis_jr",
+      "playerName": "Kira Lewis Jr.",
+      "fromTeamId": "nop",
+      "toTeamId": "uta"
+    },
+    {
+      "playerId": "garrett_temple",
+      "playerName": "Garrett Temple",
+      "fromTeamId": "nop",
+      "toTeamId": "tor"
+    },
+    {
+      "playerId": "immanuel_quickley",
+      "playerName": "Immanuel Quickley",
+      "fromTeamId": "nyk",
+      "toTeamId": "tor"
+    },
+    {
+      "playerId": "rj_barrett",
+      "playerName": "RJ Barrett",
+      "fromTeamId": "nyk",
+      "toTeamId": "tor"
+    },
+    {
+      "playerId": "quentin_grimes",
+      "playerName": "Quentin Grimes",
+      "fromTeamId": "nyk",
+      "toTeamId": "det"
+    },
+    {
+      "playerId": "obi_toppin",
+      "playerName": "Obi Toppin",
+      "fromTeamId": "nyk",
+      "toTeamId": "ind"
+    },
+    {
+      "playerId": "evan_fournier",
+      "playerName": "Evan Fournier",
+      "fromTeamId": "nyk",
+      "toTeamId": "det"
+    },
+    {
+      "playerId": "derrick_rose",
+      "playerName": "Derrick Rose",
+      "fromTeamId": "nyk",
+      "toTeamId": "mem"
+    },
+    {
+      "playerId": "aleksej_pokusevski",
+      "playerName": "Aleksej Pokusevski",
+      "fromTeamId": "okc",
+      "toTeamId": "cha"
+    },
+    {
+      "playerId": "jeremiah_robinson_earl",
+      "playerName": "Jeremiah Robinson-Earl",
+      "fromTeamId": "okc",
+      "toTeamId": "nop"
+    },
+    {
+      "playerId": "dario_saric",
+      "playerName": "Dario Šarić",
+      "fromTeamId": "okc",
+      "toTeamId": "gsw"
+    },
+    {
+      "playerId": "tre_mann",
+      "playerName": "Tre Mann",
+      "fromTeamId": "okc",
+      "toTeamId": "cha"
+    },
+    {
+      "playerId": "jared_butler",
+      "playerName": "Jared Butler",
+      "fromTeamId": "okc",
+      "toTeamId": "was"
+    },
+    {
+      "playerId": "bol_bol",
+      "playerName": "Bol Bol",
+      "fromTeamId": "orl",
+      "toTeamId": "phx"
+    },
+    {
+      "playerId": "james_harden",
+      "playerName": "James Harden",
+      "fromTeamId": "phi",
+      "toTeamId": "lac"
+    },
+    {
+      "playerId": "jalen_mcdaniels",
+      "playerName": "Jalen McDaniels",
+      "fromTeamId": "phi",
+      "toTeamId": "tor"
+    },
+    {
+      "playerId": "shake_milton",
+      "playerName": "Shake Milton",
+      "fromTeamId": "phi",
+      "toTeamId": "nyk"
+    },
+    {
+      "playerId": "georges_niang",
+      "playerName": "Georges Niang",
+      "fromTeamId": "phi",
+      "toTeamId": "cle"
+    },
+    {
+      "playerId": "jaden_springer",
+      "playerName": "Jaden Springer",
+      "fromTeamId": "phi",
+      "toTeamId": "bos"
+    },
+    {
+      "playerId": "p_j_tucker",
+      "playerName": "P.J. Tucker",
+      "fromTeamId": "phi",
+      "toTeamId": "lac"
+    },
+    {
+      "playerId": "trevelin_queen",
+      "playerName": "Trevelin Queen",
+      "fromTeamId": "phi",
+      "toTeamId": "orl"
+    },
+    {
+      "playerId": "chris_paul",
+      "playerName": "Chris Paul",
+      "fromTeamId": "phx",
+      "toTeamId": "gsw"
+    },
+    {
+      "playerId": "deandre_ayton",
+      "playerName": "Deandre Ayton",
+      "fromTeamId": "phx",
+      "toTeamId": "por"
+    },
+    {
+      "playerId": "cameron_payne",
+      "playerName": "Cameron Payne",
+      "fromTeamId": "phx",
+      "toTeamId": "phi"
+    },
+    {
+      "playerId": "jock_landale",
+      "playerName": "Jock Landale",
+      "fromTeamId": "phx",
+      "toTeamId": "hou"
+    },
+    {
+      "playerId": "landry_shamet",
+      "playerName": "Landry Shamet",
+      "fromTeamId": "phx",
+      "toTeamId": "was"
+    },
+    {
+      "playerId": "t_j_warren",
+      "playerName": "T.J. Warren",
+      "fromTeamId": "phx",
+      "toTeamId": "min"
+    },
+    {
+      "playerId": "torrey_craig",
+      "playerName": "Torrey Craig",
+      "fromTeamId": "phx",
+      "toTeamId": "chi"
+    },
+    {
+      "playerId": "darius_bazley",
+      "playerName": "Darius Bazley",
+      "fromTeamId": "phx",
+      "toTeamId": "uta"
+    },
+    {
+      "playerId": "bismack_biyombo",
+      "playerName": "Bismack Biyombo",
+      "fromTeamId": "phx",
+      "toTeamId": "okc"
+    },
+    {
+      "playerId": "damian_lillard",
+      "playerName": "Damian Lillard",
+      "fromTeamId": "por",
+      "toTeamId": "mil"
+    },
+    {
+      "playerId": "jusuf_nurkic",
+      "playerName": "Jusuf Nurkić",
+      "fromTeamId": "por",
+      "toTeamId": "phx"
+    },
+    {
+      "playerId": "drew_eubanks",
+      "playerName": "Drew Eubanks",
+      "fromTeamId": "por",
+      "toTeamId": "phx"
+    },
+    {
+      "playerId": "skylar_mays",
+      "playerName": "Skylar Mays",
+      "fromTeamId": "por",
+      "toTeamId": "lal"
+    },
+    {
+      "playerId": "trendon_watford",
+      "playerName": "Trendon Watford",
+      "fromTeamId": "por",
+      "toTeamId": "bkn"
+    },
+    {
+      "playerId": "cam_reddish",
+      "playerName": "Cam Reddish",
+      "fromTeamId": "por",
+      "toTeamId": "lal"
+    },
+    {
+      "playerId": "nassir_little",
+      "playerName": "Nassir Little",
+      "fromTeamId": "por",
+      "toTeamId": "phx"
+    },
+    {
+      "playerId": "nate_williams",
+      "playerName": "Nate Williams",
+      "fromTeamId": "por",
+      "toTeamId": "hou"
+    },
+    {
+      "playerId": "keon_johnson",
+      "playerName": "Keon Johnson",
+      "fromTeamId": "por",
+      "toTeamId": "bkn"
+    },
+    {
+      "playerId": "greg_brown_iii",
+      "playerName": "Greg Brown III",
+      "fromTeamId": "por",
+      "toTeamId": "dal"
+    },
+    {
+      "playerId": "chimezie_metu",
+      "playerName": "Chimezie Metu",
+      "fromTeamId": "sac",
+      "toTeamId": "det"
+    },
+    {
+      "playerId": "richaun_holmes",
+      "playerName": "Richaun Holmes",
+      "fromTeamId": "sac",
+      "toTeamId": "was"
+    },
+    {
+      "playerId": "neemias_queta",
+      "playerName": "Neemias Queta",
+      "fromTeamId": "sac",
+      "toTeamId": "bos"
+    },
+    {
+      "playerId": "keita_bates_diop",
+      "playerName": "Keita Bates-Diop",
+      "fromTeamId": "sas",
+      "toTeamId": "bkn"
+    },
+    {
+      "playerId": "doug_mcdermott",
+      "playerName": "Doug McDermott",
+      "fromTeamId": "sas",
+      "toTeamId": "ind"
+    },
+    {
+      "playerId": "joshua_primo",
+      "playerName": "Joshua Primo",
+      "fromTeamId": "sas",
+      "toTeamId": "lac"
+    },
+    {
+      "playerId": "fred_vanvleet",
+      "playerName": "Fred VanVleet",
+      "fromTeamId": "tor",
+      "toTeamId": "hou"
+    },
+    {
+      "playerId": "pascal_siakam",
+      "playerName": "Pascal Siakam",
+      "fromTeamId": "tor",
+      "toTeamId": "ind"
+    },
+    {
+      "playerId": "og_anunoby",
+      "playerName": "OG Anunoby",
+      "fromTeamId": "tor",
+      "toTeamId": "nyk"
+    },
+    {
+      "playerId": "precious_achiuwa",
+      "playerName": "Precious Achiuwa",
+      "fromTeamId": "tor",
+      "toTeamId": "nyk"
+    },
+    {
+      "playerId": "thaddeus_young",
+      "playerName": "Thaddeus Young",
+      "fromTeamId": "tor",
+      "toTeamId": "phx"
+    },
+    {
+      "playerId": "dalano_banton",
+      "playerName": "Dalano Banton",
+      "fromTeamId": "tor",
+      "toTeamId": "por"
+    },
+    {
+      "playerId": "malachi_flynn",
+      "playerName": "Malachi Flynn",
+      "fromTeamId": "tor",
+      "toTeamId": "det"
+    },
+    {
+      "playerId": "jeff_dowtin_jr",
+      "playerName": "Jeff Dowtin Jr.",
+      "fromTeamId": "tor",
+      "toTeamId": "phi"
+    },
+    {
+      "playerId": "kelly_olynyk",
+      "playerName": "Kelly Olynyk",
+      "fromTeamId": "uta",
+      "toTeamId": "tor"
+    },
+    {
+      "playerId": "udoka_azubuike",
+      "playerName": "Udoka Azubuike",
+      "fromTeamId": "uta",
+      "toTeamId": "phx"
+    },
+    {
+      "playerId": "damian_jones",
+      "playerName": "Damian Jones",
+      "fromTeamId": "uta",
+      "toTeamId": "cle"
+    },
+    {
+      "playerId": "ochai_agbaji",
+      "playerName": "Ochai Agbaji",
+      "fromTeamId": "uta",
+      "toTeamId": "tor"
+    },
+    {
+      "playerId": "simone_fontecchio",
+      "playerName": "Simone Fontecchio",
+      "fromTeamId": "uta",
+      "toTeamId": "det"
+    },
+    {
+      "playerId": "juan_toscano_anderson",
+      "playerName": "Juan Toscano-Anderson",
+      "fromTeamId": "uta",
+      "toTeamId": "sac"
+    },
+    {
+      "playerId": "kristaps_porzingis",
+      "playerName": "Kristaps Porziņģis",
+      "fromTeamId": "was",
+      "toTeamId": "bos"
+    },
+    {
+      "playerId": "bradley_beal",
+      "playerName": "Bradley Beal",
+      "fromTeamId": "was",
+      "toTeamId": "phx"
+    },
+    {
+      "playerId": "delon_wright",
+      "playerName": "Delon Wright",
+      "fromTeamId": "was",
+      "toTeamId": "mia"
+    },
+    {
+      "playerId": "monte_morris",
+      "playerName": "Monté Morris",
+      "fromTeamId": "was",
+      "toTeamId": "min"
+    },
+    {
+      "playerId": "daniel_gafford",
+      "playerName": "Daniel Gafford",
+      "fromTeamId": "was",
+      "toTeamId": "dal"
+    },
+    {
+      "playerId": "jordan_goodwin",
+      "playerName": "Jordan Goodwin",
+      "fromTeamId": "was",
+      "toTeamId": "mem"
+    },
+    {
+      "playerId": "jay_huff",
+      "playerName": "Jay Huff",
+      "fromTeamId": "was",
+      "toTeamId": "den"
+    },
+    {
+      "playerId": "quenton_jackson",
+      "playerName": "Quenton Jackson",
+      "fromTeamId": "was",
+      "toTeamId": "ind"
+    }
+  ]
+}

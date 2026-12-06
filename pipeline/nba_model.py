@@ -391,6 +391,7 @@ def score_league(
     params: dict,
     season_start_year: int,
     season_scale: float = 1.0,
+    completed_season: bool = False,
 ) -> list[dict]:
     """Compute aligned 60-99 OFF, DEF, OVR (65-96 tiers), attributes, usage, and ts.
 
@@ -429,9 +430,9 @@ def score_league(
             e['p1_feats'] if p1_mp > 0 else None,
             p2_mp,
             e['p2_feats'] if p2_mp > 0 else None,
-            w1=0.45,
-            w2=0.16,
-            shrink_k=320.0,
+            w1=0.15 if completed_season else 0.45,
+            w2=0.0 if completed_season else 0.16,
+            shrink_k=360.0 if completed_season else 320.0,
             season_scale=season_scale,
         )
         vec = feature_vector(bf)
@@ -477,6 +478,19 @@ def score_league(
             pred_ovr -= (20.0 - bf['mpg']) * 0.22
         if bf['usg'] < 15.0:
             pred_ovr -= (15.0 - bf['usg']) * 0.35
+
+        # In completed 82-game historical eras, team-season net rating (shrunk by
+        # minutes) captures real lineup synergy/defense across a full season, and
+        # severe season-long injury absences (<900 min) gently taper era impact.
+        if completed_season and cur_mp > 0:
+            team_net_s = float(e.get('team_net_rtg') or 0.0)
+            net_trust = cur_mp / (cur_mp + 900.0)
+            team_ctx = clamp(team_net_s, -12.0, 12.0) * 0.24 * net_trust
+            off_raw += team_ctx * 0.45
+            def_raw += team_ctx * 0.45
+            pred_ovr += team_ctx * 1.15
+            if cur_mp < 900.0:
+                pred_ovr -= (900.0 - cur_mp) / 900.0 * 2.2
 
         # 5. Absence / age realism adjustments (fixes Ben Simmons 82 & 37yo 0-GP veterans)
         penalty = 0.0
