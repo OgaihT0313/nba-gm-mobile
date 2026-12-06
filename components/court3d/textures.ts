@@ -310,6 +310,71 @@ export const buildFloorTexture = (opts: {
   return finish(data, W, H);
 };
 
+/**
+ * Tileable PBR normalMap + roughnessMap for the varnished maple court.
+ * Built once on linear color space (~12ms), tiled over the 106x62 ft hardwood
+ * so overhead PMREM arena lights glint realistically along individual maple
+ * strips and staggered board seams without washing out the court.
+ */
+let cachedFloorPbr: { normalMap: THREE.DataTexture; roughnessMap: THREE.DataTexture } | null = null;
+export const buildFloorPbrMaps = (): { normalMap: THREE.DataTexture; roughnessMap: THREE.DataTexture } => {
+  if (cachedFloorPbr) return cachedFloorPbr;
+  const W = 512;
+  const H = 512;
+  const norm = new Uint8Array(W * H * 4);
+  const rough = new Uint8Array(W * H * 4);
+  const STRIPS = 16; // 16 strips per tile -> ~32 px per strip
+  const STRIP_H = H / STRIPS;
+  const BOARD_W = 128; // 4 boards along each 512px tile
+
+  for (let s = 0; s < STRIPS; s++) {
+    const stagger = Math.floor(hash(s, 71) * BOARD_W);
+    for (let dy = 0; dy < STRIP_H; dy++) {
+      const y = s * STRIP_H + dy;
+      // Subtle concave bevel right at the plank seam (dy = 0 or STRIP_H - 1).
+      const seamY = dy === 0 ? -1 : dy === STRIP_H - 1 ? 1 : 0;
+      for (let x = 0; x < W; x++) {
+        const bx = (x + stagger) % BOARD_W;
+        const boardId = Math.floor((x + stagger) / BOARD_W);
+        const seamX = bx === 0 ? -1 : bx === BOARD_W - 1 ? 1 : 0;
+
+        const boardSeed = hash(boardId + s * 37, s * 13);
+        // Fine longitudinal wood grain ripple along x.
+        const grain = Math.sin(x * 0.09 + boardSeed * 25 + Math.sin(y * 0.35) * 1.2) * 0.5 + 0.5;
+        const micro = hash(x >> 1, y >> 1) - 0.5;
+
+        // Tangent-space normal: neutral = (128, 128, 255).
+        let nx = seamX * 0.52 + micro * 0.05;
+        let ny = seamY * 0.52 + (grain - 0.5) * 0.08 + micro * 0.05;
+        const nz = Math.sqrt(Math.max(0.1, 1 - nx * nx - ny * ny));
+        const idx = (y * W + x) * 4;
+        norm[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+        norm[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+        norm[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+        norm[idx + 3] = 255;
+
+        // Varnish roughness: glossy boards (0.26-0.37), duller seams (0.62).
+        const isSeam = seamX !== 0 || seamY !== 0;
+        const rVal = isSeam
+          ? 0.62
+          : 0.26 + boardSeed * 0.11 + (grain - 0.5) * 0.03 + micro * 0.02;
+        const rb = Math.max(30, Math.min(240, Math.round(rVal * 255)));
+        rough[idx] = rb;
+        rough[idx + 1] = rb;
+        rough[idx + 2] = rb;
+        rough[idx + 3] = 255;
+      }
+    }
+  }
+
+  const normalMap = finish(norm, W, H, { repeat: true, srgb: false });
+  const roughnessMap = finish(rough, W, H, { repeat: true, srgb: false });
+  normalMap.repeat.set(8, 5);
+  roughnessMap.repeat.set(8, 5);
+  cachedFloorPbr = { normalMap, roughnessMap };
+  return cachedFloorPbr;
+};
+
 /* ------------------------------------------------------------------ */
 /* Small props.                                                        */
 /* ------------------------------------------------------------------ */
@@ -554,26 +619,57 @@ export const paintShotClock = (tex: THREE.DataTexture, seconds: number | null) =
   tex.needsUpdate = true;
 };
 
-/** Scrolling courtside LED: the wordmark and a stripe in the home colors. */
+/** Scrolling courtside & fascia LED: broadcast-grade dot-matrix diode grid in team colors. */
 export const buildLedTexture = (primary: string, secondary: string, label?: string): THREE.DataTexture => {
   const W = 512;
-  const H = 32;
+  const H = 64;
   const data = new Uint8Array(W * H * 4);
   const p = hexToRgb(primary);
   const s = hexToRgb(secondary);
-  const bright: RGB = luminance(p) < 0.15 ? s : p;
+  const bright: RGB = luminance(p) < 0.16 ? s : p;
+  const accent: RGB = luminance(s) < 0.18 ? [230, 232, 238] : s;
+  const darkBase = mix([8, 10, 16], bright, 0.22);
+
   for (let y = 0; y < H; y++) {
+    const v = 1 - y / H;
+    // Subtle horizontal LED pitch lines every 2px.
+    const pitchY = (y & 1) === 0 ? 1.0 : 0.82;
     for (let x = 0; x < W; x++) {
       const u = (x % 256) / 256;
-      const v = 1 - y / H;
-      let c: RGB = [10, 12, 18];
-      if (v < 0.1 || v > 0.9) c = bright;
-      if (textCovers('NBA MANAGER', (u - 0.08) / 0.5, (v - 0.22) / 0.56)) c = [255, 255, 255];
-      if (u > 0.66 && u < 0.92 && v > 0.3 && v < 0.7) c = mix(bright, [255, 255, 255], (Math.sin(u * 60) + 1) * 0.15);
-      // The home tricode over that block, as arena boards run it.
-      if (label && textCovers(label, (u - 0.69) / 0.2, (v - 0.34) / 0.32)) c = [255, 255, 255];
+      const pitchX = (x % 3) === 0 ? 0.86 : 1.0;
+      const diode = pitchX * pitchY;
+
+      // Rich team-tinted dark LED backdrop with subtle sweep wave.
+      const wave = 0.5 + 0.5 * Math.sin((u * Math.PI * 2) + v * 2.5);
+      let c: RGB = mix(darkBase, bright, wave * 0.24);
+
+      // Sleek top & bottom team neon trim lines.
+      if (v < 0.08 || v > 0.92) c = mix(bright, accent, 0.35);
+
+      // Diagonal broadcast chevron dividers around the team badge block.
+      const diag = ((u * 8 + v * 0.65) % 1 + 1) % 1;
+      if ((u > 0.61 && u < 0.65 || u > 0.94 && u < 0.98) && diag < 0.45) {
+        c = accent;
+      }
+
+      // Team badge panel.
+      if (u >= 0.66 && u <= 0.92 && v > 0.14 && v < 0.86) {
+        c = mix(bright, [20, 22, 28], 0.18);
+        if (label && textCovers(label, (u - 0.70) / 0.18, (v - 0.26) / 0.48)) {
+          c = [248, 249, 252];
+        }
+      }
+
+      // Crisp NBA MANAGER wordmark on the dark-gradient side.
+      if (textCovers('NBA MANAGER', (u - 0.06) / 0.52, (v - 0.24) / 0.52)) {
+        c = [242, 244, 248];
+      }
+
       const i = (y * W + x) * 4;
-      data[i] = c[0]; data[i + 1] = c[1]; data[i + 2] = c[2]; data[i + 3] = 255;
+      data[i] = Math.round(c[0] * diode);
+      data[i + 1] = Math.round(c[1] * diode);
+      data[i + 2] = Math.round(c[2] * diode);
+      data[i + 3] = 255;
     }
   }
   return finish(data, W, H, { repeat: true });

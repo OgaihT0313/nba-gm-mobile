@@ -36,7 +36,8 @@ import { getEraVisual } from '../src/theme/eraVisuals';
 import { COLORS, INK, RADIUS, FONT, withAlpha, onAccent, ovrColor } from '../src/theme/tokens';
 import { Panel, MonoLabel, Stat, CtaButton, GhostButton, Meter } from '../components/ui/kit';
 import { onPacedFrame } from '../components/court3d/framePacer';
-import Court3D, { CameraView, type CourtSound, type JumboData } from '../components/court3d/Court3D';
+import Court3D, { CameraView, type CourtSound, type JumboData, type Quality3D } from '../components/court3d/Court3D';
+import { defaultQuality3D, nextQuality3D, QUALITY_PROFILES } from '../components/court3d/quality';
 import { eraYear } from '../src/eraIdentity';
 import { cheer, newCrowdHype } from '../components/court3d/Arena';
 import type { RigPlayer } from '../components/court3d/PlayerRig';
@@ -96,6 +97,7 @@ type Phase = 'huddle' | 'live' | 'final';
 // The camera the user last picked, kept for the next game this session: it
 // reset to the overview every time (phone playthrough, 2026-10-11).
 let lastCameraView: CameraView = 'iso';
+let lastQuality3D: Quality3D = defaultQuality3D();
 // Same for the announcer's voice: switched off once, it stays off.
 let lastVoiceOn = true;
 type HuddleTab = 'play' | 'lineup';
@@ -245,6 +247,12 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
   const [isTimeoutHuddle, setIsTimeoutHuddle] = useState(false);
   const [cameraView, setCameraViewState] = useState<CameraView>(lastCameraView);
   const setCameraView = (v: CameraView) => { lastCameraView = v; setCameraViewState(v); };
+  const [quality3D, setQuality3DState] = useState<Quality3D>(lastQuality3D);
+  const cycleQuality3D = () => {
+    const next = nextQuality3D(quality3D);
+    lastQuality3D = next;
+    setQuality3DState(next);
+  };
   const [banner, setBanner] = useState<{ text: string; sub: string; color: string } | null>(null);
   const [huddleTab, setHuddleTab] = useState<HuddleTab>('play');
   const [autoSubs, setAutoSubs] = useState(true);
@@ -1138,6 +1146,15 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
       >
         <Text style={{ fontFamily: FONT.cond800, fontSize: 12.5, letterSpacing: 1, color: voiceOn ? COLORS.textSoft : COLORS.dim, textTransform: 'uppercase', textDecorationLine: voiceOn ? 'none' : 'line-through' }}>Locutor</Text>
       </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Qualidade 3D ${QUALITY_PROFILES[quality3D].label}`}
+        onPress={cycleQuality3D}
+        className="active:opacity-75"
+        style={{ height: 36, paddingHorizontal: 12, borderRadius: 9, justifyContent: 'center' }}
+      >
+        <Text style={{ fontFamily: FONT.cond800, fontSize: 12.5, letterSpacing: 1, color: COLORS.textSoft, textTransform: 'uppercase' }}>{`3D · ${QUALITY_PROFILES[quality3D].label}`}</Text>
+      </Pressable>
     </View>
   );
 
@@ -1149,6 +1166,7 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
         courtRef={courtRef}
         visual={courtVisual}
         cameraView={cameraView}
+        quality={quality3D}
         tvYear={eraYear()}
         homeLabel={getTeamTricode(home)}
         homeNickname={getTeamNickname(home)}

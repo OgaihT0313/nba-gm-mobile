@@ -6,13 +6,15 @@ import * as THREE from 'three';
 import type { CourtState } from '../../services/watchDirector';
 import EraTVPass from './EraTVFilter';
 import Arena, { RIM_X, type CrowdHype, type JumboData, type ScoreboardData } from './Arena';
+import { buildArenaEnvMap } from './arenaEnv';
 import { onPacedFrame } from './framePacer';
 import { createRig, dribblePhase, type Rig, type RigPlayer } from './PlayerRig';
 import { loadPainterFont, painterReady } from './painter';
+import { defaultQuality3D, QUALITY_PROFILES, type Quality3D, type QualityProfile } from './quality';
 import { buildApronDecal, buildCenterDecal } from './richTextures';
-import { buildBallTexture, buildFloorTexture, buildShadowTexture, hexToRgb, FLOOR_L, FLOOR_W } from './textures';
+import { buildBallTexture, buildFloorPbrMaps, buildFloorTexture, buildShadowTexture, hexToRgb, FLOOR_L, FLOOR_W } from './textures';
 
-export type { ScoreboardData, CrowdHype, JumboData };
+export type { ScoreboardData, CrowdHype, JumboData, Quality3D };
 
 /** What the court hears: the ball off the floor, a sneaker on it. */
 export type CourtSound = 'bounce' | 'squeak';
@@ -133,6 +135,8 @@ interface Court3DProps {
   replay?: { hoopSide: 1 | -1; slow: number } | null;
   /** The far-wall jumbotron. */
   jumbo?: JumboData;
+  /** Adaptive 3D quality tier ('ultra' | 'high' | 'low'). Defaults to Ultra on web, High on mobile. */
+  quality?: Quality3D;
 }
 
 const DEFAULT_FLOOR_COLOR = '#caa271'; // light maple
@@ -395,26 +399,68 @@ function RenderProbe() {
   return null;
 }
 
-function Floor({ wood, primary, secondary, label, pixelText }: { wood: string; primary: string; secondary: string; label: string; pixelText: boolean }) {
+function ArenaEnvironment({ primary, secondary, profile }: { primary: string; secondary: string; profile: QualityProfile }) {
+  const gl = useThree((s) => s.gl);
+  const scene = useThree((s) => s.scene);
+
+  useEffect(() => {
+    gl.toneMapping = profile.pbr ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    gl.toneMappingExposure = profile.pbr ? 1.06 : 1.0;
+    gl.shadowMap.enabled = profile.shadows;
+    gl.shadowMap.type = THREE.PCFSoftShadowMap;
+    gl.shadowMap.needsUpdate = true;
+  }, [gl, profile.pbr, profile.shadows]);
+
+  useEffect(() => {
+    if (!profile.envMap) {
+      scene.environment = null;
+      return;
+    }
+    const env = buildArenaEnvMap(gl, primary, secondary);
+    scene.environment = env;
+    return () => {
+      if (scene.environment === env) scene.environment = null;
+      env?.dispose();
+    };
+  }, [gl, scene, primary, secondary, profile.envMap]);
+
+  return null;
+}
+
+function Floor({ wood, primary, secondary, label, pixelText, profile }: {
+  wood: string;
+  primary: string;
+  secondary: string;
+  label: string;
+  pixelText: boolean;
+  profile: QualityProfile;
+}) {
   const gl = useThree((s) => s.gl);
   const material = useMemo(() => {
-    // Flipped on every platform. The phone was checked on the device
-    // (2026-10-07); the browser was left unflipped and drew the tricode upside
-    // down ("BOS" read "BO2", seen 2026-10-10).
     const map = buildFloorTexture({ wood, primary, secondary, label, flipRows: true, pixelText });
-    // The floor is seen at a grazing angle almost all the time; anisotropic
-    // filtering is what keeps the far lines crisp instead of smeared.
     map.anisotropy = Math.min(8, gl.capabilities.getMaxAnisotropy());
-    // Varnished maple, with the varnish painted in (the light pools in the
-    // texture) and no specular at all. The floor is a big flat mirror for any
-    // light low on the far side, and the rim light that outlines the players
-    // is exactly that: with a glossy floor it bounced straight into the
-    // near-side cameras and washed the court grey (seen in Etapa 2). Lambert
-    // is also the cheapest lit material.
-    return new THREE.MeshLambertMaterial({ map });
-  }, [wood, primary, secondary, label, pixelText, gl]);
+    if (!profile.pbr) {
+      return new THREE.MeshLambertMaterial({ map });
+    }
+    const maps = profile.floorMaps ? buildFloorPbrMaps() : null;
+    if (maps) {
+      const aniso = Math.min(8, gl.capabilities.getMaxAnisotropy());
+      maps.normalMap.anisotropy = aniso;
+      maps.roughnessMap.anisotropy = aniso;
+    }
+    return new THREE.MeshStandardMaterial({
+      map,
+      normalMap: maps?.normalMap ?? null,
+      normalScale: new THREE.Vector2(0.18, 0.18),
+      roughnessMap: maps?.roughnessMap ?? null,
+      roughness: maps ? 1.0 : 0.32,
+      metalness: 0.03,
+      envMapIntensity: 0.60,
+    });
+  }, [wood, primary, secondary, label, pixelText, gl, profile.pbr, profile.floorMaps]);
+
   return (
-    <mesh rotation={[-Math.PI / 2, 0, 0]} material={material}>
+    <mesh rotation={[-Math.PI / 2, 0, 0]} material={material} receiveShadow={profile.shadows}>
       <planeGeometry args={[FLOOR_L, FLOOR_W]} />
     </mesh>
   );
@@ -423,37 +469,51 @@ function Floor({ wood, primary, secondary, label, pixelText }: { wood: string; p
 /* ------------------------------------------------------------------ */
 /* The home team's type on its floor.                                  */
 /* ------------------------------------------------------------------ */
-// The nickname across center court and on both baselines, the city along the
-// far sideline (the one the cameras face), in the app's display face (Skia,
-// richTextures.ts). Flat quads a hair over the wood, lit like it; the floor
-// itself leaves out its pixel-font lettering when these are on.
 interface Decal { mat: THREE.Material; geo: THREE.PlaneGeometry; x: number; z: number; rz: number }
-function CourtDecals({ primary, secondary, nickname, city }: { primary: string; secondary: string; nickname: string; city?: string }) {
+function CourtDecals({ primary, secondary, nickname, city, profile }: {
+  primary: string;
+  secondary: string;
+  nickname: string;
+  city?: string;
+  profile: QualityProfile;
+}) {
   const gl = useThree((s) => s.gl);
   const decals = useMemo<Decal[]>(() => {
     const out: Decal[] = [];
     const add = (tex: THREE.DataTexture | null, w: number, h: number, x: number, z: number, rz: number) => {
       if (!tex) return;
       tex.anisotropy = Math.min(8, gl.capabilities.getMaxAnisotropy());
-      const mat = new THREE.MeshLambertMaterial({
-        map: tex, transparent: true, depthWrite: false,
-        polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
-      });
+      const mat = profile.pbr
+        ? new THREE.MeshStandardMaterial({
+            map: tex, transparent: true, depthWrite: false,
+            roughness: 0.34, metalness: 0.03, envMapIntensity: 0.72,
+            polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+          })
+        : new THREE.MeshLambertMaterial({
+            map: tex, transparent: true, depthWrite: false,
+            polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+          });
       out.push({ mat, geo: new THREE.PlaneGeometry(w, h), x, z, rz });
     };
-    // Read from the near sideline: the top of the type is the far side.
     add(buildCenterDecal(nickname, primary, secondary), 16, 8, 0, 0, 0);
-    // Each baseline's reads from midcourt, top toward the stanchion.
     const base = buildApronDecal(nickname, primary, secondary);
     add(base, 26, 3.25, 50.2, 0, -Math.PI / 2);
     add(base, 26, 3.25, -50.2, 0, Math.PI / 2);
     if (city) add(buildApronDecal(city, primary, secondary, 2048, 160), 52, 4.06, 0, -28.1, 0);
     return out;
-  }, [primary, secondary, nickname, city, gl]);
+  }, [primary, secondary, nickname, city, gl, profile.pbr]);
   return (
     <>
       {decals.map((d, i) => (
-        <mesh key={i} geometry={d.geo} material={d.mat} rotation={[-Math.PI / 2, 0, d.rz]} position={[d.x, 0.02, d.z]} renderOrder={1} />
+        <mesh
+          key={i}
+          geometry={d.geo}
+          material={d.mat}
+          rotation={[-Math.PI / 2, 0, d.rz]}
+          position={[d.x, 0.02, d.z]}
+          renderOrder={1}
+          receiveShadow={profile.shadows}
+        />
       ))}
     </>
   );
@@ -476,49 +536,61 @@ const MIN_GAP = 2.1;
 const SQUEAK_EVERY = 0.35;
 
 function PlayersAndBall({
-  home, away, courtRef, bodies, onSound, slow = 1,
+  home, away, courtRef, bodies, onSound, slow = 1, profile,
 }: {
   home: TeamVisual;
   away: TeamVisual;
   courtRef: React.MutableRefObject<CourtState | null>;
   bodies?: { [playerId: string]: RigPlayer };
   onSound?: React.MutableRefObject<((kind: CourtSound) => void) | undefined>;
-  /** Playback slowed to this fraction (a replay): strides, dribbles and the
-   *  ball's hand-offs slow with it. */
   slow?: number;
+  profile: QualityProfile;
 }) {
   const simTime = useRef(0);
-  // Bodies don't pass through each other: two players closer than their
-  // shoulders allow are eased apart a little, on screen only (the director's
-  // spots are unchanged). Without it a screen or a box-out drew two bodies
-  // fused into one.
   const sep = useMemo(() => Array.from({ length: 10 }, () => ({ x: 0, z: 0 })), []);
   const push = useMemo(() => Array.from({ length: 10 }, () => ({ x: 0, z: 0 })), []);
   const shadowMat = useMemo(() => new THREE.MeshBasicMaterial({
-    map: buildShadowTexture(), transparent: true, depthWrite: false,
-  }), []);
+    map: buildShadowTexture(),
+    transparent: true,
+    opacity: profile.shadows ? 0.42 : 0.85,
+    depthWrite: false,
+  }), [profile.shadows]);
 
   const rigs = useMemo<Rig[]>(
     () => {
       const kit = roadKit(home, away);
-      return Array.from({ length: 10 }, (_, i) => createRig(i < HOME_COUNT ? home : kit, shadowMat));
+      return Array.from({ length: 10 }, (_, i) => createRig(i < HOME_COUNT ? home : kit, shadowMat, profile.pbr));
     },
-    [home, away, shadowMat],
+    [home, away, shadowMat, profile.pbr],
   );
   const bound = useRef<string[]>([]);
+  useEffect(() => { bound.current = []; }, [rigs]);
   const group = useMemo(() => {
     const g = new THREE.Group();
     rigs.forEach((r) => g.add(r.root));
     return g;
   }, [rigs]);
 
+  // Toggle real shadow casting on all player body parts (never the flat contact shadow plane).
+  useEffect(() => {
+    rigs.forEach((r) => {
+      r.root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.material !== shadowMat) {
+          obj.castShadow = profile.shadows;
+          obj.receiveShadow = false;
+        }
+      });
+    });
+  }, [rigs, profile.shadows, shadowMat]);
+
   const ball = useMemo(() => {
-    const m = new THREE.Mesh(
-      new THREE.SphereGeometry(BALL_R, 24, 16),
-      new THREE.MeshPhongMaterial({ map: buildBallTexture(), shininess: 14, specular: '#222222' }),
-    );
+    const mat = profile.pbr
+      ? new THREE.MeshStandardMaterial({ map: buildBallTexture(), roughness: 0.56, metalness: 0.04, envMapIntensity: 0.8 })
+      : new THREE.MeshPhongMaterial({ map: buildBallTexture(), shininess: 14, specular: '#222222' });
+    const m = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 28, 20), mat);
+    m.castShadow = profile.shadows;
     return m;
-  }, []);
+  }, [profile.pbr, profile.shadows]);
   const ballShadow = useMemo(() => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), shadowMat);
     m.rotation.x = -Math.PI / 2;
@@ -674,16 +746,14 @@ const PlayersAndBallM = React.memo(PlayersAndBall);
 /* Scene root.                                                         */
 /* ------------------------------------------------------------------ */
 function Scene({
-  home, away, courtRef, visual, homeLabel, bodies, scoreboard, banners, homeNickname, homeCity, crowd, soundRef, replay, jumbo,
-}: Omit<Court3DProps, 'cameraView' | 'onSound'> & { soundRef: React.MutableRefObject<((kind: CourtSound) => void) | undefined> }) {
-  // The type on the floor waits for the brush's font (painter.ts): until it
-  // is in -- or if it never loads -- the floor paints its own pixel lettering.
-  // Held back until the font settles so the floor isn't built twice.
+  home, away, courtRef, visual, homeLabel, bodies, scoreboard, banners, homeNickname, homeCity, crowd, soundRef, replay, jumbo, profile,
+}: Omit<Court3DProps, 'cameraView' | 'onSound' | 'quality'> & {
+  soundRef: React.MutableRefObject<((kind: CourtSound) => void) | undefined>;
+  profile: QualityProfile;
+}) {
   const [fontSettled, setFontSettled] = useState(false);
   useEffect(() => {
     let live = true;
-    // A slow font (the browser can take seconds) doesn't hold the floor back:
-    // past FONT_WAIT the floor paints its own lettering and goes on.
     const settle = () => { if (live) setFontSettled(true); };
     loadPainterFont().finally(settle);
     const t = setTimeout(settle, FONT_WAIT);
@@ -692,18 +762,31 @@ function Scene({
   const rich = fontSettled && painterReady();
   return (
     <>
-      {/* Arena lighting: a warm key from the rig above, a cold rim light low
-          from the far side (the cameras mostly sit on the near, +z, side, so
-          it outlines the players against the dark stands -- it was a high
-          fill until PLANO-3D Etapa 2), and a low ambient so the stands fall
-          away into the dark. No shadows. The soft front fill (a third
-          directional) went into the ambient: every directional is paid per
-          pixel on every lit surface, and on the phone the GPU was the
-          bottleneck (device audit, 2026-10-18). */}
-      <hemisphereLight args={['#dfe6ff', '#24180c', 0.5]} />
-      <ambientLight intensity={0.3} color="#98a4bc" />
-      <directionalLight position={[30, 120, 45]} intensity={1.9} color="#fff3df" />
-      <directionalLight position={[-20, 38, -110]} intensity={1.25} color="#cfe0ff" />
+      <ArenaEnvironment primary={home.primary} secondary={home.secondary} profile={profile} />
+      {/* Arena lighting: warm overhead key casting soft real-time shadows onto the
+          glossy PBR hardwood, opposite soft fill, and cool far-side rim light. */}
+      <hemisphereLight args={['#e2ecff', '#2e2012', profile.pbr ? 0.58 : 0.5]} />
+      <ambientLight intensity={profile.pbr ? 0.22 : 0.3} color="#9aa8c4" />
+      <directionalLight
+        position={[24, 96, 36]}
+        intensity={profile.pbr ? 2.15 : 1.9}
+        color="#fff4e2"
+        castShadow={profile.shadows}
+        shadow-mapSize-width={profile.shadowMapSize}
+        shadow-mapSize-height={profile.shadowMapSize}
+        shadow-camera-left={-62}
+        shadow-camera-right={62}
+        shadow-camera-top={42}
+        shadow-camera-bottom={-42}
+        shadow-camera-near={30}
+        shadow-camera-far={175}
+        shadow-bias={-0.0005}
+        shadow-normalBias={0.05}
+      />
+      {profile.pbr ? (
+        <directionalLight position={[-32, 82, -26]} intensity={0.75} color="#fff0dc" />
+      ) : null}
+      <directionalLight position={[-18, 42, -98]} intensity={profile.pbr ? 1.0 : 1.25} color="#cde0ff" />
 
       {fontSettled ? (
         <FloorM
@@ -712,10 +795,11 @@ function Scene({
           secondary={home.secondary}
           label={homeLabel ?? 'NBA'}
           pixelText={!rich || !homeNickname}
+          profile={profile}
         />
       ) : null}
       {rich && homeNickname ? (
-        <CourtDecalsM primary={home.primary} secondary={home.secondary} nickname={homeNickname} city={homeCity} />
+        <CourtDecalsM primary={home.primary} secondary={home.secondary} nickname={homeNickname} city={homeCity} profile={profile} />
       ) : null}
       <Arena
         primary={home.primary}
@@ -727,22 +811,29 @@ function Scene({
         banners={banners}
         hype={crowd}
         jumbo={jumbo}
+        quality={profile}
       />
-      <PlayersAndBallM home={home} away={away} courtRef={courtRef} bodies={bodies} onSound={soundRef} slow={replay?.slow ?? 1} />
+      <PlayersAndBallM
+        home={home}
+        away={away}
+        courtRef={courtRef}
+        bodies={bodies}
+        onSound={soundRef}
+        slow={replay?.slow ?? 1}
+        profile={profile}
+      />
     </>
   );
 }
 
 export default function Court3D({
   home, away, courtRef, visual, cameraView = 'iso', homeLabel, bodies, scoreboard, insets, banners,
-  homeNickname, homeCity, crowd, onSound, replay, jumbo, tvYear = null,
+  homeNickname, homeCity, crowd, onSound, replay, jumbo, tvYear = null, quality,
 }: Court3DProps) {
-  // Read through a ref so a new callback each render never rebuilds the scene.
+  const profile = QUALITY_PROFILES[quality ?? defaultQuality3D()];
+  const renderScale = Platform.OS === 'web' ? 1 : profile.nativeRenderScale;
   const soundRef = useRef(onSound);
   soundRef.current = onSound;
-  // The replay camera: low, a few steps off the baseline at the hoop being
-  // attacked, looking back up the floor at the play -- the angle the
-  // broadcast never had live. It rides the ball like the close camera.
   const replaySide = replay?.hoopSide ?? 0;
   const replayPreset = useMemo<CameraPreset | null>(() => (replaySide === 0 ? null : {
     angle: replaySide > 0 ? -0.5 : Math.PI + 0.5,
@@ -775,10 +866,9 @@ export default function Court3D({
     [],
   );
 
-  // The HUD insets are in screen points; the canvas lives in the scaled box.
   const scaledInsets = useMemo(
-    () => (insets ? { top: insets.top * RENDER_SCALE, bottom: insets.bottom * RENDER_SCALE } : undefined),
-    [insets?.top, insets?.bottom], // eslint-disable-line react-hooks/exhaustive-deps
+    () => (insets ? { top: insets.top * renderScale, bottom: insets.bottom * renderScale } : undefined),
+    [insets?.top, insets?.bottom, renderScale], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
 
@@ -793,25 +883,31 @@ export default function Court3D({
           pointerEvents="none"
           style={{
             position: 'absolute',
-            width: box.w * RENDER_SCALE,
-            height: box.h * RENDER_SCALE,
-            left: (box.w * (1 - RENDER_SCALE)) / 2,
-            top: (box.h * (1 - RENDER_SCALE)) / 2,
-            transform: [{ scale: 1 / RENDER_SCALE }],
+            width: box.w * renderScale,
+            height: box.h * renderScale,
+            left: (box.w * (1 - renderScale)) / 2,
+            top: (box.h * (1 - renderScale)) / 2,
+            transform: [{ scale: 1 / renderScale }],
           }}
         >
-          <Canvas frameloop="never" pointerEvents="none" camera={{ fov: BASE_FOV, near: 0.5, far: 1200 }} style={{ flex: 1 }}>
+          <Canvas
+            frameloop="never"
+            shadows={profile.shadows ? 'percentage' : false}
+            pointerEvents="none"
+            camera={{ fov: BASE_FOV, near: 0.5, far: 1200 }}
+            style={{ flex: 1 }}
+          >
             <FrameDriver />
-            <color attach="background" args={['#04060b']} />
-            <fog attach="fog" args={['#04060b', 160, 520]} />
+            <color attach="background" args={['#06080f']} />
+            <fog attach="fog" args={['#06080f', 175, 540]} />
             <CameraRig stateRef={camState} preset={preset} courtRef={courtRef} insets={scaledInsets} />
             {__DEV__ ? <RenderProbe /> : null}
             <Scene
               home={home} away={away} courtRef={courtRef} visual={visual} homeLabel={homeLabel} bodies={bodies}
               scoreboard={scoreboard} banners={banners} homeNickname={homeNickname} homeCity={homeCity} crowd={crowd} soundRef={soundRef}
-              replay={replay} jumbo={jumbo}
+              replay={replay} jumbo={jumbo} profile={profile}
             />
-            <EraTVPass year={tvYear} renderScale={RENDER_SCALE} />
+            <EraTVPass year={tvYear} renderScale={renderScale} />
           </Canvas>
         </View>
       ) : null}

@@ -3,19 +3,16 @@ import { useFrame } from '@react-three/fiber/native';
 import * as THREE from 'three';
 
 import type { CourtState } from '../../services/watchDirector';
+import Hoop3D, { RIM_X } from './Hoop3D';
+import { QUALITY_PROFILES, type QualityProfile } from './quality';
 import { buildBannerTexture, createJumboTexture, paintJumbo, JUMBO_W, JUMBO_H, type JumboFace } from './richTextures';
 import { onPainterReady } from './painter';
 import {
-  buildLedTexture, buildNetTexture, hexToRgb, LIGHT_POOLS,
+  buildLedTexture, hexToRgb, LIGHT_POOLS,
   buildScoreboardTexture, paintScoreboard, buildShotClockTexture, paintShotClock,
 } from './textures';
 
-// Everything around the court: the bowl and its crowd, courtside furniture,
-// the center-hung scoreboard, and the two baskets. Static except for the LED
-// ribbons, which scroll.
-//
-// Draw calls are the budget on a phone, so anything that repeats (seats, fans,
-// chairs, ceiling lights) is ONE InstancedMesh, however many there are.
+export { RIM_X };
 
 const HALF_L = 47;
 const HALF_W = 25;
@@ -25,8 +22,6 @@ interface ArenaProps {
   secondary: string;
 }
 
-/** The live numbers the arena shows (PLANO-3D Etapa 5). `clock` is the time
- *  left in the period, in seconds; `shotClock` is absent between possessions. */
 export interface ScoreboardData {
   home: number;
   away: number;
@@ -43,11 +38,7 @@ const clockLabel = (s: number) => {
   return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
 };
 
-/**
- * Several geometries as one (one draw call): the named attributes
- * concatenated, indices offset. Every part must carry the same attributes.
- * The parts are disposed.
- */
+/** Merge BufferGeometries carrying identical attributes into one draw call. */
 const mergeParts = (parts: THREE.BufferGeometry[], names: string[]): THREE.BufferGeometry => {
   const merged = new THREE.BufferGeometry();
   names.forEach((name) => {
@@ -55,13 +46,17 @@ const mergeParts = (parts: THREE.BufferGeometry[], names: string[]): THREE.Buffe
     const total = parts.reduce((n, g) => n + g.getAttribute(name).count, 0);
     const out = new Float32Array(total * size);
     let o = 0;
-    parts.forEach((g) => { const a = g.getAttribute(name).array as Float32Array; out.set(a, o); o += a.length; });
+    parts.forEach((g) => {
+      const a = g.getAttribute(name).array as Float32Array;
+      out.set(a, o);
+      o += a.length;
+    });
     merged.setAttribute(name, new THREE.BufferAttribute(out, size));
   });
   const indices: number[] = [];
   let base = 0;
   parts.forEach((g) => {
-    const idx = g.getIndex()!;
+    const idx = g.index!;
     for (let i = 0; i < idx.count; i++) indices.push(idx.getX(i) + base);
     base += g.getAttribute('position').count;
     g.dispose();
@@ -71,24 +66,38 @@ const mergeParts = (parts: THREE.BufferGeometry[], names: string[]): THREE.Buffe
 };
 
 /* ------------------------------------------------------------------ */
-/* The bowl: stepped rows all the way round, a fan in every seat.      */
+/* Geometry helpers for stadium rings & radial aisles.                 */
 /* ------------------------------------------------------------------ */
-const ROWS = 14;
-const ROW_DEPTH = 2.7;
-const ROW_RISE = 1.7;
-const SEAT_PITCH = 2.05;
-const BOWL_INSET_L = HALF_L + 15; // first row behind the baselines
-const BOWL_INSET_W = HALF_W + 12; // first row behind the sidelines
-const CORNER_R = 10;
+const LOWER_ROWS = 14;
+const ROW_DEPTH = 2.75;
+const ROW_RISE = 1.72;
+const SEAT_PITCH = 2.1;
+const BOWL_INSET_L = HALF_L + 15.5; // first lower row behind baselines
+const BOWL_INSET_W = HALF_W + 13.0; // first lower row behind sidelines
+const CORNER_R = 11;
 
-/** Points spaced `pitch` apart around a rounded rectangle, with the inward normal. */
-const ringPoints = (hx: number, hz: number, r: number, pitch: number) => {
-  const out: { x: number; z: number; nx: number; nz: number }[] = [];
+const UPPER_ROWS = 8;
+const UPPER_START_Y = LOWER_ROWS * ROW_RISE + 8.5; // mezzanine + suite height gap
+const UPPER_START_OFFSET = LOWER_ROWS * ROW_DEPTH + 1.5;
+
+interface RingPt {
+  x: number;
+  z: number;
+  nx: number;
+  nz: number;
+  /** Fraction [0,1) around the entire stadium perimeter (for radial aisles). */
+  perimT: number;
+  /** Which segment: 0=+x, 1=c0, 2=+z, 3=c1, 4=-x, 5=c2, 6=-z, 7=c3. */
+  seg: number;
+}
+
+/** Points spaced `pitch` apart around a rounded stadium rectangle, with inward normal. */
+const ringPoints = (hx: number, hz: number, r: number, pitch: number): RingPt[] => {
+  const out: RingPt[] = [];
   const straightX = hx - r;
   const straightZ = hz - r;
   const segs: ((t: number) => { x: number; z: number; nx: number; nz: number })[] = [];
   const lens: number[] = [];
-  // Four straights and four quarter-arcs, counter-clockwise from +x.
   const corners: [number, number, number][] = [[1, 1, 0], [-1, 1, Math.PI / 2], [-1, -1, Math.PI], [1, -1, Math.PI * 1.5]];
   const straights: [number, number, number, number, number, number][] = [
     [hx, -straightZ, hx, straightZ, -1, 0],
@@ -107,24 +116,98 @@ const ringPoints = (hx: number, hz: number, r: number, pitch: number) => {
     });
     lens.push((Math.PI / 2) * r);
   }
-  segs.forEach((seg, i) => {
-    const n = Math.max(1, Math.floor(lens[i] / pitch));
-    for (let k = 0; k < n; k++) out.push(seg((k + 0.5) / n));
+  const totalLen = lens.reduce((a, b) => a + b, 0);
+  let acc = 0;
+  segs.forEach((seg, si) => {
+    const n = Math.max(1, Math.floor(lens[si] / pitch));
+    for (let k = 0; k < n; k++) {
+      const t = (k + 0.5) / n;
+      const p = seg(t);
+      out.push({ ...p, perimT: (acc + t * lens[si]) / totalLen, seg: si });
+    }
+    acc += lens[si];
   });
   return out;
 };
 
-/* ------------------------------------------------------------------ */
-/* The crowd on its feet.                                               */
-/* ------------------------------------------------------------------ */
-// The sound already roars on a big basket (sound/soundEngine.ts); this is the
-// picture: the fans of the team that scored stand, bounce and throw their arms
-// up, then settle back into their seats. All of it in the vertex shader, from
-// three numbers per fan (its rhythm, which side it's on, how into it it is) and
-// two levels for the whole building -- not one matrix rewritten per frame, so
-// ~3,300 fans cost the same on their feet as sitting down.
+/** Continuous ribbon band following a rounded stadium perimeter (for mezzanine fascia, LED rings, walls, glass railings). */
+function buildPerimeterBandGeo(
+  hx: number,
+  hz: number,
+  r: number,
+  yBot: number,
+  yTop: number,
+  inward = true,
+  uvRepeatX = 16,
+): THREE.BufferGeometry {
+  const pts = ringPoints(hx, hz, r, 3.2);
+  const n = pts.length;
+  const positions = new Float32Array((n + 1) * 2 * 3);
+  const normals = new Float32Array((n + 1) * 2 * 3);
+  const uvs = new Float32Array((n + 1) * 2 * 2);
+  const indices: number[] = [];
 
-/** How worked up each side's fans are. Written by the screen (cheer), read by the bowl. */
+  for (let i = 0; i <= n; i++) {
+    const p = pts[i % n];
+    const u = (i / n) * uvRepeatX;
+    const sign = inward ? 1 : -1;
+    // Bottom vertex
+    const b = i * 2;
+    positions[b * 3] = p.x;
+    positions[b * 3 + 1] = yBot;
+    positions[b * 3 + 2] = p.z;
+    normals[b * 3] = p.nx * sign;
+    normals[b * 3 + 1] = 0;
+    normals[b * 3 + 2] = p.nz * sign;
+    uvs[b * 2] = u;
+    uvs[b * 2 + 1] = 0;
+    // Top vertex
+    const t = b + 1;
+    positions[t * 3] = p.x;
+    positions[t * 3 + 1] = yTop;
+    positions[t * 3 + 2] = p.z;
+    normals[t * 3] = p.nx * sign;
+    normals[t * 3 + 1] = 0;
+    normals[t * 3 + 2] = p.nz * sign;
+    uvs[t * 2] = u;
+    uvs[t * 2 + 1] = 1;
+
+    if (i < n) {
+      const b0 = i * 2;
+      const t0 = b0 + 1;
+      const b1 = (i + 1) * 2;
+      const t1 = b1 + 1;
+      if (inward) {
+        indices.push(b0, b1, t0, t0, b1, t1);
+      } else {
+        indices.push(b0, t0, b1, t0, t1, b1);
+      }
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return geo;
+}
+
+/** Check if a seat lies on one of the 8 illuminated radial aisle stairways. */
+const isAisleSlot = (x: number, z: number, seg: number): boolean => {
+  // Sidelines (+z / -z): 3 aisles at x = -28, 0, +28
+  if (seg === 2 || seg === 6) {
+    return Math.abs(x) < 2.2 || Math.abs(Math.abs(x) - 30) < 2.2;
+  }
+  // Baselines (+x / -x): 2 aisles at z = -12, +12
+  if (seg === 0 || seg === 4) {
+    return Math.abs(Math.abs(z) - 13) < 2.2;
+  }
+  return false;
+};
+
+/* ------------------------------------------------------------------ */
+/* Crowd hype shader (fans stand, bounce, and raise arms on cheers).   */
+/* ------------------------------------------------------------------ */
 export interface CrowdHype {
   home: number;
   away: number;
@@ -133,7 +216,6 @@ export interface CrowdHype {
 }
 export const newCrowdHype = (): CrowdHype => ({ home: 0, away: 0, homeUntil: 0, awayUntil: 0 });
 const nowS = () => Date.now() / 1000;
-/** Gets one side's fans up to `level` (0-1) for `holdS` seconds. */
 export const cheer = (hype: CrowdHype, side: 'home' | 'away', level: number, holdS: number) => {
   const now = nowS();
   const until = now + holdS;
@@ -146,158 +228,282 @@ export const cheer = (hype: CrowdHype, side: 'home' | 'away', level: number, hol
   }
 };
 
-const crowdUniforms = { uHome: { value: 0 }, uAway: { value: 0 }, uTime: { value: 0 }, uCam: { value: new THREE.Vector3(0, 1e4, 0) } };
-
-// Seats closer to the lens than this (ft) aren't drawn. From the TV and close
-// cameras, up behind the near stands, the last rows sat a few feet from the
-// lens and filled the bottom third of the frame with giant blocks -- ugly,
-// and the most expensive pixels on screen (device audit, 2026-10-18). The
-// front rows, further off, stay: the broadcast look of a crowd at the bottom
-// edge, with the camera on its platform behind them.
+const crowdUniforms = {
+  uHome: { value: 0 },
+  uAway: { value: 0 },
+  uTime: { value: 0 },
+  uCam: { value: new THREE.Vector3(0, 1e4, 0) },
+};
 const LENS_CLEAR_FT = 48;
 
 const STAND_GLSL = `
-        // aFan: x = rhythm (0-1), y = home fan (1) or away (0), z = how into it.
-        float ex = mix(uAway, uHome, aFan.y) * aFan.z;
-        float stand = smoothstep(0.05, 0.4, ex);
-        float jumpy = smoothstep(0.35, 0.9, ex);
-        float hop = abs(sin(uTime * (6.5 + aFan.x * 3.0) + aFan.x * 6.2832));`;
-const ARMS_GLSL = `
-        float up = smoothstep(0.3, 0.75, ex) * step(0.4, aFan.z);
-        transformed.y *= up;
-        transformed.x += sin(uTime * (7.0 + aFan.x * 4.0) + aFan.x * 12.0) * 0.45 * transformed.y;`;
-const LIFT_GLSL = `
-        transformed.y += stand * 0.85 + hop * jumpy * 0.5 + sin(uTime * 1.3 + aFan.x * 40.0) * 0.03;`;
-// Collapses a seat near the camera to a point: no area, no pixels.
+        float hype = mix(uAway, uHome, aFan.y);
+        float up = smoothstep(1.0 - aFan.z, 1.0, hype);
+        float hop = abs(sin(uTime * (6.0 + aFan.x * 4.5) + aFan.x * 6.2831)) * up;
+        float lift = up * (0.95 + 0.55 * hop);
+`;
 const CLEAR_GLSL = `
-        if (distance((modelMatrix * instanceMatrix[3]).xyz, uCam) < ${LENS_CLEAR_FT.toFixed(1)}) transformed = vec3(0.0);`;
+        vec3 instPos = (instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        if (distance(instPos, uCam) < ${LENS_CLEAR_FT.toFixed(1)}) transformed *= 0.0;
+`;
 
-/**
- * Teaches a crowd material to stand up. `arms` makes the vertex collapse to
- * nothing until the fan is excited enough to raise them. `still` (the risers)
- * only learns to clear the lens. Lambert: ~3,300 seats of matte shirts gain
- * nothing from a PBR shader, and they cover a third of the frame.
- */
-const standingCrowd = (mat: THREE.MeshLambertMaterial, kind: string, arms = false, still = false) => {
+function crowdMaterial(kind: 'body' | 'arms' | 'seat'): THREE.MeshLambertMaterial {
+  const mat = new THREE.MeshLambertMaterial({ color: '#ffffff' });
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uHome = crowdUniforms.uHome;
     shader.uniforms.uAway = crowdUniforms.uAway;
     shader.uniforms.uTime = crowdUniforms.uTime;
     shader.uniforms.uCam = crowdUniforms.uCam;
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uHome;\nuniform float uAway;\nuniform float uTime;\nuniform vec3 uCam;\nattribute vec3 aFan;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>' + (still ? '' : STAND_GLSL + (arms ? ARMS_GLSL : '') + LIFT_GLSL) + CLEAR_GLSL);
+    shader.vertexShader =
+      (kind === 'seat' ? '' : 'attribute vec3 aFan;\n')
+      + 'uniform float uHome;\nuniform float uAway;\nuniform float uTime;\nuniform vec3 uCam;\n'
+      + shader.vertexShader;
+    const motion =
+      kind === 'seat'
+        ? ''
+        : kind === 'arms'
+          ? `${STAND_GLSL}
+        transformed.y *= up;
+        transformed.x *= mix(0.2, 1.0, up);
+        transformed.z *= mix(0.2, 1.0, up);
+        transformed.y += lift;`
+          : `${STAND_GLSL}
+        transformed.y += lift;`;
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+${motion}
+${CLEAR_GLSL}`,
+    );
   };
-  mat.customProgramCacheKey = () => `crowd-${kind}`;
+  mat.customProgramCacheKey = () => `crowd-${kind}-v2`;
   return mat;
-};
+}
 
-/** Raised arms: two thin boxes in a V from the shoulders, base at y = 0. */
-const armsGeometry = () => {
-  // Thick enough to read from the broadcast camera, ~100 ft away.
-  const arm = (side: number) => new THREE.BoxGeometry(0.4, 1.7, 0.36)
-    .translate(0, 0.8, 0)
-    .rotateZ(-side * 0.5)
-    .translate(side * 0.5, 0, 0);
-  return mergeParts([arm(1), arm(-1)], ['position', 'normal', 'uv']);
-};
+/* ------------------------------------------------------------------ */
+/* Full 2-tier 360° Bowl: lower bowl, illuminated aisles, vomitories,  */
+/* mezzanine + glass suites + upper LED ribbon, upper bowl, shell wall */
+/* ------------------------------------------------------------------ */
+function Bowl({ primary, secondary, awayPrimary, hype, quality, upperLedMat }: ArenaProps & {
+  awayPrimary?: string;
+  hype?: React.MutableRefObject<CrowdHype>;
+  quality: QualityProfile;
+  upperLedMat: THREE.Material;
+}) {
+  const { upperBowl, pbr } = quality;
 
-function Bowl({ primary, secondary, awayPrimary, hype }: ArenaProps & { awayPrimary?: string; hype?: React.MutableRefObject<CrowdHype> }) {
-  const { risers, fans, heads, arms, flashSpots } = useMemo(() => {
-    const seats: { x: number; z: number; rot: number; row: number }[] = [];
-    for (let r = 0; r < ROWS; r++) {
+  const built = useMemo(() => {
+    const seats: { x: number; y: number; z: number; nx: number; nz: number; row: number; upper: boolean }[] = [];
+    const aisleSteps: { x: number; y: number; z: number; nx: number; nz: number }[] = [];
+
+    // Lower bowl rows (with radial aisle stairways cut cleanly through!)
+    for (let r = 0; r < LOWER_ROWS; r++) {
       const off = r * ROW_DEPTH;
-      ringPoints(BOWL_INSET_L + off, BOWL_INSET_W + off, CORNER_R + off, SEAT_PITCH).forEach((p) => {
-        seats.push({ x: p.x, z: p.z, rot: Math.atan2(p.nx, p.nz), row: r });
+      const hx = BOWL_INSET_L + off;
+      const hz = BOWL_INSET_W + off;
+      const y = r * ROW_RISE;
+      const pts = ringPoints(hx, hz, CORNER_R + off * 0.65, SEAT_PITCH);
+      pts.forEach((p) => {
+        if (isAisleSlot(p.x, p.z, p.seg)) {
+          aisleSteps.push({ x: p.x, y, z: p.z, nx: p.nx, nz: p.nz });
+        } else {
+          seats.push({ x: p.x, y, z: p.z, nx: p.nx, nz: p.nz, row: r, upper: false });
+        }
       });
     }
 
-    const box = new THREE.BoxGeometry(1, 1, 1);
-    const riserMat = standingCrowd(new THREE.MeshLambertMaterial({ color: '#2a3040' }), 'riser', false, true);
-    const risers = new THREE.InstancedMesh(box, riserMat, seats.length);
-    const fanGeo = new THREE.BoxGeometry(1.25, 1.9, 0.95);
-    const fanMat = standingCrowd(new THREE.MeshLambertMaterial(), 'body');
-    const fans = new THREE.InstancedMesh(fanGeo, fanMat, seats.length);
-    // ~3,300 heads: a 48-triangle sphere instead of 96 halves the bowl's
-    // geometry, and at stand distance nobody can count the facets.
-    const headGeo = new THREE.SphereGeometry(0.42, 6, 4);
-    const headMat = standingCrowd(new THREE.MeshLambertMaterial(), 'head');
-    const heads = new THREE.InstancedMesh(headGeo, headMat, seats.length);
-    const armGeo = armsGeometry();
-    const armMat = standingCrowd(new THREE.MeshLambertMaterial(), 'arms', true);
-    const arms = new THREE.InstancedMesh(armGeo, armMat, seats.length);
-    // Per fan: rhythm, home or away, how into it (see standingCrowd).
-    const fanAttr = new Float32Array(seats.length * 3);
+    // Upper bowl rows (when enabled on Ultra/High)
+    if (upperBowl) {
+      for (let r = 0; r < UPPER_ROWS; r++) {
+        const off = UPPER_START_OFFSET + r * (ROW_DEPTH * 1.05);
+        const hx = BOWL_INSET_L + off;
+        const hz = BOWL_INSET_W + off;
+        const y = UPPER_START_Y + r * (ROW_RISE * 1.15);
+        const pts = ringPoints(hx, hz, CORNER_R + off * 0.65, SEAT_PITCH * 1.35);
+        pts.forEach((p) => {
+          if (!isAisleSlot(p.x, p.z, p.seg)) {
+            seats.push({ x: p.x, y, z: p.z, nx: p.nx, nz: p.nz, row: LOWER_ROWS + r, upper: true });
+          }
+        });
+      }
+    }
+
+    const total = seats.length;
+    // Contoured concrete riser + seatback in one instanced mesh
+    const riserGeo = mergeParts([
+      new THREE.BoxGeometry(SEAT_PITCH + 0.14, ROW_RISE, ROW_DEPTH),
+      new THREE.BoxGeometry(SEAT_PITCH * 0.78, 1.35, 0.24).translate(0, ROW_RISE * 0.5 + 0.65, -0.58),
+    ], ['position', 'normal', 'uv']);
+    // Sculpted spectator torso (tapered chest/shoulders)
+    const fanGeo = new THREE.CylinderGeometry(0.46, 0.36, 1.72, 7);
+    const headGeo = new THREE.SphereGeometry(0.35, 7, 5);
+    const armGeo = mergeParts([
+      new THREE.CylinderGeometry(0.08, 0.11, 1.15, 5).rotateZ(0.24).translate(-0.46, 0.58, 0.05),
+      new THREE.CylinderGeometry(0.08, 0.11, 1.15, 5).rotateZ(-0.24).translate(0.46, 0.58, 0.05),
+    ], ['position', 'normal', 'uv']);
+
+    const seatMat = crowdMaterial('seat');
+    const bodyMat = crowdMaterial('body');
+    const armMat = crowdMaterial('arms');
+
+    const risers = new THREE.InstancedMesh(riserGeo, seatMat, total);
+    const fans = new THREE.InstancedMesh(fanGeo, bodyMat, total);
+    const heads = new THREE.InstancedMesh(headGeo, bodyMat, total);
+    const arms = new THREE.InstancedMesh(armGeo, armMat, total);
+
+    // Illuminated stepped aisles (concrete stairs + warm amber LED riser lip)
+    const stepGeo = new THREE.BoxGeometry(SEAT_PITCH + 0.12, ROW_RISE, ROW_DEPTH);
+    const stepMat = new THREE.MeshLambertMaterial({ color: '#1b1f29' });
+    const stairs = new THREE.InstancedMesh(stepGeo, stepMat, Math.max(1, aisleSteps.length));
+
+    const stripGeo = new THREE.BoxGeometry(SEAT_PITCH * 0.72, 0.12, 0.12);
+    const stripMat = new THREE.MeshBasicMaterial({ color: '#ffae42' });
+    const stepLights = new THREE.InstancedMesh(stripGeo, stripMat, Math.max(1, aisleSteps.length));
+
+    let seed = 1337;
+    const rnd = () => {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647;
+    };
+
+    const neutrals = ['#222733', '#343b4a', '#1b202b', '#495264', '#2e2b33', '#d0d3db'];
+    const skins = ['#f1c7a3', '#d9a57c', '#b97a52', '#8d5a3b', '#6b4029', '#4a2c1d'];
+    const shirtFor = (): [string, boolean] => {
+      const k = rnd();
+      if (k < 0.36) return [primary, false];
+      if (k < 0.50) return [secondary, false];
+      if (awayPrimary && k < 0.58) return [awayPrimary, true];
+      return [neutrals[Math.floor(rnd() * neutrals.length)], false];
+    };
 
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
     const c = new THREE.Color();
-    // A home crowd: three in four in the home colors, a few away fans, the
-    // rest in street clothes. It was a third in the primary color, which on
-    // screen read as a neutral building rather than a home floor.
-    const neutral = ['#f2f2f2', '#1b1d24', '#2b3a55', '#d9d2c3'];
-    /** The fan's shirt, and whether he's here for the visitors. */
-    const shirtFor = (): [string, boolean] => {
-      const r = rnd();
-      if (r < 0.55) return [primary, false];
-      if (r < 0.75) return [secondary, false];
-      if (r < 0.85) return [awayPrimary ?? '#7a1f2b', true];
-      return [neutral[Math.floor(rnd() * neutral.length)], false];
-    };
-    const skins = ['#f1c7a3', '#d9a57c', '#b97a52', '#8d5a3b', '#5c3826'];
-    let seed = 7;
-    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const seatBaseColor = new THREE.Color(primary).multiplyScalar(0.18).add(new THREE.Color('#131722'));
+    const fanAttr = new Float32Array(total * 3);
     const flashSpots: THREE.Vector3[] = [];
+    const maxRow = upperBowl ? LOWER_ROWS + UPPER_ROWS - 1 : LOWER_ROWS - 1;
 
     seats.forEach((s, i) => {
-      const top = 1 + s.row * ROW_RISE;
-      q.setFromAxisAngle(up, s.rot);
-      // Riser: a solid step from the floor to this row's height.
-      m.compose(new THREE.Vector3(s.x, top / 2, s.z), q, new THREE.Vector3(SEAT_PITCH * 1.02, top, ROW_DEPTH * 1.02));
+      const yaw = Math.atan2(s.nx, s.nz);
+      q.setFromAxisAngle(up, yaw);
+      const top = s.y + ROW_RISE;
+      m.compose(new THREE.Vector3(s.x, s.y + ROW_RISE / 2, s.z), q, new THREE.Vector3(1, 1, 1));
       risers.setMatrixAt(i, m);
-      c.set(s.row % 2 ? '#161a24' : '#1b2030').multiplyScalar(1 - (s.row / (ROWS - 1)) * 0.5);
+      const dusk = s.upper
+        ? 0.34 - ((s.row - LOWER_ROWS) / Math.max(1, UPPER_ROWS)) * 0.14
+        : 1.0 - (s.row / Math.max(1, LOWER_ROWS - 1)) * 0.52;
+      c.copy(seatBaseColor).multiplyScalar(0.75 + 0.35 * dusk);
       risers.setColorAt(i, c);
-      // A few empty seats keep it from reading as wallpaper.
-      const empty = rnd() < 0.07;
-      const h = empty ? 0.001 : 0.9 + rnd() * 0.25;
-      m.compose(new THREE.Vector3(s.x, top + 0.95 * h, s.z), q, new THREE.Vector3(1, h, 1));
+
+      const empty = rnd() < (s.upper ? 0.14 : 0.06);
+      const h = empty ? 0.001 : 0.88 + rnd() * 0.24;
+      m.compose(new THREE.Vector3(s.x, top + 0.88 * h, s.z), q, new THREE.Vector3(1, h, 1));
       fans.setMatrixAt(i, m);
-      // Darker than their real colors: the house lights are on the court, and
-      // a crowd lit like the floor fights it for attention. Each row up sits
-      // further from the light, so the bowl fades into the dark toward the
-      // back (PLANO-3D Etapa 2: the penumbra, without a single extra light).
-      const dusk = 1 - (s.row / (ROWS - 1)) * 0.55;
       const [shirt, visitor] = shirtFor();
-      c.set(shirt).multiplyScalar((0.38 + rnd() * 0.2) * dusk);
+      c.set(shirt).multiplyScalar((0.40 + rnd() * 0.22) * dusk);
       fans.setColorAt(i, c);
-      m.compose(new THREE.Vector3(s.x, top + 1.9 * h + 0.4, s.z), q, new THREE.Vector3(h, h, h));
+
+      m.compose(new THREE.Vector3(s.x, top + 1.82 * h + 0.36, s.z), q, new THREE.Vector3(h, h, h));
       heads.setMatrixAt(i, m);
-      c.set(skins[Math.floor(rnd() * skins.length)]).multiplyScalar(0.55 * dusk);
+      c.set(skins[Math.floor(rnd() * skins.length)]).multiplyScalar(0.56 * dusk);
       heads.setColorAt(i, c);
-      // Arms from the shoulders, in the same skin, a little lighter: up in
-      // the air they catch the light the seated crowd doesn't.
-      m.compose(new THREE.Vector3(s.x, top + 1.75 * h, s.z), q, new THREE.Vector3(h, h, h));
+
+      m.compose(new THREE.Vector3(s.x, top + 1.65 * h, s.z), q, new THREE.Vector3(h, h, h));
       arms.setMatrixAt(i, m);
-      arms.setColorAt(i, c.multiplyScalar(1.5));
+      arms.setColorAt(i, c.multiplyScalar(1.4));
+
       fanAttr[i * 3] = rnd();
       fanAttr[i * 3 + 1] = visitor ? 0 : 1;
-      // Most are into it; some just watch.
       fanAttr[i * 3 + 2] = 0.55 + rnd() * 0.45;
-      if (!empty && flashSpots.length < FLASH_SPOTS && rnd() < 0.012) {
+
+      if (!empty && flashSpots.length < FLASH_SPOTS && rnd() < (s.upper ? 0.008 : 0.012)) {
         flashSpots.push(new THREE.Vector3(s.x, top + 1.9 * h + 0.9, s.z));
       }
     });
+
+    aisleSteps.forEach((st, i) => {
+      const yaw = Math.atan2(st.nx, st.nz);
+      q.setFromAxisAngle(up, yaw);
+      m.compose(new THREE.Vector3(st.x, st.y + ROW_RISE / 2, st.z), q, new THREE.Vector3(1, 1, 1));
+      stairs.setMatrixAt(i, m);
+      // Warm amber strip along the front edge of every aisle step
+      m.compose(
+        new THREE.Vector3(st.x + st.nx * (ROW_DEPTH * 0.48), st.y + ROW_RISE - 0.10, st.z + st.nz * (ROW_DEPTH * 0.48)),
+        q,
+        new THREE.Vector3(1, 1, 1),
+      );
+      stepLights.setMatrixAt(i, m);
+    });
+
     [fanGeo, headGeo, armGeo].forEach((g) => g.setAttribute('aFan', new THREE.InstancedBufferAttribute(fanAttr, 3)));
-    [risers, fans, heads, arms].forEach((im) => {
+    [risers, fans, heads, arms, stairs, stepLights].forEach((im) => {
       im.instanceMatrix.needsUpdate = true;
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
       im.frustumCulled = false;
     });
-    return { risers, fans, heads, arms, flashSpots };
-  }, [primary, secondary, awayPrimary]);
 
-  // Each side's level rises fast and settles slowly once its hold runs out.
+    // Architectural perimeter structures (glass front safety rail, mezzanine concrete fascia,
+    // 360° upper LED ribbon, luxury suite glass windows, and enclosed dark arena outer shell).
+    const railX = BOWL_INSET_L - 1.55;
+    const railZ = BOWL_INSET_W - 1.55;
+    const railR = CORNER_R - 0.5;
+    const glassRailGeo = buildPerimeterBandGeo(railX, railZ, railR, 0.7, 3.0, true, 24);
+    const railTopBarGeo = buildPerimeterBandGeo(railX, railZ, railR, 2.95, 3.18, true, 24);
+    const railBaseWallGeo = buildPerimeterBandGeo(railX, railZ, railR, 0, 0.75, true, 24);
+
+    const mezOff = LOWER_ROWS * ROW_DEPTH;
+    const mezX = BOWL_INSET_L + mezOff;
+    const mezZ = BOWL_INSET_W + mezOff;
+    const mezR = CORNER_R + mezOff * 0.65;
+    const mezY = LOWER_ROWS * ROW_RISE;
+    const mezConcreteGeo = buildPerimeterBandGeo(mezX, mezZ, mezR, mezY - 0.5, mezY + 2.4, true, 20);
+    const upperLedGeo = buildPerimeterBandGeo(mezX - 0.35, mezZ - 0.35, mezR - 0.2, mezY + 2.4, mezY + 5.0, true, 22);
+    const suiteGlassGeo = buildPerimeterBandGeo(mezX + 1.2, mezZ + 1.2, mezR + 0.6, mezY + 5.0, UPPER_START_Y, true, 30);
+
+    // Outer enclosed dark arena shell wall (eliminates the pitch-black void!)
+    const shellOff = upperBowl ? UPPER_START_OFFSET + UPPER_ROWS * (ROW_DEPTH * 1.05) + 4 : mezOff + 6;
+    const shellGeo = buildPerimeterBandGeo(
+      BOWL_INSET_L + shellOff,
+      BOWL_INSET_W + shellOff,
+      CORNER_R + shellOff * 0.65,
+      0,
+      118,
+      true,
+      16,
+    );
+
+    const concreteMat = pbr
+      ? new THREE.MeshStandardMaterial({ color: '#181c26', roughness: 0.85, metalness: 0.08 })
+      : new THREE.MeshLambertMaterial({ color: '#181c26' });
+    const shellMat = new THREE.MeshLambertMaterial({ color: '#0c0f17' });
+    const alumMat = pbr
+      ? new THREE.MeshStandardMaterial({ color: '#8f98a8', roughness: 0.28, metalness: 0.85 })
+      : new THREE.MeshLambertMaterial({ color: '#7d8594' });
+    const glassRailMat = pbr
+      ? new THREE.MeshStandardMaterial({
+          color: '#cfe3f5', roughness: 0.08, metalness: 0.1,
+          transparent: true, opacity: 0.18, envMapIntensity: 1.4, depthWrite: false, side: THREE.DoubleSide,
+        })
+      : new THREE.MeshBasicMaterial({ color: '#9bb5cc', transparent: true, opacity: 0.15, depthWrite: false, side: THREE.DoubleSide });
+    const suiteMat = new THREE.MeshStandardMaterial({
+      color: '#1b1d24',
+      emissive: '#ffb86c',
+      emissiveIntensity: 0.16,
+      roughness: 0.18,
+      metalness: 0.4,
+    });
+
+    return {
+      risers, fans, heads, arms, stairs, stepLights, flashSpots,
+      glassRailGeo, railTopBarGeo, railBaseWallGeo,
+      mezConcreteGeo, upperLedGeo, suiteGlassGeo, shellGeo,
+      concreteMat, shellMat, alumMat, glassRailMat, suiteMat,
+      maxRow,
+    };
+  }, [primary, secondary, awayPrimary, upperBowl, pbr]);
+
   const level = useRef({ home: 0, away: 0 });
   useFrame(({ clock, camera }, dt) => {
     crowdUniforms.uCam.value.copy(camera.position);
@@ -312,13 +518,56 @@ function Bowl({ primary, secondary, awayPrimary, hype }: ArenaProps & { awayPrim
     crowdUniforms.uTime.value = clock.getElapsedTime();
   });
 
+  // 4 corner vomitory tunnel portals cut into the lower concourse perimeter
+  const tunnels: [number, number, number][] = [
+    [BOWL_INSET_L + 4, 4.5, BOWL_INSET_W + 4],
+    [-BOWL_INSET_L - 4, 4.5, BOWL_INSET_W + 4],
+    [BOWL_INSET_L + 4, 4.5, -BOWL_INSET_W - 4],
+    [-BOWL_INSET_L - 4, 4.5, -BOWL_INSET_W - 4],
+  ];
+
   return (
     <>
-      <primitive object={risers} />
-      <primitive object={fans} />
-      <primitive object={heads} />
-      <primitive object={arms} />
-      <Flashes spots={flashSpots} />
+      <primitive object={built.risers} />
+      <primitive object={built.fans} />
+      <primitive object={built.heads} />
+      <primitive object={built.arms} />
+      <primitive object={built.stairs} />
+      <primitive object={built.stepLights} />
+      {/* Front safety concourse knee-wall + glass railing + aluminum top bar */}
+      <mesh geometry={built.railBaseWallGeo} material={built.concreteMat} />
+      <mesh geometry={built.glassRailGeo} material={built.glassRailMat} />
+      <mesh geometry={built.railTopBarGeo} material={built.alumMat} />
+      {/* Mid-level mezzanine, 360° upper LED ribbon, and luxury suite boxes */}
+      <mesh geometry={built.mezConcreteGeo} material={built.concreteMat} />
+      {upperBowl ? (
+        <>
+          <mesh geometry={built.upperLedGeo} material={upperLedMat} />
+          <mesh geometry={built.suiteGlassGeo} material={built.suiteMat} />
+        </>
+      ) : null}
+      {/* Full enclosed stadium perimeter wall */}
+      <mesh geometry={built.shellGeo} material={built.shellMat} />
+      {/* 4 corner vomitory tunnel portals */}
+      {tunnels.map(([tx, ty, tz], i) => {
+        const yaw = Math.atan2(-tx, -tz);
+        return (
+          <group key={i} position={[tx, ty, tz]} rotation={[0, yaw, 0]}>
+            <mesh material={built.concreteMat}>
+              <boxGeometry args={[9.5, 9.2, 2.2]} />
+            </mesh>
+            <mesh position={[0, -0.5, 0.9]}>
+              <boxGeometry args={[7.0, 7.6, 0.8]} />
+              <meshBasicMaterial color="#05060a" />
+            </mesh>
+            <mesh position={[0, 3.85, 1.15]}>
+              <boxGeometry args={[6.4, 0.32, 0.16]} />
+              <meshBasicMaterial color="#5eead4" />
+            </mesh>
+          </group>
+        );
+      })}
+      <Flashes spots={built.flashSpots} />
     </>
   );
 }
@@ -326,12 +575,9 @@ function Bowl({ primary, secondary, awayPrimary, hype }: ArenaProps & { awayPrim
 /* ------------------------------------------------------------------ */
 /* Phone flashes in the crowd.                                         */
 /* ------------------------------------------------------------------ */
-// A few dozen fixed spots in the stands, one InstancedMesh of tiny additive
-// squares; each fires now and then for a few frames. Only the instances that
-// change get a new matrix, and nothing is lit -- it's paint, not light.
-const FLASH_SPOTS = 36;
-const FLASH_LIFE = 0.09; // seconds a flash stays up
-const FLASH_RATE = 2.2; // flashes per second across the whole bowl
+const FLASH_SPOTS = 42;
+const FLASH_LIFE = 0.09;
+const FLASH_RATE = 2.4;
 
 function Flashes({ spots }: { spots: THREE.Vector3[] }) {
   const mesh = useMemo(() => {
@@ -354,17 +600,14 @@ function Flashes({ spots }: { spots: THREE.Vector3[] }) {
     if (spots.length === 0) return;
     const now = clock.getElapsedTime();
     let dirty = false;
-    // Start new flashes at FLASH_RATE per second on average.
     if (Math.random() < FLASH_RATE * dt) {
       const i = Math.floor(Math.random() * spots.length);
-      // Not from a seat cleared for the lens: it would hang in the air.
       if (spots[i].distanceTo(camera.position) >= LENS_CLEAR_FT) until[i] = now + FLASH_LIFE;
     }
     for (let i = 0; i < spots.length; i++) {
       const on = until[i] > now;
       const was = until[i] > 0;
       if (on) {
-        // Face the camera so the square reads as a point of light.
         tmp.q.copy(camera.quaternion);
         tmp.s.setScalar(0.8 + Math.random() * 0.5);
         tmp.m.compose(spots[i], tmp.q, tmp.s);
@@ -384,90 +627,276 @@ function Flashes({ spots }: { spots: THREE.Vector3[] }) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Courtside: LED ribbons, scorer's table, benches.                    */
+/* Courtside: LED ribbons with hardware cabinet, pro scorer's table,   */
+/* VIP armchairs, team benches with seated reserves & standing coaches,*/
+/* and baseline broadcast cameras.                                     */
 /* ------------------------------------------------------------------ */
-// The ribbons flare and race for a moment after every basket.
-const LED_BASE = 1.1;
-const LED_FLASH = 1.2; // seconds
+const LED_BASE = 1.05;
+const LED_PEAK = 1.9;
+const LED_HOLD = 2.0;
 
-function Courtside({ primary, secondary, label, scored }: ArenaProps & { label?: string; scored: number }) {
-  const led = useMemo(() => {
-    const tex = buildLedTexture(primary, secondary, label);
-    tex.repeat.set(6, 1);
-    return new THREE.MeshLambertMaterial({ color: '#000', emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: LED_BASE });
-  }, [primary, secondary, label]);
-  const flash = useRef(0);
-  const lastScored = useRef(scored);
+function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sharedLedTex, sharedLedMat }: ArenaProps & {
+  awayPrimary?: string;
+  label?: string;
+  scored?: number;
+  quality: QualityProfile;
+  sharedLedTex: THREE.DataTexture;
+  sharedLedMat: THREE.MeshLambertMaterial;
+}) {
+  const { pbr, shadows, courtsideDetail } = quality;
+
+  const flare = useRef({ until: 0, last: scored ?? 0 });
   useEffect(() => {
-    if (scored > lastScored.current) flash.current = 1;
-    lastScored.current = scored;
+    if (scored !== undefined && scored > flare.current.last) flare.current.until = nowS() + LED_HOLD;
+    flare.current.last = scored ?? 0;
   }, [scored]);
-  const ledEnd = useMemo(() => {
-    const m = led.clone();
-    m.emissiveMap = led.emissiveMap!.clone();
-    m.emissiveMap.repeat.set(3, 1);
-    m.emissiveMap.needsUpdate = true;
-    return m;
-  }, [led]);
 
-  useFrame(({ clock }, dt) => {
-    const f = flash.current;
-    const speed = 0.04 + f * 0.6;
-    led.emissiveMap!.offset.x = (led.emissiveMap!.offset.x + dt * speed) % 1;
-    ledEnd.emissiveMap!.offset.x = (ledEnd.emissiveMap!.offset.x + dt * speed) % 1;
-    const glow = LED_BASE + f * 1.4 * (0.6 + 0.4 * Math.sin(clock.getElapsedTime() * 28));
-    led.emissiveIntensity = glow;
-    ledEnd.emissiveIntensity = glow;
-    flash.current = Math.max(0, f - dt / LED_FLASH);
+  useFrame((_, dt) => {
+    const lit = nowS() < flare.current.until;
+    const target = lit ? LED_PEAK : LED_BASE;
+    sharedLedMat.emissiveIntensity += (target - sharedLedMat.emissiveIntensity) * Math.min(1, dt * (lit ? 12 : 2.5));
+    sharedLedTex.offset.x = (sharedLedTex.offset.x + dt * (lit ? 0.24 : 0.065)) % 1;
   });
 
-  const chairs = useMemo(() => {
-    const geo = new THREE.BoxGeometry(1.6, 3, 1.5);
-    const mat = new THREE.MeshLambertMaterial({ color: primary });
-    const xs: number[] = [];
-    for (let x = 9; x <= 27; x += 2.2) xs.push(x, -x);
-    const im = new THREE.InstancedMesh(geo, mat, xs.length);
+  const furniture = useMemo(() => {
+    const darkMetal = pbr
+      ? new THREE.MeshStandardMaterial({ color: '#161922', roughness: 0.42, metalness: 0.65 })
+      : new THREE.MeshLambertMaterial({ color: '#161922' });
+    const leather = pbr
+      ? new THREE.MeshStandardMaterial({ color: '#1c1f28', roughness: 0.58, metalness: 0.05 })
+      : new THREE.MeshLambertMaterial({ color: '#1c1f28' });
+    const homePad = pbr
+      ? new THREE.MeshStandardMaterial({ color: primary, roughness: 0.54, metalness: 0.04 })
+      : new THREE.MeshLambertMaterial({ color: primary });
+    const awayPad = pbr
+      ? new THREE.MeshStandardMaterial({ color: awayPrimary ?? secondary, roughness: 0.54, metalness: 0.04 })
+      : new THREE.MeshLambertMaterial({ color: awayPrimary ?? secondary });
+    const screenGlow = new THREE.MeshBasicMaterial({ color: '#7dd3fc' });
+    const tallyRed = new THREE.MeshBasicMaterial({ color: '#ff2b20' });
+    const coolerMat = pbr
+      ? new THREE.MeshStandardMaterial({ color: '#ff6a14', roughness: 0.35, metalness: 0.05 })
+      : new THREE.MeshLambertMaterial({ color: '#ff6a14' });
+    const coachSuit = pbr
+      ? new THREE.MeshStandardMaterial({ color: '#1e222c', roughness: 0.72, metalness: 0.04 })
+      : new THREE.MeshLambertMaterial({ color: '#1e222c' });
+
+    // Bench & VIP armchairs (cushioned seat + angled backrest + armrests, instanced!)
+    const chairGeo = mergeParts([
+      new THREE.BoxGeometry(1.75, 0.28, 1.55).translate(0, 1.35, 0),
+      new THREE.BoxGeometry(1.75, 1.75, 0.26).translate(0, 2.25, -0.66),
+      new THREE.BoxGeometry(0.18, 0.75, 1.45).translate(-0.82, 1.75, -0.05),
+      new THREE.BoxGeometry(0.18, 0.75, 1.45).translate(0.82, 1.75, -0.05),
+      new THREE.BoxGeometry(0.16, 1.35, 0.16).translate(-0.72, 0.67, 0.58),
+      new THREE.BoxGeometry(0.16, 1.35, 0.16).translate(0.72, 0.67, 0.58),
+      new THREE.BoxGeometry(0.16, 1.35, 0.16).translate(-0.72, 0.67, -0.58),
+      new THREE.BoxGeometry(0.16, 1.35, 0.16).translate(0.72, 0.67, -0.58),
+    ], ['position', 'normal', 'uv']);
+
+    const chairPlacements: { x: number; z: number; ry: number; color: string }[] = [];
+    // Far sideline team benches: 10 seats home (-x), 10 seats away (+x)
+    for (let i = 0; i < 10; i++) {
+      chairPlacements.push({ x: -12.5 - i * 2.1, z: -(HALF_W + 7.5), ry: 0, color: primary });
+      chairPlacements.push({ x: 12.5 + i * 2.1, z: -(HALF_W + 7.5), ry: 0, color: awayPrimary ?? secondary });
+    }
+    // Near sideline VIP courtside armchairs
+    if (courtsideDetail) {
+      for (let i = -14; i <= 14; i++) {
+        chairPlacements.push({ x: i * 2.4, z: HALF_W + 7.6, ry: Math.PI, color: '#20242f' });
+      }
+    }
+
+    const chairs = new THREE.InstancedMesh(chairGeo, new THREE.MeshLambertMaterial({ color: '#ffffff' }), chairPlacements.length);
     const m = new THREE.Matrix4();
-    xs.forEach((x, i) => { m.makeTranslation(x, 1.5, HALF_W + 7.5); im.setMatrixAt(i, m); });
-    im.instanceMatrix.needsUpdate = true;
-    return im;
-  }, [primary]);
+    const q = new THREE.Quaternion();
+    const up = new THREE.Vector3(0, 1, 0);
+    const col = new THREE.Color();
+    chairPlacements.forEach((cp, i) => {
+      q.setFromAxisAngle(up, cp.ry);
+      m.compose(new THREE.Vector3(cp.x, 0, cp.z), q, new THREE.Vector3(1, 1, 1));
+      chairs.setMatrixAt(i, m);
+      col.set(cp.color);
+      chairs.setColorAt(i, col);
+    });
+    chairs.instanceMatrix.needsUpdate = true;
+    if (chairs.instanceColor) chairs.instanceColor.needsUpdate = true;
+    chairs.castShadow = shadows;
+    chairs.receiveShadow = shadows;
+
+    // Seated reserve players on both benches (7 home + 7 away + 4 scorer table officials)
+    const seatedTorsoGeo = mergeParts([
+      new THREE.CylinderGeometry(0.46, 0.38, 1.75, 8).translate(0, 2.35, -0.15),
+      new THREE.CylinderGeometry(0.20, 0.16, 1.25, 6).rotateX(Math.PI / 2).translate(-0.24, 1.55, 0.45),
+      new THREE.CylinderGeometry(0.20, 0.16, 1.25, 6).rotateX(Math.PI / 2).translate(0.24, 1.55, 0.45),
+      new THREE.CylinderGeometry(0.14, 0.12, 1.35, 6).translate(-0.24, 0.72, 0.98),
+      new THREE.CylinderGeometry(0.14, 0.12, 1.35, 6).translate(0.24, 0.72, 0.98),
+    ], ['position', 'normal', 'uv']);
+    const seatedHeadGeo = new THREE.SphereGeometry(0.35, 8, 6);
+
+    const seatedList: { x: number; z: number; shirt: string; skin: string }[] = [];
+    const skins = ['#f1c7a3', '#c88b62', '#8d5a3b', '#6b4029', '#b97a52', '#4a2c1d'];
+    if (courtsideDetail) {
+      for (let i = 0; i < 7; i++) {
+        seatedList.push({ x: -14.6 - i * 2.1, z: -(HALF_W + 7.5), shirt: primary, skin: skins[i % skins.length] });
+        seatedList.push({ x: 14.6 + i * 2.1, z: -(HALF_W + 7.5), shirt: awayPrimary ?? '#eaeaea', skin: skins[(i + 2) % skins.length] });
+      }
+      // 4 officials at the scorer's table
+      for (let i = 0; i < 4; i++) {
+        seatedList.push({ x: -6.0 + i * 4.0, z: -(HALF_W + 8.6), shirt: '#232836', skin: skins[(i + 1) % skins.length] });
+      }
+    }
+    const seatedBodies = new THREE.InstancedMesh(seatedTorsoGeo, new THREE.MeshLambertMaterial({ color: '#ffffff' }), Math.max(1, seatedList.length));
+    const seatedHeads = new THREE.InstancedMesh(seatedHeadGeo, new THREE.MeshLambertMaterial({ color: '#ffffff' }), Math.max(1, seatedList.length));
+    if (seatedList.length === 0) {
+      m.makeScale(0, 0, 0);
+      seatedBodies.setMatrixAt(0, m);
+      seatedHeads.setMatrixAt(0, m);
+    } else {
+      seatedList.forEach((sp, i) => {
+        m.makeTranslation(sp.x, 0, sp.z);
+        seatedBodies.setMatrixAt(i, m);
+        col.set(sp.shirt);
+        seatedBodies.setColorAt(i, col);
+        m.makeTranslation(sp.x, 3.55, sp.z - 0.15);
+        seatedHeads.setMatrixAt(i, m);
+        col.set(sp.skin);
+        seatedHeads.setColorAt(i, col);
+      });
+    }
+    seatedBodies.instanceMatrix.needsUpdate = true;
+    seatedHeads.instanceMatrix.needsUpdate = true;
+    if (seatedBodies.instanceColor) seatedBodies.instanceColor.needsUpdate = true;
+    if (seatedHeads.instanceColor) seatedHeads.instanceColor.needsUpdate = true;
+
+    return {
+      darkMetal, leather, homePad, awayPad, screenGlow, tallyRed, coolerMat, coachSuit,
+      chairs, seatedBodies, seatedHeads,
+    };
+  }, [primary, secondary, awayPrimary, pbr, shadows, courtsideDetail]);
+
+  const sideLedZ = -(HALF_W + 5.6);
+  const endLedX = HALF_L + 11.4;
 
   return (
     <group>
-      {/* Sideline ribbons, behind the benches on the near side and courtside on the far. */}
-      {[[0, HALF_W + 9.6, 0], [0, -(HALF_W + 7), Math.PI]].map(([x, z, r], i) => (
-        <mesh key={`s${i}`} position={[x, 1.4, z]} rotation={[0, r, 0]} material={led}>
-          <boxGeometry args={[HALF_L * 2 + 8, 2.8, 0.4]} />
+      {/* Far sideline LED board with beveled matte-black hardware frame */}
+      <group position={[0, 1.35, sideLedZ]}>
+        <mesh position={[0, 0, -0.35]} material={furniture.darkMetal}>
+          <boxGeometry args={[100.8, 2.86, 0.65]} />
         </mesh>
-      ))}
+        <mesh material={sharedLedMat}>
+          <planeGeometry args={[100, 2.55]} />
+        </mesh>
+      </group>
+
+      {/* Baseline LED boards behind both hoops */}
       {[1, -1].map((s) => (
-        <mesh key={`b${s}`} position={[s * (HALF_L + 11), 1.4, 0]} rotation={[0, s > 0 ? -Math.PI / 2 : Math.PI / 2, 0]} material={ledEnd}>
-          <boxGeometry args={[HALF_W * 2 + 6, 2.8, 0.4]} />
-        </mesh>
+        <group key={s} position={[s * endLedX, 1.35, 0]} rotation={[0, s > 0 ? -Math.PI / 2 : Math.PI / 2, 0]}>
+          <mesh position={[0, 0, -0.35]} material={furniture.darkMetal}>
+            <boxGeometry args={[52.8, 2.86, 0.65]} />
+          </mesh>
+          <mesh material={sharedLedMat}>
+            <planeGeometry args={[52, 2.55]} />
+          </mesh>
+        </group>
       ))}
 
-      {/* Scorer's table at center court, near sideline. */}
-      <mesh position={[0, 1.6, HALF_W + 6]}>
-        <boxGeometry args={[24, 3.2, 3]} />
-        <meshLambertMaterial color="#14161d" />
-      </mesh>
-      <mesh position={[0, 1.6, HALF_W + 4.48]} material={led}>
-        <boxGeometry args={[23.6, 2.6, 0.05]} />
-      </mesh>
-      <primitive object={chairs} />
+      {/* Pro Scorer's Table at midcourt behind the LED fascia, with 3 glowing stat monitors */}
+      <group position={[0, 0, -(HALF_W + 7.6)]}>
+        <mesh position={[0, 1.45, 0]} material={furniture.darkMetal} castShadow={shadows} receiveShadow={shadows}>
+          <boxGeometry args={[20.5, 2.9, 3.0]} />
+        </mesh>
+        <mesh position={[0, 2.95, 0]} material={furniture.leather}>
+          <boxGeometry args={[21.0, 0.16, 3.4]} />
+        </mesh>
+        {courtsideDetail ? (
+          <>
+            {[-5.5, 0, 5.5].map((mx, i) => (
+              <group key={i} position={[mx, 3.05, -0.2]}>
+                <mesh position={[0, 0.45, -0.25]} rotation={[-0.25, 0, 0]} material={furniture.darkMetal}>
+                  <boxGeometry args={[1.6, 1.0, 0.1]} />
+                </mesh>
+                <mesh position={[0, 0.45, -0.19]} rotation={[-0.25, 0, 0]} material={furniture.screenGlow}>
+                  <planeGeometry args={[1.45, 0.85]} />
+                </mesh>
+              </group>
+            ))}
+          </>
+        ) : null}
+      </group>
+
+      {/* Team bench chairs + VIP courtside armchairs + seated reserves */}
+      <primitive object={furniture.chairs} />
+      <primitive object={furniture.seatedBodies} />
+      <primitive object={furniture.seatedHeads} />
+
+      {/* Standing Head Coaches & Gatorade Coolers on each team sideline */}
+      {courtsideDetail ? (
+        <>
+          {[-12.2, 12.2].map((cx, i) => (
+            <group key={i} position={[cx, 0, -(HALF_W + 5.8)]}>
+              {/* Standing Head Coach in dark blazer */}
+              <mesh position={[0, 1.4, 0]} material={furniture.coachSuit} castShadow={shadows}>
+                <cylinderGeometry args={[0.38, 0.34, 2.8, 8]} />
+              </mesh>
+              <mesh position={[0, 3.9, 0]} material={furniture.coachSuit} castShadow={shadows}>
+                <cylinderGeometry args={[0.50, 0.42, 2.1, 8]} />
+              </mesh>
+              <mesh position={[0, 5.3, 0]}>
+                <sphereGeometry args={[0.36, 8, 6]} />
+                <meshLambertMaterial color={i === 0 ? '#d9a57c' : '#8d5a3b'} />
+              </mesh>
+            </group>
+          ))}
+          {/* Sideline Gatorade coolers beside each bench */}
+          {[-34.5, 34.5].map((gx, i) => (
+            <group key={i} position={[gx, 0, -(HALF_W + 7.2)]}>
+              <mesh position={[0, 1.2, 0]} material={furniture.darkMetal}>
+                <boxGeometry args={[1.8, 2.4, 1.8]} />
+              </mesh>
+              <mesh position={[0, 3.1, 0]} material={furniture.coolerMat}>
+                <cylinderGeometry args={[0.72, 0.68, 1.7, 12]} />
+              </mesh>
+            </group>
+          ))}
+          {/* 4 Baseline Broadcast TV Cameras with tally lights */}
+          {[
+            [HALF_L + 6.5, 11.5, -Math.PI / 2 - 0.2],
+            [HALF_L + 6.5, -11.5, -Math.PI / 2 + 0.2],
+            [-(HALF_L + 6.5), 11.5, Math.PI / 2 + 0.2],
+            [-(HALF_L + 6.5), -11.5, Math.PI / 2 - 0.2],
+          ].map(([bx, bz, ry], i) => (
+            <group key={i} position={[bx, 0, bz]} rotation={[0, ry, 0]}>
+              <mesh position={[0, 1.6, 0]} material={furniture.darkMetal}>
+                <cylinderGeometry args={[0.12, 0.55, 3.2, 6]} />
+              </mesh>
+              <mesh position={[0, 3.4, 0.2]} material={furniture.darkMetal}>
+                <boxGeometry args={[0.9, 0.85, 1.9]} />
+              </mesh>
+              <mesh position={[0, 3.4, 1.35]} rotation={[Math.PI / 2, 0, 0]} material={furniture.darkMetal}>
+                <cylinderGeometry args={[0.34, 0.24, 0.75, 10]} />
+              </mesh>
+              <mesh position={[0, 3.92, 0.85]} material={furniture.tallyRed}>
+                <sphereGeometry args={[0.09, 6, 6]} />
+              </mesh>
+            </group>
+          ))}
+        </>
+      ) : null}
     </group>
   );
 }
 
 /* ------------------------------------------------------------------ */
-/* Center-hung scoreboard and the ceiling.                             */
+/* Center-hung 4-sided pro Jumbotron with steel crown & corner LEDs.   */
 /* ------------------------------------------------------------------ */
-function Scoreboard({ primary, secondary, board, awayPrimary }: ArenaProps & { board: ScoreboardData; awayPrimary: string }) {
-  // One texture on all four screens, repainted only when what it shows changes.
+function Scoreboard({ primary, secondary, board, awayPrimary, pbr }: ArenaProps & {
+  board: ScoreboardData;
+  awayPrimary: string;
+  pbr: boolean;
+}) {
   const tex = useMemo(() => buildScoreboardTexture(), []);
   const screen = useMemo(
-    () => new THREE.MeshLambertMaterial({ color: '#05060a', emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: 0.95 }),
+    () => new THREE.MeshLambertMaterial({ color: '#05060a', emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: 1.0 }),
     [tex],
   );
   const face = {
@@ -482,27 +911,45 @@ function Scoreboard({ primary, secondary, board, awayPrimary }: ArenaProps & { b
   };
   const key = JSON.stringify(face);
   useEffect(() => { paintScoreboard(tex, face); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const trim = useMemo(() => new THREE.MeshLambertMaterial({ color: '#05060a', emissive: secondary, emissiveIntensity: 0.45 }), [secondary]);
+
+  const trim = useMemo(
+    () => new THREE.MeshStandardMaterial({ color: '#080a10', emissive: secondary, emissiveIntensity: 0.75, roughness: 0.3 }),
+    [secondary],
+  );
+  const accentRing = useMemo(
+    () => new THREE.MeshStandardMaterial({ color: '#080a10', emissive: primary, emissiveIntensity: 0.65, roughness: 0.3 }),
+    [primary],
+  );
+  const chassis = useMemo(
+    () => (pbr
+      ? new THREE.MeshStandardMaterial({ color: '#141720', roughness: 0.35, metalness: 0.75 })
+      : new THREE.MeshLambertMaterial({ color: '#141720' })),
+    [pbr],
+  );
 
   return (
     <group position={[0, 62, 0]}>
-      <mesh>
-        <boxGeometry args={[22, 13, 16]} />
-        <meshLambertMaterial color="#0d0f15" />
-      </mesh>
-      {/* Four screens. */}
-      <mesh position={[0, 0, 8.05]} material={screen}><planeGeometry args={[20, 10.5]} /></mesh>
-      <mesh position={[0, 0, -8.05]} rotation={[0, Math.PI, 0]} material={screen}><planeGeometry args={[20, 10.5]} /></mesh>
-      <mesh position={[11.05, 0, 0]} rotation={[0, Math.PI / 2, 0]} material={screen}><planeGeometry args={[14, 10.5]} /></mesh>
-      <mesh position={[-11.05, 0, 0]} rotation={[0, -Math.PI / 2, 0]} material={screen}><planeGeometry args={[14, 10.5]} /></mesh>
-      {/* LED rings top and bottom. */}
-      <mesh position={[0, -6.8, 0]} material={trim}><boxGeometry args={[22.4, 0.5, 16.4]} /></mesh>
-      <mesh position={[0, 6.8, 0]} material={trim}><boxGeometry args={[22.4, 0.4, 16.4]} /></mesh>
-      {/* Rigging. */}
-      {[[-8, -6], [8, -6], [-8, 6], [8, 6]].map(([x, z], i) => (
-        <mesh key={i} position={[x, 30, z]}>
-          <cylinderGeometry args={[0.12, 0.12, 48, 6]} />
-          <meshLambertMaterial color="#20232b" />
+      <mesh material={chassis}><boxGeometry args={[23.5, 13.5, 17.5]} /></mesh>
+      {/* Four live HD faces */}
+      <mesh position={[0, 0, 8.82]} material={screen}><planeGeometry args={[21, 11]} /></mesh>
+      <mesh position={[0, 0, -8.82]} rotation={[0, Math.PI, 0]} material={screen}><planeGeometry args={[21, 11]} /></mesh>
+      <mesh position={[11.82, 0, 0]} rotation={[0, Math.PI / 2, 0]} material={screen}><planeGeometry args={[15, 11]} /></mesh>
+      <mesh position={[-11.82, 0, 0]} rotation={[0, -Math.PI / 2, 0]} material={screen}><planeGeometry args={[15, 11]} /></mesh>
+      {/* Chamfered corner accent pillars */}
+      {[[-11.7, -8.7], [11.7, -8.7], [-11.7, 8.7], [11.7, 8.7]].map(([x, z], i) => (
+        <mesh key={i} position={[x, 0, z]} material={trim}>
+          <boxGeometry args={[0.9, 13.6, 0.9]} />
+        </mesh>
+      ))}
+      {/* Twin glowing crown rings top & bottom */}
+      <mesh position={[0, -7.2, 0]} material={trim}><boxGeometry args={[24.4, 0.75, 18.4]} /></mesh>
+      <mesh position={[0, -8.0, 0]} material={accentRing}><boxGeometry args={[21.5, 0.45, 15.5]} /></mesh>
+      <mesh position={[0, 7.2, 0]} material={accentRing}><boxGeometry args={[24.4, 0.75, 18.4]} /></mesh>
+      <mesh position={[0, 8.4, 0]} material={chassis}><boxGeometry args={[18, 1.8, 13]} /></mesh>
+      {/* Heavy steel suspension truss cables up to roof rafters */}
+      {[[-8.5, -6.2], [8.5, -6.2], [-8.5, 6.2], [8.5, 6.2]].map(([x, z], i) => (
+        <mesh key={i} position={[x, 26, z]} material={chassis}>
+          <cylinderGeometry args={[0.16, 0.16, 38, 6]} />
         </mesh>
       ))}
     </group>
@@ -510,11 +957,8 @@ function Scoreboard({ primary, secondary, board, awayPrimary }: ArenaProps & { b
 }
 
 /* ------------------------------------------------------------------ */
-/* Championship banners in the rafters.                                 */
+/* Championship banners in the rafters.                                */
 /* ------------------------------------------------------------------ */
-// Over the far sideline's top rows (the TV camera sits at +z), facing the
-// floor: one quad per title, all reading from one texture
-// (richTextures.buildBannerTexture), up to 10 to a row.
 const BANNER_W_FT = 6;
 const BANNER_H_FT = 12;
 const BANNER_GAP = 1.6;
@@ -522,7 +966,7 @@ const BANNERS_PER_ROW = 14;
 
 function Banners({ years, primary, secondary }: { years: number[]; primary: string; secondary: string }) {
   const tex = useMemo(() => buildBannerTexture(years, primary, secondary), [years, primary, secondary]);
-  const mat = useMemo(() => (tex ? new THREE.MeshBasicMaterial({ map: tex, color: '#c9c9c9' }) : null), [tex]);
+  const mat = useMemo(() => (tex ? new THREE.MeshBasicMaterial({ map: tex, color: '#d0d0d0' }) : null), [tex]);
   const quads = useMemo(() => years.map((_, i) => {
     const g = new THREE.PlaneGeometry(BANNER_W_FT, BANNER_H_FT);
     const uv = g.getAttribute('uv');
@@ -531,12 +975,10 @@ function Banners({ years, primary, secondary }: { years: number[]; primary: stri
     const inRow = Math.min(BANNERS_PER_ROW, years.length - row * BANNERS_PER_ROW);
     const col = i % BANNERS_PER_ROW;
     const x = (col - (inRow - 1) / 2) * (BANNER_W_FT + BANNER_GAP);
-    // Over the jumbotron (y ~24-38), which hangs over the same stands; more
-    // rows go up, not down into it.
-    return { g, x, y: 44 + row * (BANNER_H_FT + 2) };
+    return { g, x, y: 46 + row * (BANNER_H_FT + 2) };
   }), [years]);
   if (!mat) return null;
-  const z = -(BOWL_INSET_W + ROWS * ROW_DEPTH - 4);
+  const z = -(BOWL_INSET_W + LOWER_ROWS * ROW_DEPTH - 2);
   return (
     <group position={[0, 0, z]}>
       {quads.map((q, i) => <mesh key={i} geometry={q.g} material={mat} position={[q.x, q.y, 0]} />)}
@@ -545,27 +987,23 @@ function Banners({ years, primary, secondary }: { years: number[]; primary: stri
 }
 
 /* ------------------------------------------------------------------ */
-/* The jumbotron on the far wall.                                       */
+/* Far-wall broadcast Jumbotron with architectural bezel.              */
 /* ------------------------------------------------------------------ */
-// The center-hung board sits 62 ft up, out of every broadcast framing. This
-// one hangs over the far stands, under the banners, where the TV and the wide
-// cameras see it: the score and clock, the game's top scorer, a call for
-// DEFENSE! while the visitors have the ball (the screen pulses), and the
-// moment after a home basket or during a replay. Painted with the platform
-// brush (richTextures.paintJumbo), only when what it shows changes.
 const JUMBO_FT_W = 45;
 const JUMBO_FT_H = (JUMBO_FT_W * JUMBO_H) / JUMBO_W;
-// Low enough for the broadcast camera on a phone held upright (it sees the far
-// wall up to ~50 ft; the last rows of fans hide the bottom edge a little).
-const JUMBO_Y = 31;
-const JUMBO_Z = -(BOWL_INSET_W + ROWS * ROW_DEPTH + 1.5);
+const JUMBO_Y = 33;
+const JUMBO_Z = -(BOWL_INSET_W + LOWER_ROWS * ROW_DEPTH + 0.5);
 
 export type JumboData = Omit<JumboFace, 'homeColor' | 'awayColor' | 'accent'>;
 
-function Jumbotron({ face, primary, secondary, awayPrimary }: { face: JumboData; primary: string; secondary: string; awayPrimary: string }) {
+function Jumbotron({ face, primary, secondary, awayPrimary }: {
+  face: JumboData;
+  primary: string;
+  secondary: string;
+  awayPrimary: string;
+}) {
   const tex = useMemo(() => createJumboTexture(), []);
   const mat = useMemo(() => new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }), [tex]);
-  // The accent: the home secondary when it reads on black, else white.
   const accent = useMemo(() => {
     const c = new THREE.Color(secondary);
     return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b > 0.18 ? secondary : '#f5f5f5';
@@ -582,9 +1020,13 @@ function Jumbotron({ face, primary, secondary, awayPrimary }: { face: JumboData;
   });
   return (
     <group position={[0, JUMBO_Y, JUMBO_Z]}>
-      <mesh position={[0, 0, -0.6]}>
-        <boxGeometry args={[JUMBO_FT_W + 2, JUMBO_FT_H + 2, 1]} />
-        <meshLambertMaterial color="#0b0d12" />
+      <mesh position={[0, 0, -0.75]}>
+        <boxGeometry args={[JUMBO_FT_W + 2.4, JUMBO_FT_H + 2.4, 1.3]} />
+        <meshStandardMaterial color="#0e1118" roughness={0.4} metalness={0.7} />
+      </mesh>
+      <mesh position={[0, JUMBO_FT_H / 2 + 1.15, -0.05]}>
+        <boxGeometry args={[JUMBO_FT_W + 2.4, 0.3, 0.25]} />
+        <meshStandardMaterial color={primary} emissive={primary} emissiveIntensity={0.65} />
       </mesh>
       <mesh material={mat}>
         <planeGeometry args={[JUMBO_FT_W, JUMBO_FT_H]} />
@@ -593,32 +1035,65 @@ function Jumbotron({ face, primary, secondary, awayPrimary }: { face: JumboData;
   );
 }
 
-function CeilingLights() {
-  const lights = useMemo(() => {
-    const geo = new THREE.BoxGeometry(3, 0.6, 3);
-    const mat = new THREE.MeshBasicMaterial({ color: '#fff7e8' });
+/* ------------------------------------------------------------------ */
+/* Arena Roof Trusses, Catwalks & Detailed Spotlight Banks.            */
+/* ------------------------------------------------------------------ */
+function ArenaRoof({ showTrusses }: { showTrusses: boolean }) {
+  const built = useMemo(() => {
+    // Detailed LED spotlight bank fixtures (metal housing + bright warm emitting face)
     const pts: [number, number][] = [];
-    for (let x = -60; x <= 60; x += 15) for (let z = -36; z <= 36; z += 18) pts.push([x, z]);
-    const im = new THREE.InstancedMesh(geo, mat, pts.length);
+    for (let x = -54; x <= 54; x += 18) for (let z = -34; z <= 34; z += 17) pts.push([x, z]);
+    const houseGeo = new THREE.BoxGeometry(5.6, 1.1, 3.2);
+    const lampGeo = new THREE.PlaneGeometry(4.8, 2.4);
+    lampGeo.rotateX(Math.PI / 2);
+
+    const housings = new THREE.InstancedMesh(houseGeo, new THREE.MeshLambertMaterial({ color: '#1b1f29' }), pts.length);
+    const lamps = new THREE.InstancedMesh(lampGeo, new THREE.MeshBasicMaterial({ color: '#fff6e4' }), pts.length);
     const m = new THREE.Matrix4();
-    pts.forEach(([x, z], i) => { m.makeTranslation(x, 118, z); im.setMatrixAt(i, m); });
-    im.instanceMatrix.needsUpdate = true;
-    return im;
-  }, []);
-  return <primitive object={lights} />;
+    pts.forEach(([x, z], i) => {
+      m.makeTranslation(x, 106, z);
+      housings.setMatrixAt(i, m);
+      m.makeTranslation(x, 105.4, z);
+      lamps.setMatrixAt(i, m);
+    });
+    housings.instanceMatrix.needsUpdate = true;
+    lamps.instanceMatrix.needsUpdate = true;
+
+    // Industrial crisscrossed roof steel trusses & perimeter catwalk
+    let trussMesh: THREE.Mesh | null = null;
+    if (showTrusses) {
+      const parts: THREE.BufferGeometry[] = [];
+      // 7 main transverse steel box girders spanning the stadium width
+      for (let x = -90; x <= 90; x += 30) {
+        parts.push(new THREE.BoxGeometry(1.4, 3.2, 165).translate(x, 110, 0));
+      }
+      // 4 longitudinal purlins / catwalk rails spanning the stadium length
+      for (const z of [-62, -26, 26, 62]) {
+        parts.push(new THREE.BoxGeometry(200, 2.2, 1.4).translate(0, 108.5, z));
+      }
+      trussMesh = new THREE.Mesh(
+        mergeParts(parts, ['position', 'normal', 'uv']),
+        new THREE.MeshLambertMaterial({ color: '#13161f' }),
+      );
+    }
+
+    return { housings, lamps, trussMesh };
+  }, [showTrusses]);
+
+  return (
+    <>
+      <primitive object={built.housings} />
+      <primitive object={built.lamps} />
+      {built.trussMesh ? <primitive object={built.trussMesh} /> : null}
+    </>
+  );
 }
 
 /* ------------------------------------------------------------------ */
-/* Spotlight beams, painted.                                            */
+/* Subtle volumetric spotlight beams (additive shader cones).          */
 /* ------------------------------------------------------------------ */
-// No real spotlights (no shadow maps, no extra lights -- PLANO-3D's budget):
-// open cones from the rig down to each light pool painted into the floor, in
-// additive blending. The shader fades a cone's silhouette edges (where the
-// surface turns away from the camera) and its foot, so it reads as light
-// through haze rather than as a plastic funnel. All cones are one geometry:
-// one draw call.
-const BEAM_TOP = 112;
-const BEAM_UNDER_SCOREBOARD = 54; // the center pool's beam starts below the scoreboard
+const BEAM_TOP = 104;
+const BEAM_UNDER_SCOREBOARD = 54;
 
 const beamVertex = `
   varying vec3 vN;
@@ -645,12 +1120,8 @@ const beamFragment = `
   void main() {
     float facing = abs(dot(normalize(vN), normalize(vV)));
     float body = facing * facing;
-    // Bright near the rig, thinning toward the floor and gone well before it,
-    // so a beam never lays haze over the paint (the center emblem).
-    float fade = smoothstep(0.05, 0.45, vH) * (0.2 + 0.8 * vH);
-    // A beam the camera is inside of, or looking straight down the length
-    // of, piles both faces over a big patch of screen: fade the near ones out.
-    float near = smoothstep(40.0, 95.0, vDist);
+    float fade = smoothstep(0.08, 0.48, vH) * (0.2 + 0.8 * vH);
+    float near = smoothstep(42.0, 96.0, vDist);
     gl_FragColor = vec4(uColor * (uStrength * body * fade * near), 1.0);
   }
 `;
@@ -659,9 +1130,8 @@ function SpotBeams() {
   const mesh = useMemo(() => {
     const parts = LIGHT_POOLS.map(([x, z]) => {
       const top = x === 0 && z === 0 ? BEAM_UNDER_SCOREBOARD : BEAM_TOP;
-      const g = new THREE.CylinderGeometry(1.6, 11, top, 24, 1, true);
+      const g = new THREE.CylinderGeometry(1.8, 12, top, 24, 1, true);
       g.translate(x, top / 2, z);
-      // 0 at the floor, 1 at the rig, whatever the cone's height.
       const pos = g.getAttribute('position');
       const h = new Float32Array(pos.count);
       for (let i = 0; i < pos.count; i++) h[i] = pos.getY(i) / top;
@@ -672,7 +1142,7 @@ function SpotBeams() {
     const mat = new THREE.ShaderMaterial({
       vertexShader: beamVertex,
       fragmentShader: beamFragment,
-      uniforms: { uColor: { value: new THREE.Color('#fff1d6') }, uStrength: { value: 0.12 } },
+      uniforms: { uColor: { value: new THREE.Color('#fff1d6') }, uStrength: { value: 0.09 } },
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -686,240 +1156,93 @@ function SpotBeams() {
   return <primitive object={mesh} />;
 }
 
-/* ------------------------------------------------------------------ */
-/* A basket: padded stanchion, glass, rim, net, shot clock.            */
-/* ------------------------------------------------------------------ */
-const BOARD_FACE = HALF_L - 4; // backboard plane, 4 ft inside the baseline
-export const RIM_X = 41.75;
-const RIM_Y = 10;
-
-// The net whips when the ball drops through: stretched long and pinched,
-// swinging back and forth, settling over NET_SETTLE seconds. Triggered here in
-// the 3D (the ball crossing rim height inside the ring), so it needs no data
-// from the director.
-const NET_SETTLE = 0.75;
-
-function Hoop({ side, primary, courtRef, shotClockMat, violation }: {
-  side: 1 | -1;
-  primary: string;
-  courtRef?: React.MutableRefObject<CourtState | null>;
-  shotClockMat: THREE.Material;
-  violation: boolean;
-}) {
-  const net = useMemo(() => {
-    const tex = buildNetTexture();
-    tex.repeat.set(1, 1);
-    // Tapered: wide at the rim, pinching in toward the bottom, a slight
-    // flare at the very end where the cords hang free.
-    const pts = [
-      new THREE.Vector2(0.75, 0),
-      new THREE.Vector2(0.66, -0.4),
-      new THREE.Vector2(0.54, -0.85),
-      new THREE.Vector2(0.44, -1.3),
-      new THREE.Vector2(0.47, -1.55),
-    ];
-    const geo = new THREE.LatheGeometry(pts, 20);
-    const mat = new THREE.MeshLambertMaterial({ map: tex, alphaTest: 0.5, side: THREE.DoubleSide });
-    return new THREE.Mesh(geo, mat);
-  }, []);
-
-  // LED edge around the glass, red, that lights on a shot-clock violation. Its
-  // trigger is the live shot clock (PLANO-3D Etapa 5); until then it sits dark.
-  const ledEdge = useMemo(() => {
-    const t = 0.1;
-    const parts = [
-      new THREE.BoxGeometry(0.14, t, 6).translate(0, 12.5 + t / 2, 0),
-      new THREE.BoxGeometry(0.14, t, 6).translate(0, 9.0 - t / 2, 0),
-      new THREE.BoxGeometry(0.14, 3.5 + 2 * t, t).translate(0, 10.75, 3 + t / 2),
-      new THREE.BoxGeometry(0.14, 3.5 + 2 * t, t).translate(0, 10.75, -3 - t / 2),
-    ];
-    const geo = mergeParts(parts, ['position', 'normal', 'uv']);
-    const mat = new THREE.MeshLambertMaterial({ color: '#2a0806', emissive: '#ff2a1a', emissiveIntensity: 0.12 });
-    const m = new THREE.Mesh(geo, mat);
-    m.name = 'shotClockEdge';
-    return m;
-  }, []);
-  // Lit when the shot clock runs out.
-  useEffect(() => {
-    (ledEdge.material as THREE.MeshLambertMaterial).emissiveIntensity = violation ? 2.2 : 0.12;
-  }, [violation, ledEdge]);
-
-  // What holds the rim: a mounting plate on the glass, the arm out to the
-  // ring, and the breakaway spring housing under it -- one mesh. Built in the
-  // rim's own frame (+x toward the glass).
-  const mount = useMemo(() => {
-    const toBoard = BOARD_FACE - RIM_X;
-    const arm = toBoard - 0.7;
-    const parts = [
-      new THREE.BoxGeometry(0.1, 0.9, 1.0).translate(toBoard - 0.12, -0.2, 0),
-      new THREE.BoxGeometry(arm, 0.14, 0.42).translate(0.7 + arm / 2, 0, 0),
-      new THREE.CylinderGeometry(0.13, 0.13, 0.42, 10).rotateZ(Math.PI / 2).translate(toBoard - 0.45, -0.26, 0),
-    ];
-    const geo = mergeParts(parts, ['position', 'normal', 'uv']);
-    return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: '#ff4f12' }));
-  }, []);
-
-  // The rim assembly pivots at the glass, so a dunk pulls it down and lets it
-  // spring back (Etapa 4 sets the kick, this eases it).
-  const pivot = useMemo(() => new THREE.Group(), []);
-  const ripple = useRef({ t: NET_SETTLE, lastY: 20 });
-  const kick = useRef(0);
-  useFrame((_, dt) => {
-    const court = courtRef?.current;
-    const r = ripple.current;
-    if (court) {
-      const b = court.ball;
-      const inRing = Math.hypot(b.x - side * RIM_X, b.z) < 0.8;
-      if (inRing && r.lastY > RIM_Y && b.y <= RIM_Y) r.t = 0;
-      r.lastY = b.y;
-      // A dunk finishing at this end yanks the rim down (PLANO-3D Etapa 4).
-      const dunker = court.players.find((p) => p.action === 'dunk' && (p.actionT ?? 0) > 0.55 && Math.sign(p.x) === side);
-      if (dunker && kick.current < 0.2) kick.current = 1;
-    }
-    if (r.t < NET_SETTLE) {
-      r.t += dt;
-      const env = Math.max(0, 1 - r.t / NET_SETTLE);
-      const k = r.t * 16;
-      net.scale.set(1 - 0.16 * env, 1 + 0.32 * env * Math.abs(Math.sin(k)), 1 - 0.16 * env);
-      net.rotation.x = 0.1 * env * Math.sin(k * 0.8);
-      net.rotation.z = 0.06 * env * Math.cos(k * 0.6);
-    } else if (net.scale.y !== 1) {
-      net.scale.set(1, 1, 1);
-      net.rotation.set(0, 0, 0);
-    }
-    kick.current = Math.max(0, kick.current - dt * 1.6);
-    // Pulled down, then a damped bounce back up.
-    pivot.rotation.z = side * 0.16 * kick.current * Math.cos((1 - kick.current) * 18);
-  });
-
-  const s = side;
-  const boardX = s * BOARD_FACE;
-  const glass = (
-    <meshPhongMaterial color="#d8e6f2" transparent opacity={0.22} shininess={90} depthWrite={false} />
-  );
-  const white = <meshLambertMaterial color="#f4f4f4" />;
-  const frame: [number, number, number, number, number, number][] = [
-    // [y, z, h, w] for the outer edge and the shooter's square (24 x 18 in).
-    [12.5, 0, 0.15, 6, 0, 0], [9.0, 0, 0.15, 6, 0, 0], [10.75, 3, 3.5, 0.15, 0, 0], [10.75, -3, 3.5, 0.15, 0, 0],
-    [11.5, 0, 0.12, 2, 0, 0], [10.0, 0, 0.12, 2, 0, 0], [10.75, 1, 1.5, 0.12, 0, 0], [10.75, -1, 1.5, 0.12, 0, 0],
-  ];
-
-  return (
-    <group>
-      {/* Stanchion: padded base behind the baseline, the arm reaching over. */}
-      <mesh position={[s * (HALF_L + 6.5), 2.2, 0]}>
-        <boxGeometry args={[6, 4.4, 6.5]} />
-        <meshLambertMaterial color={primary} />
-      </mesh>
-      {/* The pad on the court-facing side of the base: a thick slab proud of
-          the frame, the part players actually run into. */}
-      <mesh position={[s * (HALF_L + 3.2), 2.35, 0]}>
-        <boxGeometry args={[0.7, 4.7, 6.9]} />
-        <meshLambertMaterial color={primary} />
-      </mesh>
-      <mesh position={[s * (HALF_L + 4.2), 2.2, 0]}>
-        <boxGeometry args={[1.4, 4.4, 5.2]} />
-        <meshLambertMaterial color="#14161d" />
-      </mesh>
-      <mesh position={[s * (HALF_L + 5.5), 9, 0]} rotation={[0, 0, s * 0.42]}>
-        <boxGeometry args={[1.1, 12, 1.1]} />
-        <meshLambertMaterial color="#1a1c22" />
-      </mesh>
-      <mesh position={[s * (HALF_L + 0.6), 13.2, 0]}>
-        <boxGeometry args={[8.4, 0.9, 0.9]} />
-        <meshLambertMaterial color="#1a1c22" />
-      </mesh>
-      {/* Pad wrapping the bottom of the board. */}
-      <mesh position={[boardX, 8.85, 0]}>
-        <boxGeometry args={[0.45, 0.35, 6.1]} />
-        <meshLambertMaterial color={primary} />
-      </mesh>
-      {/* Glass. */}
-      <mesh position={[boardX, 10.75, 0]} renderOrder={2}>
-        <boxGeometry args={[0.12, 3.5, 6]} />
-        {glass}
-      </mesh>
-      {frame.map(([y, z, h, w], i) => (
-        <mesh key={i} position={[boardX - s * 0.07, y, z]}>
-          <boxGeometry args={[0.03, h, w]} />
-          {white}
-        </mesh>
-      ))}
-      {/* Shot clock on top, its face toward the court showing the live count. */}
-      <mesh position={[boardX, 13.4, 0]}>
-        <boxGeometry args={[0.8, 0.9, 2.6]} />
-        <meshLambertMaterial color="#0b0b0e" />
-      </mesh>
-      <mesh position={[boardX - s * 0.42, 13.4, 0]} rotation={[0, s > 0 ? -Math.PI / 2 : Math.PI / 2, 0]} material={shotClockMat}>
-        <planeGeometry args={[2.4, 0.8]} />
-      </mesh>
-      <primitive object={ledEdge} position={[boardX - s * 0.02, 0, 0]} />
-      {/* Rim, mount and net hang off one pivot at the glass. The inner group
-          turns the rim's own frame (+x toward the glass) to face this end. */}
-      <group position={[s * BOARD_FACE, RIM_Y, 0]}>
-        <primitive object={pivot}>
-          <group rotation={[0, s > 0 ? 0 : Math.PI, 0]}>
-            <group position={[-(BOARD_FACE - RIM_X), 0, 0]}>
-              <mesh rotation={[Math.PI / 2, 0, 0]}>
-                <torusGeometry args={[0.75, 0.055, 10, 32]} />
-                <meshLambertMaterial color="#ff4f12" />
-              </mesh>
-              <primitive object={mount} />
-              <primitive object={net} />
-            </group>
-          </group>
-        </primitive>
-      </group>
-    </group>
-  );
-}
-
-// The screen's scoreboard state changes five times a second, and every change
-// re-rendered the whole arena -- ~3,300 seats, the lights, both hoops -- for
-// nothing. The parts that don't read the score or the clock sit behind memo.
 const BowlM = React.memo(Bowl);
 const CourtsideM = React.memo(Courtside);
-const CeilingLightsM = React.memo(CeilingLights);
+const ArenaRoofM = React.memo(ArenaRoof);
 const SpotBeamsM = React.memo(SpotBeams);
 const BannersM = React.memo(Banners);
-const HoopM = React.memo(Hoop);
+const HoopM = React.memo(Hoop3D);
 
 const IDLE_BOARD: ScoreboardData = { home: 0, away: 0, quarter: 1, clock: 12 * 60 };
 
-export default function Arena({ primary, secondary, courtRef, board = IDLE_BOARD, awayPrimary, homeLabel, banners, hype, jumbo }: ArenaProps & {
-  /** What the far-wall jumbotron shows; absent: no jumbotron. */
+export default function Arena({
+  primary, secondary, courtRef, board = IDLE_BOARD, awayPrimary, homeLabel, banners, hype, jumbo,
+  quality = QUALITY_PROFILES.high,
+}: ArenaProps & {
   jumbo?: JumboData;
-  /** How worked up the crowd is (cheer). */
   hype?: React.MutableRefObject<CrowdHype>;
-  /** The home team's title years, for the rafters. */
   banners?: number[];
   courtRef?: React.MutableRefObject<CourtState | null>;
   board?: ScoreboardData;
   awayPrimary?: string;
   homeLabel?: string;
+  quality?: QualityProfile;
 }) {
-  // Both shot clocks show the same count: one texture, repainted on change.
   const shotTex = useMemo(() => buildShotClockTexture(), []);
   const shotClockMat = useMemo(() => new THREE.MeshBasicMaterial({ map: shotTex }), [shotTex]);
   const shot = board.shotClock === undefined ? null : Math.max(0, Math.ceil(board.shotClock));
   useEffect(() => { paintShotClock(shotTex, shot); }, [shot, shotTex]);
   const violation = shot === 0;
+
+  // Shared scrolling pixel-grid LED texture/material for both courtside & upper-tier ribbon!
+  const sharedLedTex = useMemo(() => {
+    const t = buildLedTexture(primary, secondary, homeLabel);
+    t.repeat.set(6, 1);
+    return t;
+  }, [primary, secondary, homeLabel]);
+  const sharedLedMat = useMemo(
+    () => new THREE.MeshLambertMaterial({ color: '#080a10', emissive: '#ffffff', emissiveMap: sharedLedTex, emissiveIntensity: LED_BASE }),
+    [sharedLedTex],
+  );
+  const upperLedMat = useMemo(
+    () => new THREE.MeshLambertMaterial({ color: '#080a10', emissive: '#ffffff', emissiveMap: sharedLedTex, emissiveIntensity: 0.72 }),
+    [sharedLedTex],
+  );
+
+  // Outer concourse floor around the hardwood
+  const concourseMat = useMemo(
+    () => (quality.pbr
+      ? new THREE.MeshStandardMaterial({ color: '#11141d', roughness: 0.72, metalness: 0.12 })
+      : new THREE.MeshLambertMaterial({ color: '#101219' })),
+    [quality.pbr],
+  );
+
   return (
     <>
-      {/* The arena floor around the hardwood. */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 0]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.03, 0]} material={concourseMat} receiveShadow={quality.shadows}>
         <planeGeometry args={[420, 320]} />
-        <meshLambertMaterial color="#101219" />
       </mesh>
-      <BowlM primary={primary} secondary={secondary} awayPrimary={awayPrimary} hype={hype} />
-      <CourtsideM primary={primary} secondary={secondary} label={homeLabel} scored={board.home + board.away} />
-      <Scoreboard primary={primary} secondary={secondary} board={board} awayPrimary={awayPrimary ?? secondary} />
-      <CeilingLightsM />
+      <BowlM
+        primary={primary}
+        secondary={secondary}
+        awayPrimary={awayPrimary}
+        hype={hype}
+        quality={quality}
+        upperLedMat={upperLedMat}
+      />
+      <CourtsideM
+        primary={primary}
+        secondary={secondary}
+        awayPrimary={awayPrimary}
+        label={homeLabel}
+        scored={board.home + board.away}
+        quality={quality}
+        sharedLedTex={sharedLedTex}
+        sharedLedMat={sharedLedMat}
+      />
+      <Scoreboard
+        primary={primary}
+        secondary={secondary}
+        board={board}
+        awayPrimary={awayPrimary ?? secondary}
+        pbr={quality.pbr}
+      />
+      <ArenaRoofM showTrusses={quality.roofTrusses} />
       <SpotBeamsM />
       {banners && banners.length ? <BannersM years={banners} primary={primary} secondary={secondary} /> : null}
       {jumbo ? <Jumbotron face={jumbo} primary={primary} secondary={secondary} awayPrimary={awayPrimary ?? secondary} /> : null}
-      <HoopM side={1} primary={primary} courtRef={courtRef} shotClockMat={shotClockMat} violation={violation} />
-      <HoopM side={-1} primary={primary} courtRef={courtRef} shotClockMat={shotClockMat} violation={violation} />
+      <HoopM side={1} primary={primary} secondary={secondary} courtRef={courtRef} shotClockMat={shotClockMat} violation={violation} quality={quality} />
+      <HoopM side={-1} primary={primary} secondary={secondary} courtRef={courtRef} shotClockMat={shotClockMat} violation={violation} quality={quality} />
     </>
   );
 }
