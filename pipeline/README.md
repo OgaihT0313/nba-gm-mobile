@@ -1,5 +1,57 @@
 # Pipeline de dados
 
+O diretório `pipeline/` tem dois fluxos complementares:
+
+1. **Liga atual via API (`nba_api` + ESPN + NBA CDN):** atualiza `data/players.json` e
+   `data/teams.json` automaticamente com elencos, estatísticas oficiais, ratings calibrados,
+   técnicos reais, salários/contratos, fotos, ex-times (`formerTeam`) e `skinTone`.
+2. **Eras históricas via Basketball-Reference:** gera os dados em `data/eras/` (ratings,
+   elencos, transferências entre temporadas, classes do draft e campanhas reais).
+
+---
+
+## 1. Liga atual via NBA API + ESPN (`sync_live_league.py`)
+
+### Instalação
+
+```bash
+pip install -r pipeline/requirements.txt
+```
+
+### Como rodar
+
+```bash
+# Prévia sem gravar arquivos (recalibra nba_params.json se necessário)
+python pipeline/sync_live_league.py --season 2026-27 --dry-run
+
+# Atualizar data/players.json e data/teams.json (usa .api-cache/ se já baixado)
+python pipeline/sync_live_league.py --season 2026-27
+
+# Forçar nova consulta às APIs ao vivo (ignora .api-cache/)
+python pipeline/sync_live_league.py --season 2026-27 --refresh
+
+# Na virada de uma nova temporada, somar a temporada anterior ao career dos jogadores:
+python pipeline/sync_live_league.py --season 2027-28 --refresh --advance-career
+
+# Em seguida, atualizar o índice de fotos por time/temporada (data/photos.json):
+node scripts/sync_era_photos.js --current-only
+node scripts/build_photo_index.js
+```
+
+### Arquivos do pipeline de API
+
+| Arquivo | O que faz |
+|---|---|
+| `requirements.txt` | Dependências (`nba_api`, `requests`, `pillow`) |
+| `nba_client.py` | Cliente com cache em `.api-cache/` (ignorado no Git) para `stats.nba.com` (`PlayerIndex`, `LeagueDashPlayerStats`, `LeagueDashTeamStats`), ESPN (`site.api.espn.com` — técnicos, `espnId`, salários/contratos) e NBA CDN (validação de silhueta + amostragem de `skinTone`) |
+| `nba_model.py` | Modelo Ridge + mapeamento por quantil calibrado contra os ratings validados de 2025-26 (`OVR` Spearman 0,969 / MAE 1,12; `OFF` r 0,976; `DEF` r 0,898; atributos r 0,82–0,98), com blend por minutos com a temporada anterior e priors de draft para calouros |
+| `nba_params.json` | Pesos e escala de OVR calibrados (gerados via `--calibrate`) |
+| `sync_live_league.py` | Orquestrador CLI que grava `data/players.json` e `data/teams.json` |
+
+---
+
+## 2. Pipeline de eras históricas (Basketball-Reference)
+
 Gera os dados reais que o jogo lê em `data/eras/`: ratings, elencos, transferências entre
 temporadas, classes do draft e as campanhas reais usadas pelos testes.
 

@@ -577,6 +577,22 @@ const updateMorale = (
 // and momentum, folded into one expected-points figure per side. Factored out
 // of simulateGame so the live-game quarter engine (simulateQuarter below) can
 // compute the same full-game expectation once and split it across quarters,
+// Detects whether this league's off/def ratings live on the full 60-99 scale
+// aligned with ovr (stars have gap ~0-4) versus the legacy compressed 70-88
+// era/save scale (stars have gap ~11-13). Keeps both the live league and all
+// 41 historical eras calibrated to the same real NBA win/score distribution.
+const isAlignedOffDefScale = (players: { [key: string]: Player }): boolean => {
+    let gapSum = 0;
+    let count = 0;
+    for (const id in players) {
+        const p = players[id];
+        if (!p || p.retired || p.prospect || p.ovr < 85) continue;
+        gapSum += p.ovr - (p.off + p.def) * 0.5;
+        count++;
+    }
+    return count > 0 ? (gapSum / count) < 6.5 : true;
+};
+
 // instead of re-deriving a second, drifting copy of this formula.
 export const computeExpectedPoints = (
     // `null` is a neutral floor (the Cup's semifinal and final): nobody is home.
@@ -629,7 +645,8 @@ export const computeExpectedPoints = (
     // net out, which is where the modern NBA actually scores. It used to be 98
     // — a 1998 number that made a 118-112 final literally unreachable (the
     // highest score in 14,760 measured games was 120).
-    let baseScore = 115;
+    const alignedScale = isAlignedOffDefScale(players);
+    let baseScore = alignedScale ? 117.5 : 115;
     const styles = [teamA.style, teamB.style];
     if (styles.includes('Run and Gun') || styles.includes('Pace and Space')) {
         baseScore += 7;
@@ -641,13 +658,12 @@ export const computeExpectedPoints = (
     // 2. Calculate expected points for each team
     const homeAdvantage = 2.5; // Point advantage
     const momentumFactor = 0.75; // Points per momentum point
-    // How much of the offense-minus-defense gap converts to points. Raised
-    // from 0.6 alongside the variance fix: with realistic noise AND a
-    // 10-man rotation flattening every team's rating toward the league mean,
-    // 0.6 left the standings almost talent-blind (best record 58, league win
-    // sd 8.7, talent-to-wins correlation 0.66). This is the signal side of the
-    // signal-to-noise ratio the whole standings shape rests on.
-    const matchupStrength = 1.75;
+    // How much of the offense-minus-defense gap converts to points.
+    // On the legacy compressed 70-88 era scale, team off/def spread is ~2x
+    // narrower than OVR (needs 1.75). On the aligned 60-99 live-league scale,
+    // team off/def carries the full spread, so 0.90 produces the same NBA
+    // standings shape and scoring distribution (verified via diagnose_season).
+    const matchupStrength = alignedScale ? 0.90 : 1.75;
 
     const expectedPointsA = baseScore
         + (ratingsA.offense - ratingsB.defense) * matchupStrength
@@ -1048,7 +1064,7 @@ const recordGameStats = (
         // floor. The old weight, (off - 58)^1.9, read efficiency as volume and
         // handed a bench gunner like Cam Spencer 27.7 a night (real: 11.1).
         ptsW.push(usageOf(p) * tsOf(p) * m);
-        rebW.push(pow(a.rebounding - 58, 0.8) * m);
+        rebW.push(pow(a.rebounding - 58, 0.72) * m);
         astW.push(pow(a.playmaking - 58, 1.3) * m);
         // Below 1 on purpose: steals spread wide in real basketball, and at 1.1
         // a 93-perimeterD specialist handed starter minutes (Dru Smith on the
@@ -1328,6 +1344,7 @@ const runPlayerProgression = (
     const progressionEvents: Event[] = [];
     const potentialMap: { [key: string]: number } = { 'A': 4, 'B': 3, 'C': 2, 'D': 1 };
 
+    const alignedScale = isAlignedOffDefScale(updatedPlayers);
     for (const pId in updatedPlayers) {
         const player = updatedPlayers[pId];
         const oldOvr = player.ovr;
@@ -1403,13 +1420,17 @@ const runPlayerProgression = (
         if (change !== 0) {
             player.ovr = Math.min(99, Math.max(60, player.ovr + change));
             const ratio = (player.off + player.def) > 0 ? player.off / (player.off + player.def) : 0.5;
-            let offDelta = Math.round(change * ratio * 1.5);
-            let defDelta = Math.round(change * (1 - ratio) * 1.5);
+            // On the aligned 60-99 scale, off & def track ovr 1:1 (total budget =
+            // 2 * change, so avg(off, def) moves by `change`). On legacy compressed
+            // 70-88 era saves, off & def move at ~0.5x of ovr so evolved youngsters
+            // don't overpower real legends over multi-season saves.
+            const budget = alignedScale ? change * 2 : Math.round(change * 1.0);
+            let offDelta = Math.round(budget * ratio);
+            let defDelta = budget - offDelta;
             // Shooting or defense focus concentrates the growth on one side --
             // the same total, which off/def the engine turns into points. A
             // decline is left alone: focus is about what he adds.
             if (change > 0 && (focus === 'shooting' || focus === 'defense')) {
-                const budget = offDelta + defDelta;
                 const minor = Math.floor(budget / 4);
                 offDelta = focus === 'shooting' ? budget - minor : minor;
                 defDelta = budget - offDelta;

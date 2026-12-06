@@ -59,5 +59,8 @@ credentials.json
 # Basketball-Reference pages cached by scripts/fetch_bbref_positions.py
 .bbref-cache/
 
+# NBA API & ESPN responses cached by pipeline/nba_client.py
+.api-cache/
+
 # Python (pipeline/)
 __pycache__/

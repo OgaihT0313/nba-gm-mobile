@@ -1024,7 +1024,7 @@ export default function App() {
           // Always a way back: with another slot's season loaded (a new career
           // in an empty slot) there is no bottom nav here to leave by.
           onBack={() => setView('era-select')}
-          seasonLabel={activeEra?.seasonLabel ?? '2025-26'}
+          seasonLabel={activeEra?.seasonLabel ?? '2026-27'}
         />
       );
     }

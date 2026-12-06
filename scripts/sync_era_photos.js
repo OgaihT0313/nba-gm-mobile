@@ -17,7 +17,7 @@
 // their own time.
 //
 // Which (season, team) pairs to try comes from the data itself: the era rosters
-// from 2015-16 on plus the current league (2025-26). Every URL is checked with
+// from 2015-16 on plus the current league (2026-27). Every URL is checked with
 // a HEAD request once (cached in scripts/fixtures/photo_probe.json, so a re-run
 // only asks about new pairs).
 //
@@ -29,8 +29,9 @@ const ROOT = path.join(__dirname, '..');
 const ERAS = path.join(ROOT, 'data', 'eras');
 const CACHE_FILE = path.join(__dirname, 'fixtures', 'photo_probe.json');
 const DRY = process.argv.includes('--dry');
+const CURRENT_ONLY = process.argv.includes('--current-only');
 const FIRST_SEASON_PHOTOS = 2015;
-const CURRENT_SEASON = 2025;
+const CURRENT_SEASON = 2026;
 const OFF_ERA_GAP = 2;
 
 const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
@@ -161,7 +162,7 @@ const patchText = (era) => {
 
 (async () => {
     const report = [];
-    for (const era of eras) {
+    for (const era of (CURRENT_ONLY ? [] : eras)) {
         let exact = 0;
         let near = 0;
         let off = 0;
@@ -194,7 +195,17 @@ const patchText = (era) => {
         fs.writeFileSync(CACHE_FILE, JSON.stringify(cache));
         process.stdout.write('.');
     }
-    console.log('\n\nera | jogadores | foto da temporada exata | foto oficial de outra temporada | fora da época (tratamento) | fora da época no top 60');
+    // Also probe the current live league's (CURRENT_SEASON, teamId, nbaId) headshots
+    // so build_photo_index.js includes the latest season in data/photos.json.
+    let currentExact = 0;
+    await pool(current.list, 8, async (p) => {
+        const team = current.teamOf[p.id];
+        if (!p.nbaId || !team) return;
+        if (await exists(photoUrl(CURRENT_SEASON, team, p.nbaId))) currentExact++;
+    });
+    fs.writeFileSync(CACHE_FILE, JSON.stringify(cache));
+    console.log(`\n\nliga atual (${CURRENT_SEASON}): ${currentExact}/${current.list.length} fotos oficiais da temporada`);
+    console.log('\nera | jogadores | foto da temporada exata | foto oficial de outra temporada | fora da época (tratamento) | fora da época no top 60');
     report.forEach((r) => console.log(`${r.era} | ${r.players} | ${r.exact} | ${r.near} | ${r.off} | ${r.topOff}`));
     console.log(`\nURLs consultadas (cache): ${Object.keys(cache).length}, existentes: ${Object.values(cache).filter(Boolean).length}${DRY ? '  (--dry: nada gravado)' : ''}`);
 })();
