@@ -85,12 +85,12 @@ const EraSelect: React.FC<EraSelectProps> = ({ onSelect, onBack }) => {
         </View>
         <View style={{ flex: 1, minHeight: 0, flexDirection: 'row', gap: 24, paddingHorizontal: 64, paddingBottom: 40 }}>
           <ScrollView style={{ width: 560, flexGrow: 0, flexShrink: 0 }} contentContainerStyle={{ gap: 8 }}>
-            <Hover onPress={() => onSelect(null)} accessibilityLabel="2025-26" hoverStyle={{ opacity: 0.9 }} style={{ backgroundColor: COLORS.ctaFill, borderRadius: 18, padding: 18, gap: 4 }}>
+            <Hover onPress={() => onSelect(null)} accessibilityLabel="2026-27" hoverStyle={{ opacity: 0.9 }} style={{ backgroundColor: COLORS.ctaFill, borderRadius: 18, padding: 18, gap: 4 }}>
               <View className="flex-row justify-between">
                 <Text style={{ fontFamily: FONT.cond700, fontSize: 11, letterSpacing: 1.5, color: withAlpha(COLORS.ctaInk, 0.6) }}>LIGA ATUAL</Text>
                 <Text style={{ fontFamily: FONT.cond700, fontSize: 11, letterSpacing: 1.5, color: withAlpha(COLORS.ctaInk, 0.6) }}>PADRÃO</Text>
               </View>
-              <Text style={{ fontFamily: FONT.cond800, fontSize: 48, lineHeight: 48, color: COLORS.ctaInk }}>2025-26</Text>
+              <Text style={{ fontFamily: FONT.cond800, fontSize: 48, lineHeight: 48, color: COLORS.ctaInk }}>2026-27</Text>
               <Text style={{ fontFamily: FONT.body500, fontSize: 13, color: withAlpha(COLORS.ctaInk, 0.7) }}>Elencos reais de hoje</Text>
             </Hover>
             {ERA_GROUPS.map((group) => {
@@ -176,13 +176,13 @@ const EraSelect: React.FC<EraSelectProps> = ({ onSelect, onBack }) => {
 
       <ScrollView className="flex-1" contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 24, gap: 8 }} showsVerticalScrollIndicator={false}>
         {/* The live league: the default, so the one inverted card. */}
-        <Pressable accessibilityRole="button" accessibilityLabel="2025-26" onPress={() => onSelect(null)} className="active:opacity-80">
+        <Pressable accessibilityRole="button" accessibilityLabel="2026-27" onPress={() => onSelect(null)} className="active:opacity-80">
           <View style={{ backgroundColor: COLORS.ctaFill, borderRadius: 18, padding: 16, gap: 4 }}>
             <View className="flex-row justify-between">
               <Text style={{ fontFamily: FONT.cond700, fontSize: 11, letterSpacing: 1.5, color: withAlpha(COLORS.ctaInk, 0.6) }}>LIGA ATUAL</Text>
               <Text style={{ fontFamily: FONT.cond700, fontSize: 11, letterSpacing: 1.5, color: withAlpha(COLORS.ctaInk, 0.6) }}>PADRÃO</Text>
             </View>
-            <Text style={{ fontFamily: FONT.cond800, fontSize: 40, lineHeight: 40, color: COLORS.ctaInk }}>2025-26</Text>
+            <Text style={{ fontFamily: FONT.cond800, fontSize: 40, lineHeight: 40, color: COLORS.ctaInk }}>2026-27</Text>
             <Text style={{ fontFamily: FONT.body500, fontSize: 13, color: withAlpha(COLORS.ctaInk, 0.7) }}>Elencos reais de hoje</Text>
           </View>
         </Pressable>

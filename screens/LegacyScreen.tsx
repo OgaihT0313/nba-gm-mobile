@@ -44,7 +44,7 @@ const LegacyScreen: React.FC<Props> = ({ season, onRetireJersey, controlledTab }
 
   // "2026-27": season n of a live save starts in 2024+n; an era save counts
   // from its own starting year.
-  const base = season.era?.seasonLabel ? parseInt(season.era.seasonLabel.slice(0, 4), 10) : 2025;
+  const base = season.era?.seasonLabel ? parseInt(season.era.seasonLabel.slice(0, 4), 10) : 2026;
   const yearOf = (n: number) => {
     const start = base + n - 1;
     return `${start}-${String(start + 1).slice(2)}`;

@@ -274,7 +274,7 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
         ) : null}
         <Box>
           <Label>Onde começar</Label>
-          <Option label="Liga atual" sub="O draft de 2026, com os elencos de 2025-26." active={!pendingEra} onPress={() => { setPendingEra(undefined); if (career) setConfirmNew(true); else setView('create'); }} />
+          <Option label="Liga atual" sub="O draft de 2027, com os elencos de 2026-27." active={!pendingEra} onPress={() => { setPendingEra(undefined); if (career) setConfirmNew(true); else setView('create'); }} />
           <Option label="Eras" sub={pendingEra ? `${eraById(pendingEra)?.seasonLabel}: ${eraById(pendingEra)?.label}` : 'Entrar numa temporada da história, na classe de draft real.'} active={!!pendingEra} onPress={() => setView('eras')} />
         </Box>
         {!career ? <Cta label="Criar jogador" sub={pendingEra ? `${eraById(pendingEra)?.seasonLabel} ›` : 'Liga atual ›'} onPress={() => setView('create')} /> : null}

@@ -171,9 +171,9 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
   const stop = nextStop(season);
 
   // The season year: an era save reads it off the era chain; the live save
-  // started in 2025-26 and moves one year per season.
+  // started in 2026-27 and moves one year per season.
   const yearLabel = era?.seasonLabel ?? (() => {
-    const y = 2025 + seasonNumber - 1;
+    const y = 2026 + seasonNumber - 1;
     return `${y}-${String(y + 1).slice(-2)}`;
   })();
   const conf = userTeam

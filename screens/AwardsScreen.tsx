@@ -56,7 +56,7 @@ const AwardsScreen: React.FC<AwardsScreenProps> = ({ season, onGoToPlayoffs, onS
   })();
   // The year the title was won: the end year of the season just played.
   // (An era save's comes off the chain: it read the starting era's every year.)
-  const endYear = eraEndYearOf(season) ?? 2025 + seasonNumber;
+  const endYear = eraEndYearOf(season) ?? 2026 + seasonNumber;
 
   const allNba = season.awards?.allNba && season.awards.allNba.length > 0
     ? <AllNbaTeams teams={season.awards.allNba} players={season.players} leagueTeams={season.teams} columns={desktop} />

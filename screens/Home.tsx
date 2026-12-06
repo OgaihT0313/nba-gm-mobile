@@ -142,7 +142,7 @@ const Home: React.FC<HomeProps> = ({ slots, activeSlot, onOpen, onNew, onDelete,
   const leagueData = (
     <View style={desktop ? { maxWidth: 440 } : undefined}>
       <Text style={{ fontFamily: FONT.cond700, fontSize: 11, letterSpacing: 1.5, color: COLORS.dim, paddingBottom: 6 }}>DADOS DA LIGA</Text>
-      <Row label="Elencos e ratings" value="2025-26 reais" />
+      <Row label="Elencos e ratings" value="2026-27 reais" />
       <Row label="Teto salarial" value={`$${(SALARY_CAP / 1_000_000).toFixed(1)}M`} />
       <Row label="Franquias" value="30" last />
       <Text style={{ fontFamily: FONT.cond700, fontSize: 11, letterSpacing: 1.5, color: COLORS.dim, paddingTop: 18, paddingBottom: 8 }}>APARÊNCIA</Text>
