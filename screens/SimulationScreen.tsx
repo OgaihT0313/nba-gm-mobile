@@ -24,7 +24,8 @@ import { seasonStartYearOf, hasCup } from '../src/eraYear';
 import CupPanel from '../components/CupPanel';
 import StandingsTable from '../components/StandingsTable';
 import { useDesktop } from '../components/desktop/useDesktop';
-import { DPage, DDock, DCta, DStep, DLabel, Cols, Col } from '../components/desktop/kit';
+import { DPage, DDock, DCta, DStep, DLabel, Cols, Col, Hover } from '../components/desktop/kit';
+import { useLeague } from '../components/LeagueContext';
 
 // The season screen — design 1b of the "Transmissão" redesign. A TV
 // scoreboard: who you are and the record, all 82 games as a strip, the next
@@ -41,6 +42,8 @@ interface SimulationScreenProps {
   onGoToPhase?: (view: PhaseView) => void;
   /** Opens the screen that settles an attention item. */
   onOpen?: (target: AttentionTarget) => void;
+  /** Mobile quick link back to Home (save slots, theme toggle, Minha Carreira). */
+  onHome?: () => void;
 }
 
 type PhaseView = 'playoffs' | 'awards' | 'draft' | 'free-agency';
@@ -83,9 +86,10 @@ const surname = (name: string) =>
   name.split(' ').filter((w) => !/^(Jr\.?|Sr\.?|II|III|IV)$/.test(w)).slice(-1)[0] ?? name;
 
 const SimulationScreen: React.FC<SimulationScreenProps> = ({
-  season, isSimulating, onAdvance, onWatchGame, onGoToPhase, onOpen,
+  season, isSimulating, onAdvance, onWatchGame, onGoToPhase, onOpen, onHome,
 }) => {
   const desktop = useDesktop();
+  const league = useLeague();
   // The feed is the user's own team only: league-wide it was mostly other
   // teams' injuries, and everything league-level that matters has its own panel.
   // Era changes belong to every save, so they stay.
@@ -382,13 +386,21 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
                     </View>
                   </View>
                   <Text style={{ fontFamily: FONT.cond800, fontSize: 14, letterSpacing: 2.8, color: COLORS.faint }}>VS</Text>
-                  <View className="flex-row items-center" style={{ gap: 14 }}>
+                  <Hover
+                    onPress={league?.openTeam ? () => league.openTeam!(opponent.id) : undefined}
+                    accessibilityLabel={`Ver ${getTeamNickname(opponent)}`}
+                    hoverStyle={{ opacity: 0.78 }}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 14, borderRadius: 12, padding: 4 }}
+                  >
                     <View style={{ alignItems: 'flex-end' }}>
                       <HeroTitle size={24} style={{ lineHeight: 24 }}>{getTeamNickname(opponent)}</HeroTitle>
-                      <Text style={{ fontFamily: FONT.cond700, fontSize: 16, color: COLORS.textSoft, marginTop: 2 }}>{opponent.wins ?? 0}–{opponent.losses ?? 0}</Text>
+                      <Text style={{ fontFamily: FONT.cond700, fontSize: 16, color: COLORS.textSoft, marginTop: 2 }}>
+                        {opponent.wins ?? 0}–{opponent.losses ?? 0}{' '}
+                        <Text style={{ fontFamily: FONT.cond700, fontSize: 11.5, color: COLORS.dim }}>· VER TIME ›</Text>
+                      </Text>
                     </View>
                     <TeamBadge teamId={opponent.id} width={56} height={56} />
-                  </View>
+                  </Hover>
                 </View>
                 <View style={{ gap: 6 }}>
                   <View className="flex-row" style={{ height: 8, borderRadius: 4, overflow: 'hidden', gap: 2 }}>
@@ -530,8 +542,24 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
     >
       {/* --------------------------------------------------------- scoreboard */}
       <View style={{ paddingHorizontal: 20, paddingTop: 4, gap: 16 }}>
-        <View className="flex-row items-center justify-between">
-          <Eyebrow size={12}>{offseason && phase ? phase.eyebrow : `Temporada ${seasonNumber} · ${yearLabel}`}</Eyebrow>
+        <View className="flex-row items-center justify-between" style={{ gap: 8 }}>
+          <View className="flex-row items-center" style={{ gap: 10, flex: 1, minWidth: 0 }}>
+            {onHome ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Início e saves"
+                onPress={onHome}
+                hitSlop={8}
+                className="active:opacity-65"
+                style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: RADIUS.pill, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.line }}
+              >
+                <Text style={{ fontFamily: FONT.cond700, fontSize: 11, letterSpacing: 1.1, color: COLORS.muted, textTransform: 'uppercase' }}>‹ Saves</Text>
+              </Pressable>
+            ) : null}
+            <View style={{ flexShrink: 1 }}>
+              <Eyebrow size={12}>{offseason && phase ? phase.eyebrow : `Temporada ${seasonNumber} · ${yearLabel}`}</Eyebrow>
+            </View>
+          </View>
           <View
             className="flex-row items-center"
             style={{ gap: 6, borderWidth: 1, borderColor: withAlpha(zoneColor, 0.35), paddingHorizontal: 10, paddingVertical: 4, borderRadius: RADIUS.pill }}
@@ -600,12 +628,22 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
                 <Text style={{ fontFamily: FONT.cond700, fontSize: 15, color: COLORS.textSoft }}>{wins}–{losses}</Text>
               </View>
               <Text style={{ fontFamily: FONT.cond800, fontSize: 13, letterSpacing: 2.6, color: COLORS.faint }}>VS</Text>
-              <View className="flex-row items-center" style={{ gap: 10 }}>
-                <Text style={{ fontFamily: FONT.cond700, fontSize: 15, color: COLORS.textSoft }}>
-                  {opponent.wins ?? 0}–{opponent.losses ?? 0}
-                </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Ver ${getTeamNickname(opponent)}`}
+                onPress={league?.openTeam ? () => league.openTeam!(opponent.id) : undefined}
+                disabled={!league?.openTeam}
+                className="flex-row items-center active:opacity-70"
+                style={{ gap: 10 }}
+              >
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={{ fontFamily: FONT.cond700, fontSize: 15, color: COLORS.textSoft }}>
+                    {opponent.wins ?? 0}–{opponent.losses ?? 0}
+                  </Text>
+                  <Text style={{ fontFamily: FONT.cond700, fontSize: 10, letterSpacing: 0.8, color: COLORS.dim, textTransform: 'uppercase' }}>Ver time ›</Text>
+                </View>
                 <TeamBadge teamId={opponent.id} width={44} height={44} />
-              </View>
+              </Pressable>
             </View>
             <View style={{ gap: 5 }}>
               <View className="flex-row" style={{ height: 8, borderRadius: 4, overflow: 'hidden', gap: 2 }}>

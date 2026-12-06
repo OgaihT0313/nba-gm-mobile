@@ -1,165 +1,112 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, Pressable, Modal } from 'react-native';
-import { IconName } from './Icon';
+import React from 'react';
+import { View, Text, Pressable } from 'react-native';
+
 import { useTheme } from '../src/theme/ThemeProvider';
 import { COLORS, FONT } from '../src/theme/tokens';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-// "Transmissão" nav: text only, no icon chips. The active tab is marked by a
-// 20x3 stroke in the team's primary above its label.
-const NavLabel: React.FC<{ active: boolean; label: string; color: string }> = ({ active, label, color }) => (
-  <View className="items-center" style={{ gap: 7 }}>
-    <View style={{ width: 20, height: 3, borderRadius: 2, backgroundColor: active ? color : 'transparent' }} />
-    <Text
-      numberOfLines={1}
-      adjustsFontSizeToFit
-      minimumFontScale={0.8}
-      style={{ fontFamily: FONT.cond700, fontSize: 13, letterSpacing: 1, color: active ? COLORS.text : COLORS.dim, textTransform: 'uppercase' }}
-    >
-      {label}
-    </Text>
-  </View>
-);
+// "Transmissão" nav: five cohesive pillars (no "Mais" drawer).
+// Active tab is marked by a 20x3 stroke in the team's primary above its label,
+// with subtle live badges when trades, offseason phases, or alerts are active.
 
-interface NavItem {
-  id: string;
-  label: string;
-  icon: IconName;
+export type NavPillar = 'simulation' | 'my-team' | 'market' | 'league' | 'history';
+
+export interface NavBadges {
+  /** Critical/pending attention items count on Temporada. */
+  attentionDot?: string;
+  /** Open incoming trade offers count on Mercado. */
+  offersCount?: number;
+  /** Dot color when Draft or Free Agency is open. */
+  marketDot?: string;
+  /** Dot color when Playoffs are live. */
+  leagueDot?: string;
+  /** Dot color when Season Awards / Champion screen is ready. */
+  historyDot?: string;
 }
 
 interface BottomNavProps {
-  view: string;
-  onNavigate: (view: string) => void;
-  hasSeason: boolean;
-  faOpen: boolean;
-  draftOpen: boolean;
+  activePillar: NavPillar;
+  onNavigate: (pillar: NavPillar) => void;
+  badges?: NavBadges;
 }
 
-const PRIMARY_ITEMS: NavItem[] = [
-  { id: 'simulation', label: 'Simulação', icon: 'simulation' },
-  { id: 'my-team', label: 'Meu time', icon: 'my-team' },
-  { id: 'trade', label: 'Trocas', icon: 'trade' },
-  { id: 'playoffs', label: 'Playoffs', icon: 'playoffs' },
+const PILLARS: { id: NavPillar; label: string }[] = [
+  { id: 'simulation', label: 'Temporada' },
+  { id: 'my-team', label: 'Meu time' },
+  { id: 'market', label: 'Mercado' },
+  { id: 'league', label: 'Liga' },
+  { id: 'history', label: 'História' },
 ];
 
-const MORE_ITEMS: NavItem[] = [
-  // The whole league by name, from anywhere: the Scout with the cursor in the box.
-  { id: 'search', label: 'Buscar jogador', icon: 'scout' },
-  { id: 'home', label: 'Início', icon: 'home' },
-  { id: 'teams', label: 'Franquias', icon: 'teams' },
-  { id: 'scout', label: 'Scout', icon: 'scout' },
-  { id: 'draft', label: 'Draft', icon: 'draft' },
-  { id: 'free-agency', label: 'Agência livre', icon: 'free-agency' },
-  { id: 'standings', label: 'Classificação', icon: 'standings' },
-  { id: 'leaders', label: 'Líderes', icon: 'leaders' },
-  { id: 'awards', label: 'Prêmios', icon: 'awards' },
-  { id: 'legacy', label: 'Legado', icon: 'legacy' },
-  { id: 'allstar', label: 'All-Star', icon: 'all-star' },
-];
-
-const BottomNav: React.FC<BottomNavProps> = ({ view, onNavigate, hasSeason, faOpen, draftOpen }) => {
-  const [moreOpen, setMoreOpen] = useState(false);
+const BottomNav: React.FC<BottomNavProps> = ({ activePillar, onNavigate, badges }) => {
   const { accent } = useTheme();
-  const insets = useSafeAreaInsets();
 
-  useEffect(() => {
-    setMoreOpen(false);
-  }, [view]);
-
-  const isDisabled = (id: string) => {
-    if (id === 'free-agency') return !faOpen;
-    if (id === 'draft') return !draftOpen;
-    return id !== 'home' && id !== 'teams' && id !== 'scout' && id !== 'search' && !hasSeason;
+  const badgeOf = (id: NavPillar): { count?: number; dot?: string } => {
+    if (!badges) return {};
+    if (id === 'simulation') return { dot: badges.attentionDot };
+    if (id === 'market') return { count: badges.offersCount, dot: badges.marketDot };
+    if (id === 'league') return { dot: badges.leagueDot };
+    if (id === 'history') return { dot: badges.historyDot };
+    return {};
   };
-
-  const navigate = (id: string) => {
-    if (isDisabled(id)) return;
-    onNavigate(id);
-    setMoreOpen(false);
-  };
-
-  // The offseason phase that is open takes the Playoffs slot. There are no
-  // playoffs in July, and the draft and free agency are the only screens that
-  // matter then -- they used to sit two taps deep behind "Mais" on exactly the
-  // night they were open.
-  const phaseItem = draftOpen
-    ? MORE_ITEMS.find((i) => i.id === 'draft')!
-    : faOpen
-      // "Agência Livre" doesn't fit a fifth of a phone next to "Trocas".
-      ? { ...MORE_ITEMS.find((i) => i.id === 'free-agency')!, label: 'Mercado' }
-      : null;
-  const primaryItems = PRIMARY_ITEMS.map((item) => (item.id === 'playoffs' && phaseItem ? phaseItem : item));
-  const moreActive = MORE_ITEMS.some((item) => item.id === view && item.id !== phaseItem?.id);
 
   return (
-    <>
-      <Modal visible={moreOpen} transparent animationType="slide" onRequestClose={() => setMoreOpen(false)}>
-        <Pressable accessible={false} className="flex-1 bg-black/60 justify-end" onPress={() => setMoreOpen(false)}>
+    <View
+      className="flex-row"
+      style={{ backgroundColor: COLORS.navBg, borderTopWidth: 1, borderTopColor: COLORS.navLine, height: 64 }}
+    >
+      {PILLARS.map((item) => {
+        const active = activePillar === item.id;
+        const { count, dot } = badgeOf(item.id);
+        return (
           <Pressable
-            style={{ backgroundColor: COLORS.navBg, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 14, paddingBottom: 14 + insets.bottom }}
-            onPress={(e) => e.stopPropagation()}
+            key={item.id}
+            onPress={() => onNavigate(item.id)}
+            accessibilityRole="tab"
+            accessibilityLabel={item.label}
+            aria-selected={active}
+            className="flex-1 items-center justify-center active:opacity-75"
+            style={{ paddingHorizontal: 2 }}
           >
-            <View className="self-center mb-3" style={{ width: 40, height: 4, borderRadius: 2, backgroundColor: COLORS.lineStrong }} />
-            <View style={{ gap: 6 }}>
-              {MORE_ITEMS.map((item) => {
-                const disabled = isDisabled(item.id);
-                const active = view === item.id;
-                return (
-                  <Pressable
-                    key={item.id}
-                    onPress={() => navigate(item.id)}
-                    accessibilityRole="button"
-                    accessibilityLabel={item.label}
-                    aria-disabled={disabled} aria-selected={active}
-                    className="active:opacity-75"
+            <View className="items-center" style={{ gap: 7 }}>
+              <View style={{ width: 20, height: 3, borderRadius: 2, backgroundColor: active ? accent.primary : 'transparent' }} />
+              <View className="flex-row items-center" style={{ gap: 4 }}>
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                  style={{
+                    fontFamily: FONT.cond700,
+                    fontSize: 12.5,
+                    letterSpacing: 0.85,
+                    color: active ? COLORS.text : COLORS.dim,
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  {item.label}
+                </Text>
+                {count && count > 0 ? (
+                  <View
                     style={{
-                      minHeight: 46, paddingHorizontal: 16, borderRadius: 12, justifyContent: 'center',
-                      backgroundColor: active ? COLORS.ctaFill : COLORS.surface, opacity: disabled ? 0.35 : 1,
+                      minWidth: 15,
+                      height: 15,
+                      borderRadius: 8,
+                      paddingHorizontal: 3.5,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      backgroundColor: accent.primary,
                     }}
                   >
-                    <Text style={{ fontFamily: FONT.cond700, fontSize: 16, letterSpacing: 1.2, color: active ? COLORS.ctaInk : COLORS.text, textTransform: 'uppercase' }}>
-                      {item.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+                    <Text style={{ fontFamily: FONT.cond800, fontSize: 9.5, color: '#ffffff' }}>{count}</Text>
+                  </View>
+                ) : dot ? (
+                  <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: dot }} />
+                ) : null}
+              </View>
             </View>
           </Pressable>
-        </Pressable>
-      </Modal>
-
-      <View
-        className="flex-row"
-        style={{ backgroundColor: COLORS.navBg, borderTopWidth: 1, borderTopColor: COLORS.navLine, height: 64 }}
-      >
-        {primaryItems.map((item) => {
-          const disabled = isDisabled(item.id);
-          const active = view === item.id;
-          return (
-            <Pressable
-              key={item.id}
-              onPress={() => navigate(item.id)}
-              accessibilityRole="tab"
-              accessibilityLabel={item.label}
-              aria-disabled={disabled} aria-selected={active}
-              className="flex-1 items-center justify-center"
-              style={{ opacity: disabled ? 0.3 : 1, paddingHorizontal: 2 }}
-            >
-              <NavLabel active={active} label={item.label} color={accent.primary} />
-            </Pressable>
-          );
-        })}
-        <Pressable
-          onPress={() => setMoreOpen(true)}
-          accessibilityRole="tab"
-          accessibilityLabel="Mais"
-          aria-selected={moreActive}
-          className="flex-1 items-center justify-center"
-        >
-          <NavLabel active={moreActive} label="Mais" color={accent.primary} />
-        </Pressable>
-      </View>
-    </>
+        );
+      })}
+    </View>
   );
 };
 

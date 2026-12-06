@@ -10,6 +10,7 @@ import {
 import { useTheme } from '../src/theme/ThemeProvider';
 import { COLORS, FONT, withAlpha, ovrColor } from '../src/theme/tokens';
 import { ScreenTitle, BodyText, Name, PlayerFace } from '../components/ui/kit';
+import { useInHub } from '../components/ui/HubTabs';
 import PlayerDetailModal from '../components/PlayerDetailModal';
 import ScoutAdvisor from '../components/ScoutAdvisor';
 import { useDesktop } from '../components/desktop/useDesktop';
@@ -61,6 +62,8 @@ const normalize = (s: string) => s.normalize('NFD').replace(DIACRITICS, '').toLo
 
 const Scout: React.FC<ScoutProps> = ({ players, teams, userTeamId, autoFocusSearch }) => {
   const insets = useSafeAreaInsets();
+  const inHub = useInHub();
+  const topInset = inHub ? 0 : insets.top;
   const { accent } = useTheme();
   const desktop = useDesktop();
   const [query, setQuery] = useState('');
@@ -188,7 +191,7 @@ const Scout: React.FC<ScoutProps> = ({ players, teams, userTeamId, autoFocusSear
   }
 
   const header = (
-    <View style={{ paddingTop: insets.top + 4 }}>
+    <View style={{ paddingTop: topInset + 4 }}>
       <ScreenTitle title="Scout" />
       <BodyText size={14} style={{ paddingHorizontal: 20, marginTop: -10 }}>Olho na liga · {activeCount} jogadores</BodyText>
 

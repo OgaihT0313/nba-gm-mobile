@@ -9,6 +9,7 @@ import { ScreenTitle, TeamBadge, Panel, BodyText, Name, PlayerFace } from '../co
 import { useDesktop } from '../components/desktop/useDesktop';
 import { DPage, DTitle, Hover, Cols, Col } from '../components/desktop/kit';
 import PlayerPhoto from '../components/ui/PlayerPhoto';
+import { useLeague } from '../components/LeagueContext';
 
 // Design 1e ("Transmissão"). Six category tabs; the leader as a big card
 // (photo edged in his team color, the number at 66px, the gap over #2); ranks
@@ -33,6 +34,8 @@ const LeagueLeaders: React.FC<{ players: { [key: string]: Player }; teams: Team[
 }) => {
   const [cat, setCat] = useState<StatKey>('ppg');
   const desktop = useDesktop();
+  const league = useLeague();
+  const openPlayer = (id: string) => league?.openPlayer?.(id);
   const category = CATEGORIES.find((c) => c.key === cat)!;
 
   const teamOf = useMemo(() => {
@@ -68,13 +71,13 @@ const LeagueLeaders: React.FC<{ players: { [key: string]: Player }; teams: Team[
           <BodyText size={15} style={{ marginTop: 6 }}>Sem jogos ainda · os melhores pela nota</BodyText>
           <View style={{ marginTop: 18, maxWidth: 760 }}>
             {topByOvr.map((p, i) => (
-              <View key={p.id} className="flex-row items-center" style={{ height: 56, gap: 14, borderBottomWidth: 1, borderBottomColor: COLORS.lineSoft }}>
+              <Hover key={p.id} onPress={() => openPlayer(p.id)} accessibilityLabel={p.name} style={{ flexDirection: 'row', alignItems: 'center', height: 56, gap: 14, paddingHorizontal: 8, borderBottomWidth: 1, borderBottomColor: COLORS.lineSoft }}>
                 <Text style={{ width: 24, textAlign: 'right', fontFamily: FONT.cond800, fontSize: 17, color: COLORS.dim }}>{i + 1}</Text>
                 <PlayerFace player={p} teamId={teamOf.get(p.id)!.id} size={38} style={{ borderRadius: 19 }} />
                 <TeamBadge teamId={teamOf.get(p.id)!.id} width={34} height={20} />
                 <Name size={17} style={{ flex: 1 }}>{p.name}</Name>
                 <Text style={{ fontFamily: FONT.cond800, fontSize: 24, color: ovrColor(p.ovr) }}>{p.ovr}</Text>
-              </View>
+              </Hover>
             ))}
           </View>
         </DPage>
@@ -86,12 +89,12 @@ const LeagueLeaders: React.FC<{ players: { [key: string]: Player }; teams: Team[
         <BodyText style={{ paddingHorizontal: 20, marginTop: -8 }}>Sem jogos ainda · os melhores pela nota</BodyText>
         <Body top={14} gap={0}>
           {topByOvr.map((p, i) => (
-            <View key={p.id} className="flex-row items-center" style={{ height: 44, gap: 10, borderBottomWidth: 1, borderBottomColor: COLORS.lineSoft }}>
+            <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={p.name} onPress={() => openPlayer(p.id)} className="flex-row items-center active:opacity-70" style={{ height: 44, gap: 10, borderBottomWidth: 1, borderBottomColor: COLORS.lineSoft }}>
               <Text style={{ width: 20, textAlign: 'right', fontFamily: FONT.cond800, fontSize: 15, color: COLORS.dim }}>{i + 1}</Text>
               <TeamBadge teamId={teamOf.get(p.id)!.id} width={34} height={20} />
               <Name size={15} style={{ flex: 1 }}>{p.name}</Name>
               <Text style={{ fontFamily: FONT.cond800, fontSize: 19, color: ovrColor(p.ovr) }}>{p.ovr}</Text>
-            </View>
+            </Pressable>
           ))}
         </Body>
       </Screen>
@@ -128,6 +131,7 @@ const LeagueLeaders: React.FC<{ players: { [key: string]: Player }; teams: Team[
         <Cols style={{ marginTop: 22 }}>
           {top && topTeam ? (
             <Col width={440}>
+              <Hover onPress={() => openPlayer(top.id)} accessibilityLabel={top.name} hoverStyle={{ opacity: 0.92 }} style={{ borderRadius: 20 }}>
               <Panel padding={0} radius={20}>
                 <View style={{ height: 300, backgroundColor: COLORS.surface2, justifyContent: 'flex-end', alignItems: 'center', overflow: 'hidden' }}>
                   <PlayerPhoto player={top} style={{ width: '100%', height: 290 }} contentFit="cover" contentPosition="top" />
@@ -145,6 +149,7 @@ const LeagueLeaders: React.FC<{ players: { [key: string]: Player }; teams: Team[
                   </Text>
                 </View>
               </Panel>
+              </Hover>
             </Col>
           ) : null}
           <Col gap={0}>
@@ -153,10 +158,12 @@ const LeagueLeaders: React.FC<{ players: { [key: string]: Player }; teams: Team[
               const v = p.seasonStats![cat];
               const mine = t.id === userTeamId;
               return (
-                <View
+                <Hover
                   key={p.id}
-                  className="flex-row items-center"
+                  onPress={() => openPlayer(p.id)}
+                  accessibilityLabel={p.name}
                   style={{
+                    flexDirection: 'row', alignItems: 'center',
                     height: 58, gap: 14, paddingHorizontal: 8, borderBottomWidth: 1, borderBottomColor: COLORS.lineSoft,
                     backgroundColor: mine ? withAlpha(getTeamAccent(t.id).primary, 0.14) : 'transparent',
                   }}
@@ -171,7 +178,7 @@ const LeagueLeaders: React.FC<{ players: { [key: string]: Player }; teams: Team[
                     </View>
                   </View>
                   <Text style={{ width: 56, textAlign: 'right', fontFamily: FONT.cond800, fontSize: 24, color: COLORS.text, fontVariant: ['tabular-nums'] }}>{v.toFixed(1)}</Text>
-                </View>
+                </Hover>
               );
             })}
           </Col>
@@ -205,6 +212,7 @@ const LeagueLeaders: React.FC<{ players: { [key: string]: Player }; teams: Team[
         </View>
 
         {top && topTeam ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={top.name} onPress={() => openPlayer(top.id)} className="active:opacity-80">
           <Panel padding={0} radius={20} style={{ height: 190, flexDirection: 'row' }}>
             <View style={{ width: 132, backgroundColor: COLORS.surface2, justifyContent: 'flex-end' }}>
               <PlayerPhoto player={top} style={{ width: 132, height: 170 }} contentFit="cover" contentPosition="top" />
@@ -230,6 +238,7 @@ const LeagueLeaders: React.FC<{ players: { [key: string]: Player }; teams: Team[
               </View>
             </View>
           </Panel>
+          </Pressable>
         ) : null}
 
         <View>
@@ -238,9 +247,12 @@ const LeagueLeaders: React.FC<{ players: { [key: string]: Player }; teams: Team[
             const v = p.seasonStats![cat];
             const mine = t.id === userTeamId;
             return (
-              <View
+              <Pressable
                 key={p.id}
-                className="flex-row items-center"
+                accessibilityRole="button"
+                accessibilityLabel={p.name}
+                onPress={() => openPlayer(p.id)}
+                className="flex-row items-center active:opacity-70"
                 style={{
                   height: 44, gap: 10, borderBottomWidth: 1, borderBottomColor: COLORS.lineSoft,
                   backgroundColor: mine ? withAlpha(getTeamAccent(t.id).primary, 0.14) : 'transparent',
@@ -257,7 +269,7 @@ const LeagueLeaders: React.FC<{ players: { [key: string]: Player }; teams: Team[
                 <Text style={{ width: 42, textAlign: 'right', fontFamily: FONT.cond800, fontSize: 19, color: COLORS.text, fontVariant: ['tabular-nums'] }}>
                   {v.toFixed(1)}
                 </Text>
-              </View>
+              </Pressable>
             );
           })}
         </View>

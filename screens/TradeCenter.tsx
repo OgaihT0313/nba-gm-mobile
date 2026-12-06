@@ -60,6 +60,8 @@ interface TradeCenterProps {
   onRejectOffer: (offerId: string) => void;
   /** Opened from a team's page ("Abrir negociação"): start with them as partner. */
   initialPartnerId?: string;
+  /** Opened from a player card ("Propor troca" / "Oferecer em troca"): pre-select him. */
+  initialPlayerId?: string;
   /** Puts one of the user's players on, or takes him off, the trade block. */
   onToggleTradeBlock?: (playerId: string) => void;
 }
@@ -164,15 +166,18 @@ const PackagePanel: React.FC<{
 /* -------------------------------------------------------------------------- */
 
 const TradeCenter: React.FC<TradeCenterProps> = ({
-  teams, players, userTeamId, gamesPlayed, currentDraft, onTradeExecute, offers, onAcceptOffer, onRejectOffer, initialPartnerId, offseason, onToggleTradeBlock}) => {
+  teams, players, userTeamId, gamesPlayed, currentDraft, onTradeExecute, offers, onAcceptOffer, onRejectOffer, initialPartnerId, initialPlayerId, offseason, onToggleTradeBlock}) => {
   const { accent } = useTheme();
   const desktop = useDesktop();
   const userTeam = useMemo(() => teams.find((t) => t.id === userTeamId) || null, [teams, userTeamId]);
   const [partnerTeamId, setPartnerTeamId] = useState<string | null>(initialPartnerId ?? null);
   const partnerTeam = useMemo(() => teams.find((t) => t.id === partnerTeamId) || null, [teams, partnerTeamId]);
 
-  const [userAssets, setUserAssets] = useState<string[]>([]);
-  const [partnerAssets, setPartnerAssets] = useState<string[]>([]);
+  const initialOwnPlayer = initialPlayerId && userTeam?.roster.includes(initialPlayerId) ? [initialPlayerId] : [];
+  const initialPartnerPlayer = initialPlayerId && partnerTeam?.roster.includes(initialPlayerId) ? [initialPlayerId] : [];
+
+  const [userAssets, setUserAssets] = useState<string[]>(initialOwnPlayer);
+  const [partnerAssets, setPartnerAssets] = useState<string[]>(initialPartnerPlayer);
   const [userPickIds, setUserPickIds] = useState<string[]>([]);
   const [partnerPickIds, setPartnerPickIds] = useState<string[]>([]);
   // Protection the user is attaching to their OWN outgoing picks, by pick id.
@@ -187,7 +192,11 @@ const TradeCenter: React.FC<TradeCenterProps> = ({
   const [suggestNote, setSuggestNote] = useState<string | null>(null);
   const [blockSheet, setBlockSheet] = useState(false);
 
-  useEffect(() => { setUserAssets([]); setUserPickIds([]); setProtections({}); }, [userTeamId]);
+  useEffect(() => {
+    setUserAssets(initialPlayerId && userTeam?.roster.includes(initialPlayerId) ? [initialPlayerId] : []);
+    setUserPickIds([]);
+    setProtections({});
+  }, [userTeamId]);
 
   const toggleAsset = useCallback((pId: string, type: 'user' | 'partner') => {
     const setter = type === 'user' ? setUserAssets : setPartnerAssets;

@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text } from 'react-native';
+import { View, Text, Pressable } from 'react-native';
 import { Team, ScheduleGame } from '../types';
 import { getTeamNickname, getTeamAccent } from '../constants';
 import { sortStandings } from '../services/scheduleService';
@@ -8,30 +8,34 @@ import { currentEraYear } from '../src/eraIdentity';
 import { recentForm } from '../services/formService';
 import { COLORS, FONT, withAlpha } from '../src/theme/tokens';
 import { TeamBadge } from './ui/kit';
+import { Hover } from './desktop/kit';
+import { useDesktop } from './desktop/useDesktop';
+import { useLeague } from './LeagueContext';
 
 // Design 4a ("Transmissão"). 36px rows: seed · tricode badge · name · W–L ·
-// point differential · last five as tiny bars. Seeds 1-6 in full text, 7-10
-// muted, the rest faint; a white rule under the 6th (playoffs) and a grey one
-// under the 10th (play-in). Your row carries your team color at 22%.
-//
-// Before a game is played there is no ranking, so it falls back to roster
-// strength and drops the seed colors and cut lines that would imply one.
+// point differential · last five as tiny bars. Every row opens TeamDetail (or
+// Meu Time for your own franchise) via LeagueContext.
 
 interface StandingsTableProps {
   teams: Team[];
   conference: 'East' | 'West';
   schedule?: ScheduleGame[];
   userTeamId?: string;
+  /** Rival team ids to tag inline (replaces the old standalone TeamsList tags). */
+  rivalIds?: string[];
   /** Cap the rows shown (the season screen doesn't need all 15). */
   limit?: number;
   /** Row height: 36 by default, 42 on the PC standings page. */
   rowHeight?: number;
 }
 
-const StandingsTable: React.FC<StandingsTableProps> = ({ teams, conference, schedule, userTeamId, limit, rowHeight = 36 }) => {
+const StandingsTable: React.FC<StandingsTableProps> = ({
+  teams, conference, schedule, userTeamId, rivalIds = [], limit, rowHeight = 36,
+}) => {
+  const desktop = useDesktop();
+  const league = useLeague();
   const confTeams = teams.filter((t) => t.conference === conference);
   const hasGames = confTeams.some((t) => (t.wins || 0) + (t.losses || 0) > 0);
-  // The season's own cut lines (an era save before 2020-21 has no play-in).
   const cuts = seedCuts(playoffFormatFor(currentEraYear()));
 
   const ranked = hasGames
@@ -68,28 +72,38 @@ const StandingsTable: React.FC<StandingsTableProps> = ({ teams, conference, sche
         const wins = t.wins || 0;
         const losses = t.losses || 0;
         const isUser = t.id === userTeamId;
+        const isRivalTeam = !isUser && rivalIds.includes(t.id);
         const diff = t.stats ? (t.stats.ppg ?? 0) - (t.stats.oppg ?? 0) : 0;
         const seedColor = !hasGames ? COLORS.dim : seed <= cuts.direct ? COLORS.text : cuts.playIn && seed <= cuts.playIn ? COLORS.muted : COLORS.faint;
-        // The cut lines: white under the 6th, grey under the 10th (the
-        // season's own cuts in an era save: under the 8th or 6th, no play-in).
         const cut = hasGames && seed === cuts.direct ? COLORS.text : hasGames && seed === cuts.playIn ? '#4A4950' : COLORS.line;
         const last5 = schedule ? recentForm(schedule, t.id, 5) : [];
+        const onOpen = league?.openTeam ? () => league.openTeam!(t.id) : undefined;
 
-        return (
-          <View
-            key={t.id}
-            className="flex-row items-center"
-            style={{
-              height: rowHeight, gap: 8,
-              borderBottomWidth: cut === COLORS.line ? 1 : 2, borderBottomColor: cut,
-              backgroundColor: isUser ? withAlpha(getTeamAccent(t.id).primary, 0.22) : 'transparent',
-            }}
-          >
+        const rowStyle = {
+          flexDirection: 'row' as const,
+          alignItems: 'center' as const,
+          height: rowHeight,
+          gap: 8,
+          paddingHorizontal: 2,
+          borderBottomWidth: cut === COLORS.line ? 1 : 2,
+          borderBottomColor: cut,
+          backgroundColor: isUser ? withAlpha(getTeamAccent(t.id).primary, 0.22) : 'transparent',
+        };
+
+        const inner = (
+          <>
             <Text style={{ width: 18, textAlign: 'right', fontFamily: FONT.cond800, fontSize: 13, color: seedColor }}>{seed}</Text>
             <TeamBadge teamId={t.id} width={30} height={20} />
-            <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontFamily: FONT.cond600, fontSize: 14.5, color: COLORS.text }}>
-              {getTeamNickname(t)}
-            </Text>
+            <View className="flex-row items-center" style={{ flex: 1, minWidth: 0, gap: 6 }}>
+              <Text numberOfLines={1} style={{ flexShrink: 1, fontFamily: FONT.cond600, fontSize: 14.5, color: COLORS.text }}>
+                {getTeamNickname(t)}
+              </Text>
+              {isRivalTeam ? (
+                <Text style={{ fontFamily: FONT.cond700, fontSize: 9.5, letterSpacing: 0.7, color: COLORS.west, textTransform: 'uppercase' }}>Rival</Text>
+              ) : t.tanking && !isUser ? (
+                <Text style={{ fontFamily: FONT.cond700, fontSize: 9.5, letterSpacing: 0.7, color: COLORS.warn, textTransform: 'uppercase' }}>Loteria</Text>
+              ) : null}
+            </View>
             <Text style={{ width: 46, textAlign: 'right', fontFamily: FONT.cond700, fontSize: 14, color: COLORS.text, fontVariant: ['tabular-nums'] }}>
               {wins}–{losses}
             </Text>
@@ -103,7 +117,20 @@ const StandingsTable: React.FC<StandingsTableProps> = ({ teams, conference, sche
                 ))}
               </View>
             ) : null}
-          </View>
+          </>
+        );
+
+        if (!onOpen) {
+          return <View key={t.id} style={rowStyle}>{inner}</View>;
+        }
+        return desktop ? (
+          <Hover key={t.id} onPress={onOpen} accessibilityLabel={getTeamNickname(t)} style={rowStyle}>
+            {inner}
+          </Hover>
+        ) : (
+          <Pressable key={t.id} accessibilityRole="button" accessibilityLabel={getTeamNickname(t)} onPress={onOpen} className="active:opacity-70" style={rowStyle}>
+            {inner}
+          </Pressable>
         );
       })}
 

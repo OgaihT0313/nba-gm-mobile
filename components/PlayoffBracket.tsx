@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, Dimensions } from 'react-native';
+import { View, Text, Dimensions, Pressable } from 'react-native';
 
 import { PlayoffState, PlayoffSeries, PlayInBracket, Team } from '../types';
 import { getTeamAccent, tricodeOf } from '../constants';
@@ -8,6 +8,7 @@ import { SectionLabel } from './ui/kit';
 import Trophy from './Trophy';
 import { useDesktop } from './desktop/useDesktop';
 import { getTeamNickname } from '../constants';
+import { useLeague } from './LeagueContext';
 
 // Design 1d ("Transmissão"): a real converging bracket, laid out horizontally —
 // the West enters from the left, the East from the right, the Finals sit in the
@@ -81,6 +82,7 @@ const Box: React.FC<{
   const playing = !!(a && b) && !decided;
   const outline = live ? COLORS.bad : mine ? getTeamAccent(userTeamId!).primary : playing ? '#3A3A40' : COLORS.lineStrong;
 
+  const league = useLeague();
   const Row: React.FC<{ team: Team | null; wins: number; top: boolean }> = ({ team, wins, top }) => {
     if (!team) {
       return (
@@ -93,8 +95,12 @@ const Box: React.FC<{
     const lost = decided && !won;
     const isUser = team.id === userTeamId;
     return (
-      <View
-        className="flex-row items-center"
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={getTeamNickname(team)}
+        onPress={league?.openTeam ? () => league.openTeam!(team.id) : undefined}
+        disabled={!league?.openTeam}
+        className="flex-row items-center active:opacity-70"
         style={{
           height: rowH, paddingLeft: big ? 8 : 2, paddingRight: big ? 8 : 3, gap: big ? 6 : 1.5, opacity: lost ? 0.38 : 1,
           backgroundColor: isUser ? withAlpha(getTeamAccent(team.id).primary, 0.32) : 'transparent',
@@ -112,7 +118,7 @@ const Box: React.FC<{
         <Text style={{ fontFamily: FONT.cond800, fontSize: big ? 16 : 12, color: won ? color : COLORS.textSoft, fontVariant: ['tabular-nums'] }}>
           {a && b ? wins : ''}
         </Text>
-      </View>
+      </Pressable>
     );
   };
 

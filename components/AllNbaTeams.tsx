@@ -1,8 +1,9 @@
 import React from 'react';
-import { View, Text } from 'react-native';
+import { View, Text, Pressable } from 'react-native';
 import { Player, Team } from '../types';
 import { COLORS, FONT, ovrColor } from '../src/theme/tokens';
 import { SectionLabel, TeamBadge } from './ui/kit';
+import { useLeague } from './LeagueContext';
 
 type PlayerMap = { [key: string]: Player };
 
@@ -13,6 +14,7 @@ const TEAM_LABELS = ['1º Time', '2º Time', '3º Time'];
 const teamTones = () => [COLORS.gold, COLORS.textSoft, COLORS.muted];
 
 const Row: React.FC<{ id: string; players: PlayerMap; leagueTeams: Team[]; last: boolean }> = ({ id, players, leagueTeams, last }) => {
+  const league = useLeague();
   const p = players[id];
   if (!p) return null;
   // LIVE rosters — a static import would show a traded All-NBA honoree's
@@ -21,7 +23,14 @@ const Row: React.FC<{ id: string; players: PlayerMap; leagueTeams: Team[]; last:
   const t = leagueTeams.find((tm) => tm.roster.includes(id));
   const s = p.seasonStats;
   return (
-    <View className="flex-row items-center" style={{ gap: 10, paddingVertical: 9, borderBottomWidth: last ? 0 : 1, borderBottomColor: COLORS.line }}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={p.name}
+      onPress={league?.openPlayer ? () => league.openPlayer!(p.id) : undefined}
+      disabled={!league?.openPlayer}
+      className="flex-row items-center active:opacity-70"
+      style={{ gap: 10, paddingVertical: 9, borderBottomWidth: last ? 0 : 1, borderBottomColor: COLORS.line }}
+    >
       {t ? <TeamBadge teamId={t.id} /> : <View style={{ width: 30 }} />}
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 16, color: COLORS.text }}>{p.name}</Text>
@@ -32,7 +41,7 @@ const Row: React.FC<{ id: string; players: PlayerMap; leagueTeams: Team[]; last:
         ) : null}
       </View>
       <Text style={{ fontFamily: FONT.cond800, fontSize: 18, color: ovrColor(p.ovr) }}>{p.ovr}</Text>
-    </View>
+    </Pressable>
   );
 };
 

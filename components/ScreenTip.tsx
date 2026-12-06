@@ -29,11 +29,18 @@ export const tipFor = (view: string, eraSave: boolean): Tip | null => {
         title: 'Meu time',
         body: 'Elenco, rotação, staff e análise. Toque num titular na quadra para trocá-lo; "Melhor cinco" devolve a escalação ao automático. Na aba Staff ficam o técnico, os quatro profissionais e o orçamento deles.',
       };
+    case 'market':
     case 'trade':
       return {
         id: 'trade',
-        title: 'Trocas',
-        body: 'Monte uma oferta e veja na hora se o outro GM aceita. "O que eles aceitariam?" sugere um pacote, e marcar jogadores como negociáveis atrai propostas. As trocas fecham no prazo e reabrem na offseason.',
+        title: 'Mercado e trocas',
+        body: 'Trocas, scout, agência livre e draft num só lugar. Monte uma oferta e veja na hora se o outro GM aceita, ou abra qualquer jogador da liga para propor troca direto da ficha.',
+      };
+    case 'league':
+      return {
+        id: 'league',
+        title: 'A liga',
+        body: 'Classificação, playoffs, líderes e All-Star. Toque em qualquer franquia na tabela ou na chave para ver elenco e abrir negociação, ou em qualquer jogador para ver a ficha completa.',
       };
     case 'draft':
       return {
@@ -53,11 +60,12 @@ export const tipFor = (view: string, eraSave: boolean): Tip | null => {
         title: 'Playoffs',
         body: 'Simule rodada a rodada. Se uma série do seu time chegar ao jogo decisivo, ele é jogado na quadra 3D, com a tática de cada quarto nas suas mãos.',
       };
+    case 'history':
     case 'legacy':
       return {
         id: 'legacy',
-        title: 'Legado',
-        body: 'Conquistas, o histórico da franquia temporada a temporada e as camisas aposentadas: o que um save longo acumula.',
+        title: 'História e legado',
+        body: 'Prêmios da temporada, conquistas, histórico da franquia, recordes e Hall da Fama — tudo o que a sua carreira acumula.',
       };
     default:
       return null;

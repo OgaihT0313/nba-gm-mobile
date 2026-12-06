@@ -32,7 +32,7 @@ import { initStaff, hireStaff, fireStaff, extendStaff } from './services/staffSe
 import { ThemeProvider } from './src/theme/ThemeProvider';
 import { COLORS, applyThemeMode, themeMode as currentThemeMode, type ThemeMode } from './src/theme/tokens';
 import { saveThemeMode } from './services/prefsService';
-import BottomNav from './components/BottomNav';
+import BottomNav, { type NavPillar, type NavBadges } from './components/BottomNav';
 import Sidebar from './components/desktop/Sidebar';
 import { useDesktop } from './components/desktop/useDesktop';
 import Home from './screens/Home';
@@ -43,24 +43,15 @@ import TeamConfirm from './screens/TeamConfirm';
 import SimulationScreen from './screens/SimulationScreen';
 import WatchGameScreen from './screens/WatchGameScreen';
 import MyTeamHub from './screens/MyTeamHub';
-import Scout from './screens/Scout';
-import AwardsScreen from './screens/AwardsScreen';
-import LegacyScreen from './screens/LegacyScreen';
-import PlayoffsScreen from './screens/PlayoffsScreen';
-import TradeCenter from './screens/TradeCenter';
-import Draft from './screens/Draft';
-import FreeAgency from './screens/FreeAgency';
-import LeagueLeaders from './screens/LeagueLeaders';
-import AllStarWeekend from './screens/AllStarWeekend';
-import TeamsList from './screens/TeamsList';
+import MarketHub, { type MarketTab } from './screens/MarketHub';
+import LeagueHub, { type LeagueTab } from './screens/LeagueHub';
+import HistoryHub, { type HistoryTab } from './screens/HistoryHub';
 import TeamDetail from './screens/TeamDetail';
-import StandingsScreen from './screens/StandingsScreen';
+import PlayerDetailModal from './components/PlayerDetailModal';
 import NotificationContainer from './components/NotificationContainer';
 import FiredOverlay from './components/FiredOverlay';
 import DecisionModal from './components/DecisionModal';
 import FadeInView from './components/FadeInView';
-import Placeholder from './screens/Placeholder';
-import { IconName } from './components/Icon';
 import { setEraYear } from './src/eraIdentity';
 import { WatchListContext, type WatchListValue } from './components/WatchListContext';
 import { LeagueContext, type LeagueValue } from './components/LeagueContext';
@@ -71,28 +62,14 @@ import { teamNameFor } from './src/eraIdentity';
 import ScreenTip, { tipFor } from './components/ScreenTip';
 import UndoBar from './components/UndoBar';
 import { buzzSuccess, buzzSoft } from './services/haptics';
+import { attentionItems } from './services/attentionService';
 
 type AppView =
-  | 'era-select' | 'team-select' | 'team-confirm' | 'home' | 'teams' | 'team-detail' | 'scout' | 'my-team' | 'draft' | 'free-agency'
-  | 'simulation' | 'standings' | 'leaders' | 'trade' | 'awards' | 'allstar' | 'playoffs' | 'watch-game' | 'legacy'
-  | 'career' | 'search';
+  | 'era-select' | 'team-select' | 'team-confirm' | 'home' | 'career'
+  | 'simulation' | 'my-team' | 'market' | 'league' | 'history'
+  | 'team-detail' | 'watch-game';
 
 const SIM_SAVE_INTERVAL = 5000;
-
-const PLACEHOLDERS: Record<string, { title: string; icon: IconName }> = {
-  teams: { title: 'Franquias', icon: 'teams' },
-  scout: { title: 'Scout', icon: 'scout' },
-  'my-team': { title: 'Meu time', icon: 'my-team' },
-  draft: { title: 'Draft', icon: 'draft' },
-  'free-agency': { title: 'Agência livre', icon: 'free-agency' },
-  standings: { title: 'Classificação', icon: 'standings' },
-  leaders: { title: 'Líderes', icon: 'leaders' },
-  trade: { title: 'Trocas', icon: 'trade' },
-  awards: { title: 'Prêmios', icon: 'awards' },
-  legacy: { title: 'Legado', icon: 'legacy' },
-  allstar: { title: 'All-Star', icon: 'all-star' },
-  playoffs: { title: 'Playoffs', icon: 'playoffs' },
-};
 
 export default function App() {
   // Barlow Condensed (headlines, labels, numbers) and Barlow (body text). Keys
@@ -113,10 +90,15 @@ export default function App() {
   const [pendingSlot, setPendingSlot] = useState<GmSlot>(activeSlot);
   // Whether that slot already holds a career (the confirm screen warns).
   const [pendingSlotFilled, setPendingSlotFilled] = useState(false);
-  // The tab Meu Time opens on: set by the season screen's attention list, back
-  // to the roster once the user leaves the screen.
+  // Hub sub-tabs & cross-navigation state
   const [myTeamTab, setMyTeamTab] = useState<'roster' | 'rotation' | 'coach'>('roster');
   useEffect(() => { if (view !== 'my-team') setMyTeamTab('roster'); }, [view]);
+  const [marketTab, setMarketTab] = useState<MarketTab>('trade');
+  const [marketAutoSearch, setMarketAutoSearch] = useState(false);
+  const [leagueTab, setLeagueTab] = useState<LeagueTab>('standings');
+  const [historyTab, setHistoryTab] = useState<HistoryTab>('awards');
+  const [returnPillar, setReturnPillar] = useState<NavPillar>('league');
+  const [inspectedPlayerId, setInspectedPlayerId] = useState<string | null>(null);
   // Bumped when a slot is deleted, so Home re-reads the files.
   const [slotsVersion, setSlotsVersion] = useState(0);
   // Light/dark. The saved mode was applied to the palette in index.ts, before
@@ -157,8 +139,10 @@ export default function App() {
     setUndo(null);
   };
   const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null);
-  // Set by a team page's "Abrir negociação": the Trade Center opens with them.
+  // Set by TeamDetail ("Abrir negociação") or PlayerDetailModal ("Propor troca"):
+  // Trade Center opens with partner and/or player already picked.
   const [tradePartnerId, setTradePartnerId] = useState<string | null>(null);
+  const [tradePlayerId, setTradePlayerId] = useState<string | null>(null);
   // The franchise being previewed on the confirmation screen — chosen, but not
   // committed to yet, so it must not touch `season`.
   const [pendingTeamId, setPendingTeamId] = useState<string | null>(null);
@@ -184,23 +168,97 @@ export default function App() {
     setTimeout(() => setNotifications((prev) => prev.filter((n) => n.id !== id)), 5000);
   }, []);
 
-  // Replay the runner's effects on the main thread. Both view switches route for
-  // real (AwardsScreen + AllStarWeekend are ported) and notifications surface as
-  // toasts — full parity with the web now.
+  // Universal route helper: translates both the 5 pillars and any legacy view
+  // name (from seasonRunner / attentionService) into the right hub + sub-tab.
+  const navigateTo = useCallback((target: string) => {
+    setMarketAutoSearch(false);
+    switch (target) {
+      case 'home':
+      case 'career':
+      case 'era-select':
+      case 'team-select':
+      case 'team-confirm':
+      case 'simulation':
+      case 'my-team':
+      case 'watch-game':
+        setView(target);
+        return;
+      case 'market':
+        if (season?.status === 'draft') setMarketTab('draft');
+        else if (season?.status === 'free_agency') setMarketTab('free-agency');
+        setView('market');
+        return;
+      case 'trade':
+        setMarketTab('trade');
+        setView('market');
+        return;
+      case 'scout':
+        setMarketTab('scout');
+        setView('market');
+        return;
+      case 'search':
+        setMarketTab('scout');
+        setMarketAutoSearch(true);
+        setView('market');
+        return;
+      case 'free-agency':
+        setMarketTab('free-agency');
+        setView('market');
+        return;
+      case 'draft':
+        setMarketTab('draft');
+        setView('market');
+        return;
+      case 'league':
+        if (season?.status === 'playoffs_idle' || season?.status === 'playoffs_simulating') setLeagueTab('playoffs');
+        setView('league');
+        return;
+      case 'standings':
+      case 'teams':
+        setLeagueTab('standings');
+        setView('league');
+        return;
+      case 'playoffs':
+        setLeagueTab('playoffs');
+        setView('league');
+        return;
+      case 'leaders':
+        setLeagueTab('leaders');
+        setView('league');
+        return;
+      case 'allstar':
+        setLeagueTab('allstar');
+        setView('league');
+        return;
+      case 'history':
+        if (season?.playoff?.champion) setHistoryTab('awards');
+        setView('history');
+        return;
+      case 'awards':
+        setHistoryTab('awards');
+        setView('history');
+        return;
+      case 'legacy':
+        setHistoryTab('achievements');
+        setView('history');
+        return;
+      default:
+        setView('simulation');
+    }
+  }, [season?.status, season?.playoff?.champion]);
+
   const applyEffect = (effect: SimEffect) => {
-    if (effect.kind === 'view') setView(effect.view);
+    if (effect.kind === 'view') navigateTo(effect.view);
     else if (effect.kind === 'notification') addNotification(effect.message, effect.type);
   };
 
-  // Android's back button. With no navigator, the default would close the app
-  // from any screen -- in the middle of a watched game, losing it. Back steps
-  // out the way the screens' own back buttons do; only the main screens let
-  // the system close the app.
+  // Android's back button. Steps back cleanly along the real navigation stack.
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (inspectedPlayerId) { setInspectedPlayerId(null); return true; }
       if (view === 'watch-game') return true;
       if (view === 'career') { setView('home'); return true; }
-      if (view === 'team-detail') { setView('teams'); return true; }
+      if (view === 'team-detail') { setView(returnPillar); return true; }
       if (view === 'team-select') { setView('era-select'); return true; }
       if (view === 'team-confirm') { setView('team-select'); return true; }
       if (view === 'era-select') { setView('home'); return true; }
@@ -208,7 +266,7 @@ export default function App() {
       return false;
     });
     return () => sub.remove();
-  }, [view, season]);
+  }, [view, season, returnPillar, inspectedPlayerId]);
 
   // Autosave. Every change to the season is written, debounced so a burst of
   // taps writes once; while the clock runs (a new state every day) it writes at
@@ -248,7 +306,9 @@ export default function App() {
     setIsSimulating(false);
     setWatchGame(null);
     setTradePartnerId(null);
+    setTradePlayerId(null);
     setSelectedTeamId(null);
+    setInspectedPlayerId(null);
     setActiveSlot(slot);
     saveActiveSlot(slot);
     setSeason(loaded);
@@ -461,7 +521,7 @@ export default function App() {
     }
 
     applyPlayoffUpdate(updatedPlayoff, newChampion);
-    if (newChampion) setView('awards');
+    if (newChampion) navigateTo('awards');
   };
 
   // --- DECISIVE GAME ---
@@ -497,7 +557,7 @@ export default function App() {
     const newChampion = updatedPlayoff.champion ?? undefined;
     applyPlayoffUpdate(updatedPlayoff, newChampion);
     setWatchGame(null);
-    setView(newChampion ? 'awards' : 'playoffs');
+    navigateTo(newChampion ? 'awards' : 'playoffs');
   };
 
   // --- OFFSEASON (ported from the web) ---
@@ -506,7 +566,7 @@ export default function App() {
   // calendar). CPU free agency waits until the draft finishes.
   const handleStartNewSeason = () => {
     setSeason((prev) => (prev ? startOffseason(prev) : prev));
-    setView('draft');
+    navigateTo('draft');
   };
 
   const handleDraftPick = (playerId: string) => {
@@ -545,7 +605,7 @@ export default function App() {
   // the market opens for the user.
   const handleFinishDraft = () => {
     setSeason((prev) => (prev ? finishDraft(prev) : prev));
-    setView('free-agency');
+    navigateTo('free-agency');
   };
 
   const handleSignFreeAgent = (playerId: string) => {
@@ -696,13 +756,53 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [season?.watchList, season?.teams, season?.userTeamId]);
 
-  // The league for "Comparar" in the player sheet.
+  // Active pillar for BottomNav / Sidebar highlighting (keeps parent lit on team-detail).
+  const activePillar: NavPillar =
+    view === 'simulation' || view === 'my-team' || view === 'market' || view === 'league' || view === 'history'
+      ? view
+      : returnPillar;
+
+  // Cross-screen league bridge: any screen can open a team, a player sheet, or
+  // pre-filled trade talks without prop-drilling.
+  const openTeam = useCallback((teamId: string) => {
+    if (!season) return;
+    setInspectedPlayerId(null);
+    if (teamId === season.userTeamId) {
+      setView('my-team');
+      return;
+    }
+    if (view === 'simulation' || view === 'my-team' || view === 'market' || view === 'league' || view === 'history') {
+      setReturnPillar(view);
+    }
+    setSelectedTeamId(teamId);
+    setView('team-detail');
+  }, [season, view]);
+
+  const openTrade = useCallback((opts?: { partnerTeamId?: string; playerId?: string }) => {
+    setInspectedPlayerId(null);
+    setTradePartnerId(opts?.partnerTeamId ?? null);
+    setTradePlayerId(opts?.playerId ?? null);
+    setMarketTab('trade');
+    setView('market');
+  }, []);
+
   const leagueValue = useMemo<LeagueValue | null>(() => {
     if (!season) return null;
     const teamByPlayer = new Map<string, string>();
     season.teams.forEach((t) => t.roster.forEach((id) => teamByPlayer.set(id, t.id)));
-    return { players: season.players, teamOf: (id) => teamByPlayer.get(id) };
-  }, [season?.players, season?.teams]);
+    const canTrade = (season.status === 'active' && season.gamesPlayed < tradeDeadlineGame())
+      || season.status === 'draft'
+      || season.status === 'free_agency';
+    return {
+      players: season.players,
+      teamOf: (id) => teamByPlayer.get(id),
+      userTeamId: season.userTeamId,
+      canTrade,
+      openTeam,
+      openPlayer: (playerId: string) => setInspectedPlayerId(playerId),
+      openTrade,
+    };
+  }, [season?.players, season?.teams, season?.userTeamId, season?.status, season?.gamesPlayed, openTeam, openTrade]);
 
   // The user's trade block (Team.tradeBlockIds): on and off, one player at a time.
   const handleToggleTradeBlock = (playerId: string) => {
@@ -1035,19 +1135,16 @@ export default function App() {
           isSimulating={isSimulating}
           onAdvance={runSimulation}
           onWatchGame={startWatchGame}
-          onGoToPhase={(v) => setView(v)}
+          onGoToPhase={(v) => navigateTo(v)}
+          onHome={() => setView('home')}
           onOpen={(target) => {
             if (target.view === 'my-team') setMyTeamTab(target.tab);
-            setView(target.view === 'scout' ? 'search' : target.view);
+            navigateTo(target.view === 'scout' ? 'search' : target.view);
           }}
         />
       );
     }
     if (view === 'watch-game' && watchGame) {
-      // The era the save is in NOW, not the one it started as — so the floor
-      // tone ages with the save instead of staying frozen a decade back.
-      // Undefined past the end of the chain, which is exactly what makes
-      // Court3D fall through to its own modern default.
       const watchEraId = season?.era ? ERAS[season.eraChainIndex ?? -1]?.id : undefined;
       return (
         <WatchGameScreen
@@ -1097,51 +1194,104 @@ export default function App() {
         />
       );
     }
-    // "Buscar jogador" (menu Mais) is the Scout with the cursor in the search box.
-    if (view === 'scout' || view === 'search') return <Scout players={season.players} teams={season.teams} userTeamId={season.userTeamId} autoFocusSearch={view === 'search'} />;
-    if (view === 'standings') return <StandingsScreen season={season} />;
-    if (view === 'leaders') return <LeagueLeaders players={season.players} teams={season.teams} userTeamId={season.userTeamId} />;
-    if (view === 'allstar') return <AllStarWeekend userTeamId={season.userTeamId} allStar={season.allStar} players={season.players} teams={season.teams} allStarGame={allStarGame()} />;
-    if (view === 'teams') {
-      return <TeamsList teams={season.teams} players={season.players} userTeamId={season.userTeamId} schedule={season.schedule} rivalIds={season.teams.filter((x) => isRival(season.rivalries, x.id)).map((x) => x.id)} onSelect={(id) => { setSelectedTeamId(id); setView('team-detail'); }} />;
-    }
-    if (view === 'team-detail') {
-      const t = season.teams.find((x) => x.id === selectedTeamId);
-      if (t) return <TeamDetail team={t} players={season.players} teams={season.teams} coaches={season.coaches} currentDraft={currentDraft} rivalry={isRival(season.rivalries, t.id) ? season.rivalries![t.id] : undefined} userTeam={season.teams.find((x) => x.id === season.userTeamId)} schedule={season.schedule} onOpenTrade={season.gamesPlayed < tradeDeadlineGame() && season.status === 'active' && t.id !== season.userTeamId ? () => { setTradePartnerId(t.id); setView('trade'); } : undefined} onBack={() => setView('teams')} />;
-    }
-    if (view === 'trade') {
+    if (view === 'market') {
       return (
-        <TradeCenter
-          teams={season.teams}
-          players={season.players}
-          userTeamId={season.userTeamId}
-          gamesPlayed={season.gamesPlayed}
-          offseason={season.status === 'draft' || season.status === 'free_agency'}
+        <MarketHub
+          season={season}
+          activeTab={marketTab}
+          onChangeTab={(tab) => { setMarketAutoSearch(false); setMarketTab(tab); }}
           currentDraft={currentDraft}
+          autoFocusSearch={marketAutoSearch}
+          initialPartnerId={tradePartnerId ?? undefined}
+          initialPlayerId={tradePlayerId ?? undefined}
           onTradeExecute={handleTradeExecute}
-          offers={season.tradeOffers || []}
           onAcceptOffer={handleAcceptOffer}
           onRejectOffer={handleRejectOffer}
-          initialPartnerId={tradePartnerId ?? undefined}
           onToggleTradeBlock={handleToggleTradeBlock}
-          key={tradePartnerId ?? 'trade'}
+          onDraftPick={handleDraftPick}
+          onDraftAutoPick={handleAutoPick}
+          onDraftFinish={handleFinishDraft}
+          onScoutProspect={handleScoutProspect}
+          onSignFreeAgent={handleSignFreeAgent}
+          onStartSeason={handleStartSeason}
         />
       );
     }
-    if (view === 'awards') {
-      return <AwardsScreen season={season} onGoToPlayoffs={() => setView('playoffs')} onStartNewSeason={handleStartNewSeason} />;
+    if (view === 'league') {
+      return (
+        <LeagueHub
+          season={season}
+          activeTab={leagueTab}
+          onChangeTab={setLeagueTab}
+          onAdvancePlayoffRound={advancePlayoffs}
+          onPlayDecider={() => season.playoff && startDecider(season.playoff)}
+        />
+      );
     }
-    if (view === 'legacy') return <LegacyScreen season={season} onRetireJersey={handleRetireJersey} />;
-    if (view === 'playoffs') return <PlayoffsScreen season={season} onAdvanceRound={advancePlayoffs} onPlayDecider={() => season.playoff && startDecider(season.playoff)} />;
-    if (view === 'draft' && season.draft) {
-      return <Draft season={season} onPick={handleDraftPick} onAutoPick={handleAutoPick} onFinish={handleFinishDraft} onScout={handleScoutProspect} />;
+    if (view === 'history') {
+      return (
+        <HistoryHub
+          season={season}
+          activeTab={historyTab}
+          onChangeTab={setHistoryTab}
+          onGoToPlayoffs={() => navigateTo('playoffs')}
+          onStartNewSeason={handleStartNewSeason}
+          onRetireJersey={handleRetireJersey}
+        />
+      );
     }
-    if (view === 'free-agency' && season.status === 'free_agency') {
-      return <FreeAgency season={season} onSign={handleSignFreeAgent} onStartSeason={handleStartSeason} />;
+    if (view === 'team-detail') {
+      const t = season.teams.find((x) => x.id === selectedTeamId);
+      const canTradeNow = (season.status === 'active' && season.gamesPlayed < tradeDeadlineGame())
+        || season.status === 'draft'
+        || season.status === 'free_agency';
+      if (t) {
+        return (
+          <TeamDetail
+            team={t}
+            players={season.players}
+            teams={season.teams}
+            coaches={season.coaches}
+            currentDraft={currentDraft}
+            rivalry={isRival(season.rivalries, t.id) ? season.rivalries![t.id] : undefined}
+            userTeam={season.teams.find((x) => x.id === season.userTeamId)}
+            schedule={season.schedule}
+            onOpenTrade={canTradeNow && t.id !== season.userTeamId ? () => openTrade({ partnerTeamId: t.id }) : undefined}
+            onBack={() => setView(returnPillar)}
+          />
+        );
+      }
     }
-    const ph = PLACEHOLDERS[view];
-    return <Placeholder title={ph?.title ?? view} icon={ph?.icon} />;
+    return null;
   };
+
+  const navBadges = useMemo<NavBadges>(() => {
+    if (!season) return {};
+    const items = attentionItems(season);
+    const attentionDot = items.some((i) => i.tone === 'bad')
+      ? COLORS.bad
+      : items.some((i) => i.tone === 'warn')
+        ? COLORS.warn
+        : undefined;
+    const offersCount = season.status === 'active' && season.gamesPlayed < tradeDeadlineGame()
+      ? (season.tradeOffers?.length ?? 0)
+      : 0;
+    const marketDot = season.status === 'draft'
+      ? COLORS.gold
+      : season.status === 'free_agency'
+        ? COLORS.good
+        : undefined;
+    const leagueDot = season.status === 'playoffs_idle' || season.status === 'playoffs_simulating'
+      ? COLORS.gold
+      : undefined;
+    const historyDot = season.playoff?.champion || (season.awards && season.status !== 'active')
+      ? COLORS.gold
+      : undefined;
+    return { attentionDot, offersCount, marketDot, leagueDot, historyDot };
+  }, [season]);
+
+  const inspectedPlayer = inspectedPlayerId && season ? season.players[inspectedPlayerId] : null;
+  const inspectedTeamId = inspectedPlayer && leagueValue ? leagueValue.teamOf(inspectedPlayer.id) : undefined;
 
   const showSidebar = !['watch-game', 'home', 'era-select', 'team-select', 'team-confirm', 'career'].includes(view) && !season?.owner.fired;
   const sidebarCaption = !season ? '' : season.status === 'active'
@@ -1156,32 +1306,19 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      {/* The confirmation screen already themes to the franchise being previewed:
-          per the design, choosing the team is the exact moment the app gains
-          color, so the accent lands one step before the season actually starts. */}
-      {/* Keyed by the mode: switching it remounts the tree so every screen
-          re-reads the live palette (src/theme/tokens applyThemeMode). */}
       <ThemeProvider key={paletteMode} teamId={season?.userTeamId ?? (view === 'team-confirm' ? pendingTeamId : null)}>
       <WatchListContext.Provider value={watchListValue}>
       <LeagueContext.Provider value={leagueValue}>
-        {/* Only the bottom edge is inset. The redesign gives every screen a
-            full-bleed hero in the team's colors that has to bleed UNDER the
-            status bar, so the top inset is applied inside <Screen> (as padding
-            over the gradient) rather than as a letterbox around it. */}
         <SafeAreaView className="flex-1" style={{ backgroundColor: COLORS.bg }} edges={['bottom']}>
           <StatusBar style={paletteMode === 'light' ? 'dark' : 'light'} />
 
           <View style={{ flex: 1, flexDirection: desktop ? 'row' : 'column' }}>
-            {/* PC: the bottom nav becomes a fixed sidebar. It follows the same
-                visibility rule, plus the pre-season screens (Início, Era,
-                Escolher, Confirmar) that the PC design draws full-bleed. */}
             {desktop && showSidebar && season && userTeam ? (
               <Sidebar
-                view={view}
-                onNavigate={(v) => setView(v as AppView)}
-                hasSeason={!!season}
-                faOpen={season.status === 'free_agency'}
-                draftOpen={season.status === 'draft'}
+                activePillar={activePillar}
+                onNavigate={(p) => navigateTo(p)}
+                onHome={() => setView('home')}
+                badges={navBadges}
                 teamId={userTeam.id}
                 nickname={getTeamNickname(userTeam)}
                 caption={sidebarCaption}
@@ -1189,15 +1326,11 @@ export default function App() {
               />
             ) : null}
 
-            {/* Screen. Keyed on `view` so each navigation remounts and fades in —
-                the RN stand-in for the web's AnimatePresence page transitions. */}
             <View className="flex-1" style={{ minWidth: 0 }}>
               <FadeInView key={view} className="flex-1">
                 {renderScreen()}
               </FadeInView>
               <NotificationContainer notifications={notifications} onRemove={(id) => setNotifications((p) => p.filter((n) => n.id !== id))} />
-              {/* First visit to a main screen: one short tip (Q10). Not over a
-                  decision, which has the screen's attention first. */}
               {undoOpen && view !== 'watch-game' && !picking ? (
                 <UndoBar label={undo!.label} onUndo={handleUndo} onDismiss={() => setUndo(null)} desktop={desktop} />
               ) : season && !season.decisions?.length && !picking ? (
@@ -1206,8 +1339,14 @@ export default function App() {
             </View>
           </View>
 
-          {/* The decision queue. Rendered above the season screen and below the
-              fired takeover: being let go outranks any question about tonight. */}
+          {inspectedPlayer ? (
+            <PlayerDetailModal
+              player={inspectedPlayer}
+              teamId={inspectedTeamId}
+              onClose={() => setInspectedPlayerId(null)}
+            />
+          ) : null}
+
           <DecisionModal
             decision={view === 'career' ? undefined : season?.decisions?.[0]}
             players={season?.players ?? {}}
@@ -1215,10 +1354,6 @@ export default function App() {
             onChoose={handleResolveDecision}
           />
 
-          {/* Fired: full-screen takeover that ends the save. Not over Home,
-              where the other two save slots are, nor over a new career being
-              set up in one of them -- covering those trapped the user in the
-              slot he was fired from. */}
           <FiredOverlay
             visible={!!season?.owner.fired && !['career', 'home', 'era-select', 'team-select', 'team-confirm'].includes(view)}
             note={season?.owner.note}
@@ -1234,17 +1369,11 @@ export default function App() {
             onHome={() => setView('home')}
           />
 
-          {/* Bottom nav (only once a season exists) */}
-          {/* Hidden while watching: the HUD is full-bleed, and a tab tap mid-game would drop the game.
-              Hidden while a new career is being set up too: the season loaded
-              is another slot's, and a tab would walk out of the setup into it. */}
-          {!desktop && season && view !== 'watch-game' && view !== 'career' && !picking ? (
+          {!desktop && season && view !== 'watch-game' && view !== 'career' && view !== 'home' && !picking ? (
             <BottomNav
-              view={view}
-              onNavigate={(v) => setView(v as AppView)}
-              hasSeason={!!season}
-              faOpen={season.status === 'free_agency'}
-              draftOpen={season.status === 'draft'}
+              activePillar={activePillar}
+              onNavigate={(p) => navigateTo(p)}
+              badges={navBadges}
             />
           ) : null}
         </SafeAreaView>

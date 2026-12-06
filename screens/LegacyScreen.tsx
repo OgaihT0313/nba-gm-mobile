@@ -19,8 +19,8 @@ import {
 // to retire. Everything here is derived from seasonHistory / awardHistory /
 // player careers -- nothing is announced through the feed.
 
-type Tab = 'achievements' | 'seasons' | 'records' | 'hall';
-const TABS: { id: Tab; label: string }[] = [
+export type LegacyTab = 'achievements' | 'seasons' | 'records' | 'hall';
+const TABS: { id: LegacyTab; label: string }[] = [
   { id: 'achievements', label: 'Conquistas' },
   { id: 'seasons', label: 'Temporadas' },
   { id: 'records', label: 'Recordes' },
@@ -30,13 +30,16 @@ const TABS: { id: Tab; label: string }[] = [
 interface Props {
   season: SeasonState;
   onRetireJersey: (playerId: string) => void;
+  /** Controlled by HistoryHub to avoid double tab bars. */
+  controlledTab?: LegacyTab;
 }
 
 const nick = (id?: string) => (id ? getTeamNickname(teamsData.find((t) => t.id === id)) : '—');
 
-const LegacyScreen: React.FC<Props> = ({ season, onRetireJersey }) => {
+const LegacyScreen: React.FC<Props> = ({ season, onRetireJersey, controlledTab }) => {
   const desktop = useDesktop();
-  const [tab, setTab] = useState<Tab>('achievements');
+  const [innerTab, setInnerTab] = useState<LegacyTab>('achievements');
+  const tab = controlledTab ?? innerTab;
   const name = (id?: string) => (id && season.players[id]?.name) || '—';
 
   // "2026-27": season n of a live save starts in 2024+n; an era save counts
@@ -281,11 +284,13 @@ const LegacyScreen: React.FC<Props> = ({ season, onRetireJersey }) => {
 
   const content = tab === 'achievements' ? achievementList : tab === 'seasons' ? seasonList : tab === 'records' ? records : hall;
 
+  const tabTitle = TABS.find((t) => t.id === tab)?.label ?? 'Legado';
+
   if (desktop) {
     return (
       <DPage>
-        <DTitle eyebrow={`${unlocked} de ${achievements.length} conquistas`} title="Legado" />
-        <DTabs items={TABS} value={tab} onChange={(id) => setTab(id as Tab)} style={{ marginTop: 18 }} />
+        <DTitle eyebrow={`${unlocked} de ${achievements.length} conquistas`} title={controlledTab ? tabTitle : 'Legado'} />
+        {!controlledTab ? <DTabs items={TABS} value={tab} onChange={(id) => setInnerTab(id as LegacyTab)} style={{ marginTop: 18 }} /> : null}
         <View style={{ marginTop: 20, maxWidth: 900 }}>
           {tab === 'records' ? (
             <Cols>
@@ -300,9 +305,9 @@ const LegacyScreen: React.FC<Props> = ({ season, onRetireJersey }) => {
 
   return (
     <Screen>
-      <ScreenTitle label={`${unlocked} de ${achievements.length} conquistas`} title="Legado" />
+      <ScreenTitle label={`${unlocked} de ${achievements.length} conquistas`} title={controlledTab ? tabTitle : 'Legado'} />
       <Body top={0}>
-        <FilterRow items={TABS} value={tab} onChange={(id) => setTab(id as Tab)} />
+        {!controlledTab ? <FilterRow items={TABS} value={tab} onChange={(id) => setInnerTab(id as LegacyTab)} /> : null}
         {content}
       </Body>
     </Screen>

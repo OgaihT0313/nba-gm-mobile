@@ -94,10 +94,39 @@ const PlayerDetailModal: React.FC<{
   // stacked) and comes back here on close.
   const league = useLeague();
   const [comparing, setComparing] = useState(false);
+  const resolvedTeamId = teamId ?? league?.teamOf(player.id);
+  const isOwnPlayer = !!(resolvedTeamId && league?.userTeamId && resolvedTeamId === league.userTeamId);
+
+  const teamAction: PlayerAction | null = league?.openTeam && resolvedTeamId && !player.prospect && !player.retired
+    ? {
+        label: isOwnPlayer ? 'Ver meu time' : 'Ver franquia',
+        onPress: () => { onClose(); league.openTeam!(resolvedTeamId); },
+        sub: isOwnPlayer ? 'Abre o elenco, rotação e staff do seu time.' : 'Elenco, comparação lado a lado e escolhas de draft.',
+      }
+    : null;
+  const tradeAction: PlayerAction | null = league?.openTrade && league.canTrade && resolvedTeamId && !player.prospect && !player.retired
+    ? isOwnPlayer
+      ? {
+          label: 'Oferecer em troca',
+          onPress: () => { onClose(); league.openTrade!({ playerId: player.id }); },
+          sub: 'Abre o Mercado com ele já incluído na sua proposta.',
+        }
+      : {
+          label: 'Propor troca',
+          onPress: () => { onClose(); league.openTrade!({ partnerTeamId: resolvedTeamId, playerId: player.id }); },
+          sub: 'Abre o Mercado com a franquia e o jogador já selecionados.',
+        }
+    : null;
   const compareAction: PlayerAction | null = league && !player.prospect
     ? { label: 'Comparar', onPress: () => setComparing(true), sub: 'Lado a lado com outro jogador da liga.' }
     : null;
-  const actions = [...(ownActions ?? []), ...(compareAction ? [compareAction] : []), ...(watchAction ? [watchAction] : [])];
+  const actions = [
+    ...(ownActions ?? []),
+    ...(tradeAction ? [tradeAction] : []),
+    ...(teamAction ? [teamAction] : []),
+    ...(compareAction ? [compareAction] : []),
+    ...(watchAction ? [watchAction] : []),
+  ];
   const attrs = getPlayerAttributes(player);
   const accent = teamId ? getTeamAccent(teamId) : { primary: COLORS.lineStrong, secondary: COLORS.ghostBorder };
   const ink = onAccent(accent.primary);

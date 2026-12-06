@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useTheme } from '../../src/theme/ThemeProvider';
 import { COLORS } from '../../src/theme/tokens';
+import { useInHub } from './HubTabs';
 
 // The page chrome every screen is built on, per the redesign:
 //
@@ -65,6 +66,8 @@ const Screen: React.FC<ScreenProps> = ({
   ...scrollProps
 }) => {
   const insets = useSafeAreaInsets();
+  const inHub = useInHub();
+  const topInset = inHub ? 0 : insets.top;
   const { accent } = useTheme();
   // Only flips at the threshold, so scrolling does not re-render the page.
   const [pinned, setPinned] = useState(false);
@@ -102,7 +105,7 @@ const Screen: React.FC<ScreenProps> = ({
               the screens that own a team-color block (Meu Time, Confirmar)
               pass one in. */}
           {backdrop ?? null}
-          <View style={{ paddingTop: insets.top + 6 }}>{children}</View>
+          <View style={{ paddingTop: topInset + 6 }}>{children}</View>
         </View>
       </ScrollView>
 
@@ -110,7 +113,7 @@ const Screen: React.FC<ScreenProps> = ({
         <View
           style={{
             position: 'absolute', top: 0, left: 0, right: 0,
-            paddingTop: insets.top + 8, paddingBottom: 9, paddingHorizontal: 16,
+            paddingTop: topInset + 8, paddingBottom: 9, paddingHorizontal: 16,
             backgroundColor: COLORS.navBg, borderBottomWidth: 1, borderBottomColor: COLORS.navLine,
           }}
         >

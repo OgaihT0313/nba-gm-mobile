@@ -1,12 +1,13 @@
 import React from 'react';
-import { View, Text } from 'react-native';
+import { View, Text, Pressable } from 'react-native';
 
 import { AllStarResult, Player, Team } from '../types';
 import { COLORS, FONT } from '../src/theme/tokens';
 import Screen, { Body } from '../components/ui/Screen';
 import { Panel, ScreenTitle, SectionLabel, BodyText, Name, TeamBadge } from '../components/ui/kit';
 import { useDesktop } from '../components/desktop/useDesktop';
-import { DPage, DTitle, Cols, Col } from '../components/desktop/kit';
+import { DPage, DTitle, Cols, Col, Hover } from '../components/desktop/kit';
+import { useLeague } from '../components/LeagueContext';
 import PlayerPhoto from '../components/ui/PlayerPhoto';
 import { tricodeOf } from '../constants';
 
@@ -28,6 +29,8 @@ const EAST_INK = '#C9D7EE';
 
 const AllStarWeekend: React.FC<AllStarWeekendProps> = ({ allStar, players, teams, allStarGame, userTeamId }) => {
   const desktop = useDesktop();
+  const league = useLeague();
+  const openPlayer = (id: string) => league?.openPlayer?.(id);
   const teamOf = (id: string) => teams.find((t) => t.roster.includes(id));
 
   if (!allStar) {
@@ -68,11 +71,12 @@ const AllStarWeekend: React.FC<AllStarWeekendProps> = ({ allStar, players, teams
       <View style={{ marginTop: 4 }}>
         {ids.map((id) => players[id]).filter(Boolean).map((p) => {
           const t = teamOf(p.id);
+          const RowWrap = desktop ? Hover : Pressable;
           return (
-            <View key={p.id} className="flex-row items-center" style={{ height: desktop ? 44 : 34, gap: 6, borderBottomWidth: 1, borderBottomColor: COLORS.lineSoft }}>
+            <RowWrap key={p.id} onPress={() => openPlayer(p.id)} accessibilityLabel={p.name} style={{ flexDirection: 'row', alignItems: 'center', height: desktop ? 44 : 34, gap: 6, paddingHorizontal: 4, borderBottomWidth: 1, borderBottomColor: COLORS.lineSoft }}>
               <Name size={desktop ? 16 : 14} style={{ flex: 1 }}>{p.name}</Name>
               <Text style={{ fontFamily: FONT.cond700, fontSize: 11, color: t?.id === userTeamId ? COLORS.gold : COLORS.dim }}>{(t ? tricodeOf(t.id) : '')}</Text>
-            </View>
+            </RowWrap>
           );
         })}
       </View>
@@ -82,11 +86,14 @@ const AllStarWeekend: React.FC<AllStarWeekendProps> = ({ allStar, players, teams
   const Contest: React.FC<{ label: string; id: string }> = ({ label, id }) => {
     const p = players[id];
     const t = p ? teamOf(p.id) : undefined;
+    const Wrap = desktop ? Hover : Pressable;
     return (
-      <Panel padding={12} radius={14} className="flex-1" style={{ gap: 3 }}>
-        <Text style={{ fontFamily: FONT.cond700, fontSize: 10.5, letterSpacing: 1.5, color: COLORS.muted }}>{label}</Text>
-        <Name size={15} numberOfLines={2}>{p ? `${p.name}${t ? ` · ${tricodeOf(t.id)}` : ''}` : '—'}</Name>
-      </Panel>
+      <Wrap onPress={p ? () => openPlayer(p.id) : undefined} accessibilityLabel={p?.name ?? label} style={{ flex: 1, borderRadius: 14 }}>
+        <Panel padding={12} radius={14} style={{ gap: 3 }}>
+          <Text style={{ fontFamily: FONT.cond700, fontSize: 10.5, letterSpacing: 1.5, color: COLORS.muted }}>{label}</Text>
+          <Name size={15} numberOfLines={2}>{p ? `${p.name}${t ? ` · ${tricodeOf(t.id)}` : ''}` : '—'}</Name>
+        </Panel>
+      </Wrap>
     );
   };
 
@@ -114,6 +121,7 @@ const AllStarWeekend: React.FC<AllStarWeekendProps> = ({ allStar, players, teams
           <Col><Squad ids={allStar.eastRoster} label="Leste" color={COLORS.east} /></Col>
           <Col width={360}>
             {mvp ? (
+              <Hover onPress={() => openPlayer(mvp.id)} accessibilityLabel={mvp.name} hoverStyle={{ opacity: 0.92 }} style={{ borderRadius: 16 }}>
               <Panel padding={0} bar={COLORS.gold}>
                 <View style={{ height: 220, backgroundColor: COLORS.surface2, justifyContent: 'flex-end', overflow: 'hidden' }}>
                   <PlayerPhoto player={mvp} style={{ width: '100%', height: 210 }} contentFit="cover" contentPosition="top" />
@@ -127,6 +135,7 @@ const AllStarWeekend: React.FC<AllStarWeekendProps> = ({ allStar, players, teams
                   </View>
                 </View>
               </Panel>
+              </Hover>
             ) : null}
             <View className="flex-row" style={{ gap: 8 }}>
               <Contest label="TORNEIO DE 3" id={allStar.threePointWinnerId} />
@@ -158,6 +167,7 @@ const AllStarWeekend: React.FC<AllStarWeekendProps> = ({ allStar, players, teams
         </View>
 
         {mvp ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={mvp.name} onPress={() => openPlayer(mvp.id)} className="active:opacity-80">
           <Panel bar={COLORS.gold} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={{ fontFamily: FONT.cond700, fontSize: 11, letterSpacing: 1.5, color: COLORS.gold }}>MVP DO JOGO</Text>
@@ -166,6 +176,7 @@ const AllStarWeekend: React.FC<AllStarWeekendProps> = ({ allStar, players, teams
             </View>
             {mvpTeam ? <TeamBadge teamId={mvpTeam.id} width={44} height={30} /> : null}
           </Panel>
+          </Pressable>
         ) : null}
 
         <View className="flex-row" style={{ gap: 8 }}>

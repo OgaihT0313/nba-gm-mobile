@@ -1,10 +1,11 @@
 import React from 'react';
-import { View, Text } from 'react-native';
+import { View, Text, Pressable } from 'react-native';
 
 import { getTeamAccent, getTeamNickname } from '../constants';
 import { Player, Team } from '../types';
 import { COLORS, FONT, visibleTeamColor } from '../src/theme/tokens';
 import { Panel, TeamBadge } from './ui/kit';
+import { useLeague } from './LeagueContext';
 import PlayerPhoto from './ui/PlayerPhoto';
 
 // The award cards in the "Transmissão" register: flat surface, a colored stroke
@@ -39,6 +40,7 @@ const Headshot: React.FC<{ p: Player; size: number }> = ({ p, size }) => (
 );
 
 export const AwardCard: React.FC<AwardCardProps> = ({ title, winnerId, players, teams, themed }) => {
+  const league = useLeague();
   const p = players[winnerId];
   const t = teams.find((team) => team.roster.includes(winnerId) || team.sixthMan === winnerId);
   const tint = themed && t ? (({ primary, secondary }) => visibleTeamColor(primary, secondary))(getTeamAccent(t.id)) : COLORS.gold;
@@ -49,6 +51,7 @@ export const AwardCard: React.FC<AwardCardProps> = ({ title, winnerId, players, 
     : ([['OVR', String(p.ovr)], ['OFF', String(p.off)], ['DEF', String(p.def)]] as [string, string][]);
 
   return (
+    <Pressable accessibilityRole="button" accessibilityLabel={p.name} onPress={league?.openPlayer ? () => league.openPlayer!(p.id) : undefined} disabled={!league?.openPlayer} className="active:opacity-80">
     <Panel bar={tint} padding={14}>
       <Kicker color={tint}>{title}</Kicker>
 
@@ -74,6 +77,7 @@ export const AwardCard: React.FC<AwardCardProps> = ({ title, winnerId, players, 
         ))}
       </View>
     </Panel>
+    </Pressable>
   );
 };
 
@@ -89,12 +93,14 @@ interface FinalsAwardCardProps {
 export const FinalsAwardCard: React.FC<FinalsAwardCardProps> = ({
   title, pId, players, subtitle = 'Campeão da NBA', accentColor = COLORS.gold,
 }) => {
+  const league = useLeague();
   const p = pId ? players[pId] : null;
   if (!pId || !p) return null;
 
   const s = p.seasonStats;
 
   return (
+    <Pressable accessibilityRole="button" accessibilityLabel={p.name} onPress={league?.openPlayer ? () => league.openPlayer!(p.id) : undefined} disabled={!league?.openPlayer} className="active:opacity-80">
     <Panel bar={accentColor} padding={16}>
       <Kicker color={accentColor}>{title}</Kicker>
       <View className="flex-row items-center" style={{ gap: 12, marginTop: 10 }}>
@@ -109,6 +115,7 @@ export const FinalsAwardCard: React.FC<FinalsAwardCardProps> = ({
         </View>
       </View>
     </Panel>
+    </Pressable>
   );
 };
 
