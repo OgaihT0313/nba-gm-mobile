@@ -13,12 +13,11 @@
 //
 // Run: bash scratchpad/run.sh check_coaches [seasonsPerArm]
 import './harness';
+import { createSeason } from '../services/seasonLifecycle';
 import { teamsData, playersData } from '../constants';
 import type { Team, Player, SeasonState, Coach } from '../types';
 import { simulationEngine } from '../services/simulationService';
-import { generateSchedule } from '../services/scheduleService';
 import { simulateOneDay } from '../services/seasonRunner';
-import { buildSeasonOwner } from '../services/ownerService';
 import { initCoaches, coachOffenseMod, coachDefenseMod, developmentMultiplier } from '../services/coachService';
 import { initialPickAssets } from '../services/draftService';
 
@@ -47,23 +46,19 @@ const baseTeams = (): Team[] => initialPickAssets(
 
 // A season where every team has a neutral coach except `target`, who gets `hire`.
 const seasonWith = (targetId: string, hire: (t: Team) => Coach): SeasonState => {
-  const coaches: Record<string, Coach> = {};
-  const teams = baseTeams().map(t => {
-    const c = t.id === targetId ? hire(t) : coach(`neutral_${t.id}`, 75, t.style ?? 'Balanced');
-    coaches[c.id] = c;
-    return { ...t, coachId: c.id };
-  });
-  const players: { [k: string]: Player } = JSON.parse(JSON.stringify(playersData));
   // The user's team skips CPU-only logic (tanking, CPU trades), so the target
   // is never the user: a different, fixed team holds that seat.
-  const userId = teams.find(t => t.id !== targetId)!.id;
-  return {
-    status: 'active', playoffStage: 'none', gamesPlayed: 0, teams, players,
-    events: [], playoff: null, awards: null, userTeamId: userId,
-    cup: simulationEngine.initCupGroups(teams), gmLegacy: { seasons: 0, titles: 0 }, awardHistory: [],
-    owner: buildSeasonOwner(teams.find(t => t.id === userId)!, teams, players),
-    schedule: generateSchedule(teams), coaches,
-  };
+  const userId = (teamsData as Team[]).find(t => t.id !== targetId)!.id;
+  // The app's own first season (services/seasonLifecycle), then the
+  // experiment: no staff anywhere, and every coach set by hand.
+  const base = createSeason(userId);
+  const coaches: Record<string, Coach> = {};
+  const teams = base.teams.map(t => {
+    const c = t.id === targetId ? hire(t) : coach(`neutral_${t.id}`, 75, t.style ?? 'Balanced');
+    coaches[c.id] = c;
+    return { ...t, coachId: c.id, staff: undefined };
+  });
+  return { ...base, teams, coaches };
 };
 const winsOf = (s: SeasonState, id: string) => {
   for (let d = 0; d < 82; d++) s = simulateOneDay(s).season;

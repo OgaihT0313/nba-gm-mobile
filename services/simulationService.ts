@@ -1403,15 +1403,21 @@ const runPlayerProgression = (
         // 86.0 to 81.7 OVR in ten years and the league's payroll went with it.
         // Real players climb until ~26 and plateau before they fade.
         const youngOpportunity = 0.45 + opportunity * 0.55; // minutes help, but a kid still grows on the bench
+        // The odds are capped at 1 BEFORE the physical focus cuts them: a
+        // high-potential kid on big minutes sits above 1, and the 0.88 used to
+        // vanish into that excess, so the focus cost him almost nothing
+        // (check_development: 2.70 against 2.74 OVR a season). Below 1 the cap
+        // changes nothing, so no other player develops differently.
+        const growthOdds = (odds: number) => Math.min(1, odds) * physicalGrowth;
         if (player.age < 24) { // Peak development
-            if (Math.random() < (0.72 + potential * 0.07) * youngOpportunity * physicalGrowth) {
+            if (Math.random() < growthOdds((0.72 + potential * 0.07) * youngOpportunity)) {
                 change = Math.floor(Math.random() * (potential / 2 + 2) * youngOpportunity) + 1;
             }
         } else if (player.age < 28) { // Late development — the good ones keep climbing
             // 0.50, was 0.42: over twelve simulated years the 24-28 band sank
             // from 76.4 to ~74 OVR and the top hundred eroded with it (86.4 ->
             // 85.2); nobody grew into the stars' places fast enough.
-            if (Math.random() < (0.45 + potential * 0.08) * opportunity * physicalGrowth) {
+            if (Math.random() < growthOdds((0.45 + potential * 0.08) * opportunity)) {
                 change = Math.random() < 0.8 ? (Math.random() < potential * 0.06 ? 2 : 1) : -1;
             }
         } else if (player.age < 31) { // Prime plateau

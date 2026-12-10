@@ -5,35 +5,21 @@
 //
 // Run: npx tsx scripts/check_eras.ts [seasonsPerEra] [all]
 import './harness';
-import type { Team, Player, SeasonState } from '../types';
-import { ERAS } from '../data/eras';
+import { createSeason } from '../services/seasonLifecycle';
+import type { SeasonState } from '../types';
+import { ERAS, eraById } from '../data/eras';
 import eraRecords from './fixtures/era_records.json';
-import { simulationEngine } from '../services/simulationService';
-import { generateSchedule } from '../services/scheduleService';
+import { seasonGamesOf } from '../services/scheduleService';
 import { simulateOneDay } from '../services/seasonRunner';
-import { buildSeasonOwner } from '../services/ownerService';
-import { initCoaches } from '../services/coachService';
-import { initialPickAssets } from '../services/draftService';
 
 declare const process: { argv: string[] };
 const RUNS = Number(process.argv[2] || 4);
 const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / (a.length || 1);
 const sd = (a: number[]) => { const m = mean(a); return Math.sqrt(mean(a.map(v => (v - m) ** 2))); };
 
-const build = (teamsIn: Team[], playersIn: { [k: string]: Player }): SeasonState => {
-  const { coaches, teams } = initCoaches(initialPickAssets(teamsIn.map(t => ({
-    ...t, wins: 0, losses: 0, momentum: 0,
-    stats: { ppg: 0, oppg: 0, rpg: 0, apg: 0, spg: 0, bpg: 0, tpg: 0 },
-    performanceHistory: [{ gamesPlayed: 0, wins: 0 }],
-  })), 1));
-  const players = JSON.parse(JSON.stringify(playersIn));
-  return {
-    status: 'active', playoffStage: 'none', gamesPlayed: 0, teams, players, events: [], playoff: null,
-    awards: null, userTeamId: teams[0].id, cup: simulationEngine.initCupGroups(teams),
-    gmLegacy: { seasons: 0, titles: 0 }, awardHistory: [],
-    owner: buildSeasonOwner(teams[0], teams, players), schedule: generateSchedule(teams), coaches,
-  };
-};
+// The app's own first season of each era (services/seasonLifecycle), the
+// first team at the controls.
+const build = (eraId: string): SeasonState => createSeason(eraById(eraId)!.teams[0].id, eraId);
 
 const REAL = eraRecords as unknown as Record<string, Record<string, number>>;
 const pearson = (xs: number[], ys: number[]) => {
@@ -50,11 +36,12 @@ ERAS.filter((_, i) => process.argv[3] === 'all' || i % 3 === 0).forEach(era => {
   const simWins: Record<string, number[]> = {};
   const sds: number[] = [], best: number[] = [], worst: number[] = [];
   for (let r = 0; r < RUNS; r++) {
-    let s = build(era.teams, era.players);
+    let s = build(era.id);
     const days = Math.max(...s.schedule.map(g => g.day));
     for (let d = 0; d < days; d++) s = simulateOneDay(s).season;
     const games = s.teams.map(t => (t.wins || 0) + (t.losses || 0));
-    if (games.some(g => g !== 82) || s.status !== 'playoffs_idle') {
+    // 82, or the era's own short season (50 in 1998-99, 66 in 2011-12).
+    if (games.some(g => g !== seasonGamesOf(s.schedule)) || s.status !== 'playoffs_idle') {
       shortSeasons.push(`${era.label} (${s.teams.length} times): ${Math.min(...games)}-${Math.max(...games)} jogos, ${s.status}`);
     }
     const w = s.teams.map(t => t.wins || 0);
@@ -73,8 +60,8 @@ if (rs.length) console.log(`
 Vitórias simuladas x reais: r médio ${mean(rs).toFixed(2)} (pior ${Math.min(...rs).toFixed(2)}) em ${rs.length} eras`);
 console.log(`\nMédia das eras: dp ${mean(all.map(a => a.sd)).toFixed(1)} (real ~12-14), melhor ${mean(all.map(a => a.best)).toFixed(0)} (real ~60-67), pior ${mean(all.map(a => a.worst)).toFixed(0)} (real ~15-22)`);
 if (shortSeasons.length) {
-  console.log(`\n  FAIL temporadas sem 82 jogos para todos:\n    ${shortSeasons.join('\n    ')}`);
+  console.log(`\n  FAIL temporadas sem todos os jogos para todos:\n    ${shortSeasons.join('\n    ')}`);
   (globalThis as unknown as { process: { exitCode: number } }).process.exitCode = 1;
 } else {
-  console.log('\nTodos os times jogaram 82 em todas as eras simuladas.');
+  console.log('\nTodos os times jogaram a temporada inteira em todas as eras simuladas.');
 }

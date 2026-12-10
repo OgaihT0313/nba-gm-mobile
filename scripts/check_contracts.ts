@@ -12,14 +12,11 @@
 //     --esModuleInterop --resolveJsonModule --skipLibCheck
 //   cp -r data .check/data && node .check/scripts/check_contracts.js [careers] [years]
 import './harness';
-import { teamsData, playersData, getTeamSalary, SALARY_CAP, releaseWithDeadMoney } from '../constants';
+import { createSeason, simulatePlayoffs } from '../services/seasonLifecycle';
+import { teamsData, getTeamSalary, SALARY_CAP, releaseWithDeadMoney } from '../constants';
 import type { Team, Player, SeasonState } from '../types';
-import { simulationEngine } from '../services/simulationService';
-import { generateSchedule } from '../services/scheduleService';
 import { simulateOneDay } from '../services/seasonRunner';
-import { buildSeasonOwner } from '../services/ownerService';
-import { initCoaches } from '../services/coachService';
-import { initialPickAssets, makeUserPick, consensusValue } from '../services/draftService';
+import { makeUserPick, consensusValue } from '../services/draftService';
 import { resolveDecision } from '../services/decisionService';
 import { startOffseason, finishDraft, startSeason } from '../services/offseasonService';
 import { getFreeAgents, signFreeAgentLegality, evaluateSigningInterest, signPlayer, processOffseasonContracts } from '../services/freeAgencyService';
@@ -41,26 +38,8 @@ const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / (a.length || 1);
 const q = (a: number[], p: number) => { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))] ?? 0; };
 const M = (v: number) => `$${(v / 1e6).toFixed(0)}M`;
 
-const buildSeason = (userTeamId: string): SeasonState => {
-  const initialTeams: Team[] = initialPickAssets(
-    (teamsData as Team[]).map(t => ({
-      ...t, wins: 0, losses: 0, momentum: 0,
-      stats: { ppg: 0, oppg: 0, rpg: 0, apg: 0, spg: 0, bpg: 0, tpg: 0 },
-      performanceHistory: [{ gamesPlayed: 0, wins: 0 }],
-    })),
-    1,
-  );
-  const { coaches, teams } = initCoaches(initialTeams);
-  const players: { [k: string]: Player } = JSON.parse(JSON.stringify(playersData));
-  return {
-    status: 'active', playoffStage: 'none', gamesPlayed: 0, teams, players,
-    events: [], playoff: null, awards: null, userTeamId,
-    cup: simulationEngine.initCupGroups(teams),
-    gmLegacy: { seasons: 0, titles: 0 }, awardHistory: [],
-    owner: buildSeasonOwner(teams.find(t => t.id === userTeamId)!, teams, players),
-    schedule: generateSchedule(teams), coaches,
-  };
-};
+// The app's own first season (services/seasonLifecycle), not a copy of it.
+const buildSeason = (userTeamId: string): SeasonState => createSeason(userTeamId);
 
 // The regular season, answering every decision at random among the enabled
 // options -- the same stand-in player check_decisions uses.
@@ -81,17 +60,7 @@ const playRegularSeason = (s: SeasonState): SeasonState => {
   return s;
 };
 
-// Playoffs are not what this measures. The best record is crowned and the
-// save goes straight to the offseason, carrying exactly what startOffseason
-// reads from a real one.
-const crown = (s: SeasonState): SeasonState => {
-  const champ = [...s.teams].sort((a, b) => (b.wins ?? 0) - (a.wins ?? 0))[0];
-  return {
-    ...s, status: 'offseason', playoff: null,
-    awardHistory: [...s.awardHistory, { season: s.gmLegacy.seasons + 1, championId: champ.id } as any],
-    gmLegacy: { seasons: s.gmLegacy.seasons + 1, titles: s.gmLegacy.titles },
-  };
-};
+
 
 // The user's summer, played like a reasonable GM who is not trying hard:
 // staff picks in the draft, then sign the best legal, willing free agents until
@@ -158,7 +127,7 @@ for (let c = 0; c < CAREERS; c++) {
   for (let y = 0; y < YEARS; y++) {
     s = playRegularSeason(s);
     check('a temporada chega ao jogo 82', s.gamesPlayed >= 82, `carreira ${c} ano ${y}: ${s.gamesPlayed}`);
-    s = crown(s);
+    s = simulatePlayoffs(s);
 
     const before = s;
     const teamBefore = teamOfMap(before);
@@ -199,7 +168,10 @@ for (let c = 0; c < CAREERS; c++) {
       goodExpired: expiring.length,
       goodStayed: expiring.filter(p => teamAfter.get(p.id) === teamBefore.get(p.id)).length,
       goodMoved: expiring.filter(p => teamAfter.has(p.id) && teamAfter.get(p.id) !== teamBefore.get(p.id)).length,
-      goodUnsigned: expiring.filter(p => !teamAfter.has(p.id) && !s.players[p.id].retired).length,
+      // Still 80+ after the summer's aging: a 36-year-old who ended the season
+      // at 80 and declined to 76 is not the defect this counts (seen once
+      // the checks ran the app's own league: Powell 76/37, LaVine 76/36).
+      goodUnsigned: expiring.filter(p => !teamAfter.has(p.id) && !s.players[p.id].retired && good(s.players[p.id])).length,
       // How far salaries have drifted from what the player is now worth.
       ratioGood: mean(goodRostered.map(p => p.salary / expectedSalary(p.ovr, p.age))),
       userPay: getTeamSalary(me, s.players), userGood: me.roster.filter(id => good(s.players[id])).length,
@@ -241,8 +213,11 @@ rows.forEach((r, y) => {
   // years 3-4 (51 and 64 expiring 80+ deals, measured 2026-10-26), where the
   // ratio dips to 0.77-0.81 before climbing to ~0.9; the old cut at year 3 put
   // the strict floor right in the trough, so the check passed or failed by
-  // 0.01 depending on the draw.
-  const floor = y < 4 ? 0.72 : 0.8;
+  // 0.01 depending on the draw. With the 2026-27 ratings (4066e2b) the trough
+  // sits at 0.71-0.74 in years 2-3 (8 careers, seeds 20261025, 7 and 42,
+  // measured 2026-12-10, the same before and after the checks moved onto
+  // services/seasonLifecycle), so 0.72 was the mean, not a floor.
+  const floor = y < 4 ? 0.68 : 0.8;
   check('salario acompanha o valor (80+)', a('ratioGood') >= floor && a('ratioGood') <= 1.15, `ano ${y + 1}: ${a('ratioGood').toFixed(2)}`);
 });
 // The league must not age itself out. Before retirement and the recalibrated

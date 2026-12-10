@@ -13,14 +13,10 @@
 // Not wired into the app bundle. To run (see check_decisions.ts for tsc):
 //   node <outDir>/scripts/check_milestones.js [seasons]
 import './harness';
+import { createSeason } from '../services/seasonLifecycle';
 import { teamsData, playersData } from '../constants';
 import type { Team, Player, SeasonState } from '../types';
-import { simulationEngine } from '../services/simulationService';
-import { generateSchedule } from '../services/scheduleService';
 import { simulateOneDay } from '../services/seasonRunner';
-import { buildSeasonOwner } from '../services/ownerService';
-import { initCoaches } from '../services/coachService';
-import { initialPickAssets } from '../services/draftService';
 import { resolveDecision } from '../services/decisionService';
 import { liveTotal, chasingMilestone, countsMilestones, MILESTONE_MORALE, CHASE_RETIREMENT_FACTOR } from '../services/milestoneService';
 import { retirementChance } from '../services/retirementService';
@@ -35,22 +31,8 @@ const check = (label: string, ok: boolean, detail = '') => {
 };
 const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / (a.length || 1);
 
-const buildSeason = (userTeamId: string): SeasonState => {
-  const initialTeams: Team[] = initialPickAssets((teamsData as Team[]).map(t => ({
-    ...t, wins: 0, losses: 0, momentum: 0,
-    stats: { ppg: 0, oppg: 0, rpg: 0, apg: 0, spg: 0, bpg: 0, tpg: 0 },
-    performanceHistory: [{ gamesPlayed: 0, wins: 0 }],
-  })), 1);
-  const { coaches, teams } = initCoaches(initialTeams);
-  const players: { [k: string]: Player } = JSON.parse(JSON.stringify(playersData));
-  return {
-    status: 'active', playoffStage: 'none', gamesPlayed: 0, teams, players,
-    events: [], playoff: null, awards: null, userTeamId,
-    cup: simulationEngine.initCupGroups(teams), gmLegacy: { seasons: 0, titles: 0 }, awardHistory: [],
-    owner: buildSeasonOwner(teams.find(t => t.id === userTeamId)!, teams, players),
-    schedule: generateSchedule(teams), coaches,
-  };
-};
+// The app's own first season (services/seasonLifecycle), not a copy of it.
+const buildSeason = (userTeamId: string): SeasonState => createSeason(userTeamId);
 
 // --- the data ---------------------------------------------------------------
 const all = Object.values(playersData as unknown as { [k: string]: Player });

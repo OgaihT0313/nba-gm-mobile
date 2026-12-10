@@ -14,15 +14,12 @@
 // Run like diagnose_season (see its header), then:
 //   node .check/scripts/check_era_chain.js [years] [startEraId] [userTeamId]
 import './harness';
-import type { Team, Player, SeasonState } from '../types';
-import { ERAS, eraById } from '../data/eras';
-import { simulationEngine } from '../services/simulationService';
-import { generateSchedule, seasonGamesOf } from '../services/scheduleService';
+import { createSeason, simulatePlayoffs } from '../services/seasonLifecycle';
+import type { SeasonState } from '../types';
+import { ERAS } from '../data/eras';
+import { seasonGamesOf } from '../services/scheduleService';
 import { simulateOneDay } from '../services/seasonRunner';
-import { buildSeasonOwner } from '../services/ownerService';
-import { initCoaches } from '../services/coachService';
-import { initStaff } from '../services/staffService';
-import { initialPickAssets, makeUserPick, consensusValue } from '../services/draftService';
+import { makeUserPick, consensusValue } from '../services/draftService';
 import { resolveDecision } from '../services/decisionService';
 import { startOffseason, finishDraft, startSeason } from '../services/offseasonService';
 import { getFreeAgents, signFreeAgentLegality, evaluateSigningInterest, signPlayer } from '../services/freeAgencyService';
@@ -39,26 +36,8 @@ const check = (label: string, ok: boolean, detail = '') => {
 };
 const pct = (v: number) => `${Math.round(100 * v)}%`;
 
-const buildSeason = (eraId: string): SeasonState => {
-  const era = eraById(eraId)!;
-  const initial: Team[] = initialPickAssets(era.teams.map(t => ({
-    ...t, wins: 0, losses: 0, momentum: 0,
-    stats: { ppg: 0, oppg: 0, rpg: 0, apg: 0, spg: 0, bpg: 0, tpg: 0 },
-    performanceHistory: [{ gamesPlayed: 0, wins: 0 }],
-  })), 1);
-  const { coaches, teams: coached } = initCoaches(initial);
-  const teams = initStaff(coached);
-  const players: { [k: string]: Player } = JSON.parse(JSON.stringify(era.players));
-  return {
-    status: 'active', playoffStage: 'none', gamesPlayed: 0, teams, players,
-    events: [], playoff: null, awards: null, userTeamId: USER,
-    gmLegacy: { seasons: 0, titles: 0 }, awardHistory: [],
-    owner: buildSeasonOwner(teams.find(t => t.id === USER)!, teams, players),
-    schedule: generateSchedule(teams), coaches,
-    era: { id: era.id, label: era.label, seasonLabel: era.seasonLabel },
-    eraChainIndex: ERAS.findIndex(e => e.id === era.id),
-  };
-};
+// The app's own first season (services/seasonLifecycle), not a copy of it.
+const buildSeason = (eraId: string): SeasonState => createSeason(USER, eraId);
 
 const playRegularSeason = (s: SeasonState): SeasonState => {
   let guard = 0;
@@ -74,15 +53,7 @@ const playRegularSeason = (s: SeasonState): SeasonState => {
   return s;
 };
 
-// Playoffs are not what this measures: the best record is crowned.
-const crown = (s: SeasonState): SeasonState => {
-  const champ = [...s.teams].sort((a, b) => (b.wins ?? 0) - (a.wins ?? 0))[0];
-  return {
-    ...s, status: 'offseason', playoff: null,
-    awardHistory: [...s.awardHistory, { season: s.gmLegacy.seasons + 1, championId: champ.id } as any],
-    gmLegacy: { seasons: s.gmLegacy.seasons + 1, titles: s.gmLegacy.titles },
-  };
-};
+
 
 // A plain GM summer: the best board pick, his own free agents back when they
 // would make the top nine (a comeback with his Bird rights included), the
@@ -158,7 +129,7 @@ for (let y = 0; y < YEARS; y++) {
   s = playRegularSeason(s);
   const games = s.teams.map(t => (t.wins ?? 0) + (t.losses ?? 0));
   check(`${label}: ${want} jogos para todos`, games.every(g => g === want), `${Math.min(...games)}-${Math.max(...games)}`);
-  s = crown(s);
+  s = simulatePlayoffs(s);
   s = startOffseason(s);
   // A comeback whose real team is the user's reaches the market with the
   // user's Bird rights, so the CPU can't sign him first (Jordan, Bulls, 1994-95).

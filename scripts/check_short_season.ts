@@ -10,13 +10,12 @@
 // Run like diagnose_season (see its header), then:
 //   node .check/scripts/check_short_season.js
 import './harness';
-import type { Team, Player, SeasonState } from '../types';
-import { ERAS, eraById } from '../data/eras';
-import { generateSchedule, seasonGamesOf } from '../services/scheduleService';
-import { simulateOneDay, allStarGame } from '../services/seasonRunner';
-import { buildSeasonOwner } from '../services/ownerService';
-import { initCoaches } from '../services/coachService';
-import { initialPickAssets, makeUserPick, consensusValue } from '../services/draftService';
+import { createSeason, simulatePlayoffs } from '../services/seasonLifecycle';
+import type { SeasonState } from '../types';
+import { eraById } from '../data/eras';
+import { seasonGamesOf } from '../services/scheduleService';
+import { simulateOneDay } from '../services/seasonRunner';
+import { makeUserPick, consensusValue } from '../services/draftService';
 import { tradeDeadlineGame } from '../services/tradeService';
 import { startOffseason, finishDraft, startSeason } from '../services/offseasonService';
 import { seasonGamesFor } from '../src/eraYear';
@@ -28,27 +27,8 @@ const check = (label: string, ok: boolean, detail = '') => {
   if (!ok) { failures++; console.log(`  FAIL ${label} ${detail}`); }
 };
 
-const build = (eraId: string): SeasonState => {
-  const era = eraById(eraId)!;
-  const games = seasonGamesFor(parseInt(era.seasonLabel, 10) + 1);
-  const initial = initialPickAssets((era.teams as Team[]).map(t => ({
-    ...t, wins: 0, losses: 0, momentum: 0,
-    stats: { ppg: 0, oppg: 0, rpg: 0, apg: 0, spg: 0, bpg: 0, tpg: 0 },
-    performanceHistory: [{ gamesPlayed: 0, wins: 0 }],
-  })), 1);
-  const { coaches, teams } = initCoaches(initial);
-  const players: { [k: string]: Player } = JSON.parse(JSON.stringify(era.players));
-  const user = teams[0];
-  return {
-    status: 'active', playoffStage: 'none', gamesPlayed: 0, teams, players,
-    events: [], playoff: null, awards: null, userTeamId: user.id,
-    gmLegacy: { seasons: 0, titles: 0 }, awardHistory: [],
-    owner: buildSeasonOwner(user, teams, players, undefined, games),
-    schedule: generateSchedule(teams, games), coaches,
-    era: { id: era.id, label: era.label, seasonLabel: era.seasonLabel },
-    eraChainIndex: ERAS.findIndex(e => e.id === era.id),
-  };
-};
+// The app's own first season (services/seasonLifecycle), the first team at the controls.
+const build = (eraId: string): SeasonState => createSeason(eraById(eraId)!.teams[0].id, eraId);
 
 // The regular season, noting the day the All-Star and the deadline came.
 const play = (s: SeasonState, label: string): SeasonState => {
@@ -69,14 +49,7 @@ const play = (s: SeasonState, label: string): SeasonState => {
   return s;
 };
 
-const crown = (s: SeasonState): SeasonState => {
-  const champ = [...s.teams].sort((a, b) => (b.wins ?? 0) - (a.wins ?? 0))[0];
-  return {
-    ...s, status: 'offseason', playoff: null,
-    awardHistory: [...s.awardHistory, { season: s.gmLegacy.seasons + 1, championId: champ.id } as any],
-    gmLegacy: { seasons: s.gmLegacy.seasons + 1, titles: s.gmLegacy.titles },
-  };
-};
+
 
 // Started in the short season itself.
 for (const id of ['spurs-first-ring-1998-99', 'lockout-2011-12']) {
@@ -90,7 +63,7 @@ for (const id of ['spurs-first-ring-1998-99', 'lockout-2011-12']) {
   let s = build('last-dance-1997-98');
   s = play(s, '1997-98');
   for (let y = 0; y < 2; y++) {
-    s = crown(s);
+    s = simulatePlayoffs(s);
     s = startOffseason(s);
     while (s.draft && !s.draft.complete) {
       // The user's pick: the best available on the board.

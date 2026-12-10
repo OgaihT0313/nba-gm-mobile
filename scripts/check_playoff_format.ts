@@ -10,15 +10,11 @@
 // Run like diagnose_season (see its header), then:
 //   node .check/scripts/check_playoff_format.js [runsPerSeason]
 import './harness';
-import type { Team, Player, SeasonState, PlayoffSeries } from '../types';
-import { ERAS, eraById } from '../data/eras';
-import { teamsData, playersData } from '../constants';
+import { createSeason } from '../services/seasonLifecycle';
+import type { Team, SeasonState, PlayoffSeries } from '../types';
+import { eraById } from '../data/eras';
 import { simulationEngine } from '../services/simulationService';
-import { generateSchedule } from '../services/scheduleService';
 import { simulateOneDay } from '../services/seasonRunner';
-import { buildSeasonOwner } from '../services/ownerService';
-import { initCoaches } from '../services/coachService';
-import { initialPickAssets } from '../services/draftService';
 import { seasonResult } from '../services/historyService';
 import { playoffFormatOf } from '../src/eraYear';
 
@@ -30,29 +26,9 @@ const check = (label: string, ok: boolean, detail = '') => {
   if (!ok) { failures++; console.log(`  FAIL ${label} ${detail}`); }
 };
 
-const build = (eraId: string | null): SeasonState => {
-  const era = eraId ? eraById(eraId)! : undefined;
-  const seedTeams = (era ? era.teams : teamsData) as Team[];
-  const seedPlayers = (era ? era.players : playersData) as { [k: string]: Player };
-  const initial = initialPickAssets(seedTeams.map(t => ({
-    ...t, wins: 0, losses: 0, momentum: 0,
-    stats: { ppg: 0, oppg: 0, rpg: 0, apg: 0, spg: 0, bpg: 0, tpg: 0 },
-    performanceHistory: [{ gamesPlayed: 0, wins: 0 }],
-  })), 1);
-  const { coaches, teams } = initCoaches(initial);
-  const players = JSON.parse(JSON.stringify(seedPlayers));
-  // Nobody's GM: no decision ever stops the clock, no decider pauses a series.
-  const userTeamId = '__nobody__';
-  return {
-    status: 'active', playoffStage: 'none', gamesPlayed: 0, teams, players,
-    events: [], playoff: null, awards: null, userTeamId,
-    gmLegacy: { seasons: 0, titles: 0 }, awardHistory: [],
-    owner: buildSeasonOwner(teams[0], teams, players),
-    schedule: generateSchedule(teams), coaches,
-    era: era ? { id: era.id, label: era.label, seasonLabel: era.seasonLabel } : undefined,
-    eraChainIndex: era ? ERAS.findIndex(e => e.id === era.id) : undefined,
-  };
-};
+// The app's own first season (services/seasonLifecycle), nobody's GM: no
+// decision ever stops the clock, no decider pauses a series.
+const build = (eraId: string | null): SeasonState => createSeason('__nobody__', eraId);
 
 const maxWins = (s: PlayoffSeries) => Math.max(...(s.s ?? '0-0').split('-').map(Number));
 

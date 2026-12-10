@@ -13,21 +13,22 @@ import { Team, Player, Coach, SeasonState, StaffMember, StaffRole, TrainingFocus
 import { teamsData, playersData, picksOf, releaseWithDeadMoney, getTeamNickname } from './constants';
 import { ERAS, eraById } from './data/eras';
 import { simulationEngine, ROTATION_MIN, ROTATION_MAX, homeCourtOf } from './services/simulationService';
-import { buildSeasonOwner, evaluateSeasonOutcome, confidenceZone } from './services/ownerService';
-import { generateSchedule, teamGamesPlayed, seasonGamesOf, setSeasonGames } from './services/scheduleService';
+import { confidenceZone } from './services/ownerService';
+import { teamGamesPlayed, seasonGamesOf, setSeasonGames } from './services/scheduleService';
 import { simulateOneDay, SimEffect, allStarGame, PinnedGameResult } from './services/seasonRunner';
 import { loadGame, saveGame, deleteSave, listSaves, summaryOf, GM_SLOTS, type GmSlot } from './services/saveService';
 import { loadActiveSlot, saveActiveSlot } from './services/prefsService';
-import { buildSeasonRecord, bannerYears } from './services/historyService';
+import { bannerYears } from './services/historyService';
 import { canPromiseMinutes, promiseSeason, PROMISE_MPG } from './services/developmentService';
 import { MIN_ROSTER_SIZE, tradeDeadlineGame, evaluateTradeLegality } from './services/tradeService';
-import { initialPickAssets, PICK_WINDOW, makeUserPick, scoutProspect, consensusValue } from './services/draftService';
+import { makeUserPick, scoutProspect, consensusValue } from './services/draftService';
 import { signFreeAgentLegality, evaluateSigningInterest, signPlayer, askingSalary } from './services/freeAgencyService';
 import { resolveDecision } from './services/decisionService';
 import { isRival } from './services/rivalryService';
 import { startOffseason, finishDraft, startSeason } from './services/offseasonService';
-import { initCoaches, fireCoach, hireCoach } from './services/coachService';
-import { initStaff, hireStaff, fireStaff, extendStaff } from './services/staffService';
+import { fireCoach, hireCoach } from './services/coachService';
+import { hireStaff, fireStaff, extendStaff } from './services/staffService';
+import { createSeason, crownChampion } from './services/seasonLifecycle';
 
 import { ThemeProvider } from './src/theme/ThemeProvider';
 import { COLORS, applyThemeMode, themeMode as currentThemeMode, type ThemeMode } from './src/theme/tokens';
@@ -55,10 +56,8 @@ import FadeInView from './components/FadeInView';
 import { setEraYear } from './src/eraIdentity';
 import { WatchListContext, type WatchListValue } from './components/WatchListContext';
 import { LeagueContext, type LeagueValue } from './components/LeagueContext';
-import { eraEndYearOf, cupInYear, seasonGamesFor, seasonStartYearOf } from './src/eraYear';
+import { eraEndYearOf, seasonStartYearOf } from './src/eraYear';
 import { setPhotoSeason } from './src/seasonPhoto';
-import { realSeason } from './data/realHistory';
-import { teamNameFor } from './src/eraIdentity';
 import ScreenTip, { tipFor } from './components/ScreenTip';
 import UndoBar from './components/UndoBar';
 import { buzzSuccess, buzzSoft } from './services/haptics';
@@ -443,69 +442,13 @@ export default function App() {
   // outside advancePlayoffRound's normal return path, but crowning a champion
   // needs the exact same owner-judgment/awardHistory/gmLegacy side effects
   // either way).
+  // The season's end itself (owner verdict, honors, history, legacy) is
+  // services/seasonLifecycle.crownChampion, the same step the checks run.
   const applyPlayoffUpdate = (updatedPlayoff: NonNullable<SeasonState['playoff']>, newChampion?: Team) => {
-    if (!season) return;
-    let ownerAfter = season.owner;
-    if (newChampion) {
-      const uTeam = season.teams.find((t) => t.id === season.userTeamId);
-      if (uTeam) {
-        // "Made the playoffs" = reached the real 8-team bracket, not just the play-in.
-        const inRound1 = (conf: typeof updatedPlayoff.east) =>
-          conf.bracket.round1.some((s) => s.m.some((t) => t?.id === season.userTeamId));
-        const madePlayoffs = inRound1(updatedPlayoff.east) || inRound1(updatedPlayoff.west);
-        const wonTitle = newChampion.id === season.userTeamId;
-        if (wonTitle) buzzSuccess();
-        const inConfFinals = (conf: typeof updatedPlayoff.east) =>
-          conf.bracket.round3.some((s) => s.m.some((t) => t?.id === season.userTeamId));
-        const reachedConfFinals = inConfFinals(updatedPlayoff.east) || inConfFinals(updatedPlayoff.west);
-        const outcome = evaluateSeasonOutcome(season.owner, uTeam, madePlayoffs, wonTitle, reachedConfFinals);
-        ownerAfter = { ...season.owner, confidence: outcome.confidence, fired: outcome.fired, note: outcome.message };
-      }
-    }
-
+    if (newChampion && season && newChampion.id === season.userTeamId) buzzSuccess();
     setSeason((prev) => {
       if (!prev) return null;
-      let awardHistory = prev.awardHistory;
-      if (newChampion && prev.awards) {
-        awardHistory = [
-          ...prev.awardHistory,
-          {
-            season: prev.gmLegacy.seasons + 1,
-            championId: newChampion.id,
-            mvp: prev.awards.mvp,
-            dpoy: prev.awards.dpoy,
-            roy: prev.awards.roy,
-            smoy: prev.awards.smoy,
-            mip: prev.awards.mip,
-            finalsMvp: updatedPlayoff.awards.finalsMVP,
-          },
-        ];
-      }
-      // E4: an era save hears who really won this season, next to its own champion.
-      const endYear = newChampion ? eraEndYearOf(prev) : null;
-      const real = endYear !== null ? realSeason(endYear) : undefined;
-      const realName = (id: string) => teamNameFor(id, endYear, prev.teams.find((t) => t.id === id)?.name ?? id.toUpperCase());
-      const realEvent = real && endYear !== null
-        ? [{ message: `📜 Na história real, ${endYear - 1}-${String(endYear).slice(2)} terminou com o ${realName(real.champion)} campeão sobre o ${realName(real.runnerUp)} (MVP das Finais: ${real.finalsMvp}).${real.champion === newChampion!.id ? ' Desta vez, também.' : ''}`, type: 'era' as const }]
-        : [];
-      const seasonHistory = newChampion
-        ? [...(prev.seasonHistory ?? []), buildSeasonRecord(prev, updatedPlayoff, newChampion)]
-        : prev.seasonHistory;
-      return {
-        ...prev,
-        playoff: updatedPlayoff,
-        seasonHistory,
-        status: newChampion ? 'offseason' : prev.status,
-        events: realEvent.length ? [...realEvent, ...prev.events].slice(0, 60) : prev.events,
-        owner: ownerAfter,
-        awardHistory,
-        gmLegacy: newChampion
-          ? {
-              seasons: prev.gmLegacy.seasons + 1,
-              titles: prev.gmLegacy.titles + (newChampion.id === prev.userTeamId ? 1 : 0),
-            }
-          : prev.gmLegacy,
-      };
+      return newChampion ? crownChampion(prev, updatedPlayoff, newChampion) : { ...prev, playoff: updatedPlayoff };
     });
   };
 
@@ -997,54 +940,12 @@ export default function App() {
     setSeason((prev) => (prev ? fireStaff(prev, role) : prev));
   };
 
-  // Ported verbatim from the web App.tsx — builds a fresh season with real
-  // schedule, cup groups, and owner mandate from the pure ported services.
   // `pendingEraId` (set on the EraSelect screen, null = today's live
   // snapshot) picks which real roster/rating data seeds this save — the ONLY
-  // place an era matters. Everything below this point (and every other
-  // screen/service) is era-agnostic.
+  // place an era matters. The season itself is services/seasonLifecycle's
+  // createSeason, the same one the checks build.
   const initSeason = (teamId: string) => {
-    const era = pendingEraId ? eraById(pendingEraId) : undefined;
-    const seedTeams = era ? era.teams : teamsData;
-    const seedPlayers = era ? era.players : playersData;
-
-    // Every team starts holding its own first-rounder for the next three drafts
-    // (see PICK_WINDOW) — the inventory the trade market runs on.
-    const initialTeams: Team[] = initialPickAssets(
-      seedTeams.map((t) => ({
-        ...t,
-        wins: 0,
-        losses: 0,
-        momentum: 0,
-        stats: { ppg: 0, oppg: 0, rpg: 0, apg: 0, spg: 0, bpg: 0, tpg: 0 },
-        performanceHistory: [{ gamesPlayed: 0, wins: 0 }],
-      })),
-      1,
-    );
-    const { coaches, teams: coachedTeams } = initCoaches(initialTeams);
-    const teamsWithCoaches = initStaff(coachedTeams);
-    const userTeam = teamsWithCoaches.find((t) => t.id === teamId)!;
-    setSeason({
-      status: 'active',
-      playoffStage: 'none',
-      gamesPlayed: 0,
-      teams: teamsWithCoaches,
-      players: { ...seedPlayers },
-      events: [],
-      playoff: null,
-      awards: null,
-      userTeamId: teamId,
-      cup: cupInYear(era ? parseInt(era.seasonLabel, 10) + 1 : null) ? simulationEngine.initCupGroups(teamsWithCoaches) : undefined,
-      gmLegacy: { seasons: 0, titles: 0 },
-      awardHistory: [],
-      owner: buildSeasonOwner(userTeam, teamsWithCoaches, seedPlayers, undefined, seasonGamesFor(era ? parseInt(era.seasonLabel, 10) + 1 : null)),
-      schedule: generateSchedule(teamsWithCoaches, seasonGamesFor(era ? parseInt(era.seasonLabel, 10) + 1 : null)),
-      coaches,
-      era: era ? { id: era.id, label: era.label, seasonLabel: era.seasonLabel } : undefined,
-      // Real-history replay starts at this era's own chain entry — see
-      // eraChainIndex's comment in types.ts.
-      eraChainIndex: era ? ERAS.findIndex((e) => e.id === era.id) : undefined,
-    });
+    setSeason(createSeason(teamId, pendingEraId));
     // The new career goes into the slot picked on Home, which becomes the
     // one on screen (same render as the season, see openSlot).
     setIsSimulating(false);

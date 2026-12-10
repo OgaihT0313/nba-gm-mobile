@@ -12,18 +12,15 @@
 //     --esModuleInterop --resolveJsonModule --skipLibCheck
 //   cp -r data .check/data && node .check/scripts/check_contracts.js [careers] [years]
 import './harness';
-import { teamsData, playersData, getTeamSalary, SALARY_CAP, releaseWithDeadMoney } from '../constants';
-import type { Team, Player, SeasonState } from '../types';
-import { simulationEngine } from '../services/simulationService';
-import { generateSchedule } from '../services/scheduleService';
+import { createSeason, simulatePlayoffs } from '../services/seasonLifecycle';
+import { teamsData } from '../constants';
+import type { Team, SeasonState } from '../types';
 import { simulateOneDay } from '../services/seasonRunner';
-import { buildSeasonOwner } from '../services/ownerService';
-import { initCoaches } from '../services/coachService';
-import { initialPickAssets, makeUserPick, consensusValue } from '../services/draftService';
+import { makeUserPick, consensusValue } from '../services/draftService';
 import { resolveDecision } from '../services/decisionService';
 import { startOffseason, finishDraft, startSeason } from '../services/offseasonService';
-import { getFreeAgents, signFreeAgentLegality, evaluateSigningInterest, signPlayer, processOffseasonContracts } from '../services/freeAgencyService';
-import { expectedSalary, playerValue } from '../services/tradeService';
+import { getFreeAgents, signFreeAgentLegality, evaluateSigningInterest, signPlayer } from '../services/freeAgencyService';
+import { playerValue } from '../services/tradeService';
 
 declare const process: { argv: string[] };
 const CAREERS = Number(process.argv[2] || 3);
@@ -41,26 +38,8 @@ const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / (a.length || 1);
 const q = (a: number[], p: number) => { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))] ?? 0; };
 const M = (v: number) => `$${(v / 1e6).toFixed(0)}M`;
 
-const buildSeason = (userTeamId: string): SeasonState => {
-  const initialTeams: Team[] = initialPickAssets(
-    (teamsData as Team[]).map(t => ({
-      ...t, wins: 0, losses: 0, momentum: 0,
-      stats: { ppg: 0, oppg: 0, rpg: 0, apg: 0, spg: 0, bpg: 0, tpg: 0 },
-      performanceHistory: [{ gamesPlayed: 0, wins: 0 }],
-    })),
-    1,
-  );
-  const { coaches, teams } = initCoaches(initialTeams);
-  const players: { [k: string]: Player } = JSON.parse(JSON.stringify(playersData));
-  return {
-    status: 'active', playoffStage: 'none', gamesPlayed: 0, teams, players,
-    events: [], playoff: null, awards: null, userTeamId,
-    cup: simulationEngine.initCupGroups(teams),
-    gmLegacy: { seasons: 0, titles: 0 }, awardHistory: [],
-    owner: buildSeasonOwner(teams.find(t => t.id === userTeamId)!, teams, players),
-    schedule: generateSchedule(teams), coaches,
-  };
-};
+// The app's own first season (services/seasonLifecycle), not a copy of it.
+const buildSeason = (userTeamId: string): SeasonState => createSeason(userTeamId);
 
 // The regular season, answering every decision at random among the enabled
 // options -- the same stand-in player check_decisions uses.
@@ -124,38 +103,15 @@ const userSummer = (s: SeasonState): SeasonState => {
   return opened;
 };
 
-import { buildSeasonRecord, evaluateAchievements, hallOfFame, hallOfFameScore, leagueRecords, franchiseRecords, jerseyCandidates, RESULT_LABEL } from '../services/historyService';
+import { evaluateAchievements, hallOfFame, hallOfFameScore, leagueRecords, franchiseRecords, jerseyCandidates, RESULT_LABEL } from '../services/historyService';
 
-// Real playoffs this time: advance rounds until a champion, then record the
-// season the way App.applyPlayoffUpdate does. `userTeamId` is hidden from the
-// bracket so a 3-3 series never pauses for a live Game 7.
-const playoffs = (s: SeasonState): SeasonState => {
-  let playoff = s.playoff!;
-  for (let i = 0; i < 20; i++) {
-    const r = simulationEngine.advancePlayoffRound(playoff, s.players, s.coaches, '__none__');
-    playoff = r.updatedPlayoff;
-    if (r.newChampion) {
-      const rec = buildSeasonRecord(s, playoff, r.newChampion);
-      return {
-        ...s, playoff, status: 'offseason',
-        seasonHistory: [...(s.seasonHistory ?? []), rec],
-        awardHistory: [...s.awardHistory, {
-          season: s.gmLegacy.seasons + 1, championId: r.newChampion.id,
-          mvp: s.awards!.mvp, dpoy: s.awards!.dpoy, roy: s.awards!.roy, smoy: s.awards!.smoy, mip: s.awards!.mip,
-          finalsMvp: playoff.awards.finalsMVP,
-        }],
-        gmLegacy: { seasons: s.gmLegacy.seasons + 1, titles: s.gmLegacy.titles + (r.newChampion.id === s.userTeamId ? 1 : 0) },
-      };
-    }
-  }
-  throw new Error('playoffs did not finish');
-};
+
 
 let s = buildSeason((teamsData as Team[])[Number(process.argv[2] || 0) % 30].id);
 const N = Number(process.argv[3] || 10);
 for (let y = 0; y < N; y++) {
   s = playRegularSeason(s);
-  s = playoffs(s);
+  s = simulatePlayoffs(s);
   const h = s.seasonHistory![s.seasonHistory!.length - 1];
   console.log(`T${h.season} ${h.userTeamId} ${h.wins}-${h.losses} seed ${h.seed ?? '-'} ${RESULT_LABEL[h.result]} | campeão ${h.championId} x ${h.runnerUpId} | melhor ${h.bestRecord.teamId} ${h.bestRecord.wins} | pts ${s.players[h.leaders.pts!.playerId].name} ${h.leaders.pts!.value.toFixed(1)} | folha ${(h.payroll / 1e6).toFixed(0)}M`);
   const roy = s.players[s.awardHistory[s.awardHistory.length - 1].roy];

@@ -1,0 +1,38 @@
+# Runs the game's check suite (npm run check: the balance and rules checks in
+# scripts/check_*.ts plus diagnose_season) and the TypeScript compiler on every
+# push and pull request. A check that prints FAIL fails the run, so a change
+# that breaks the engine's calibration is seen the day it lands instead of
+# weeks later. Takes several minutes: the checks simulate whole seasons.
+name: Checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: TypeScript
+        run: npx tsc --noEmit -p .
+
+      - name: Check suite
+        run: npm run check

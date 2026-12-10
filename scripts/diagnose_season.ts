@@ -10,15 +10,11 @@
 //     --esModuleInterop --resolveJsonModule --skipLibCheck
 //   cp -r data .check/data && node .check/scripts/diagnose_season.js [seasons]
 import './harness';
-import { teamsData, playersData } from '../constants';
+import { createSeason } from '../services/seasonLifecycle';
+import { teamsData } from '../constants';
 import type { Team, Player, SeasonState } from '../types';
-import { simulationEngine, getRotationWeights } from '../services/simulationService';
-import { generateSchedule } from '../services/scheduleService';
+import { getRotationWeights } from '../services/simulationService';
 import { simulateOneDay } from '../services/seasonRunner';
-import { buildSeasonOwner } from '../services/ownerService';
-import { initCoaches } from '../services/coachService';
-import { initStaff } from '../services/staffService';
-import { initialPickAssets } from '../services/draftService';
 
 declare const process: { argv: string[] };
 const RUNS = Number(process.argv[2] || 12);
@@ -36,30 +32,8 @@ const check = (label: string, got: number, lo: number, hi: number, d = 1, unit =
   rows.push({ label, got: f(got, d) + unit, want: `${f(lo, d)}-${f(hi, d)}${unit}`, ok: got >= lo && got <= hi });
 };
 
-// --- build a season exactly like initSeason in App.tsx ----------------------
-const buildSeason = (userTeamId: string): SeasonState => {
-  const initialTeams: Team[] = initialPickAssets(
-    (teamsData as Team[]).map(t => ({
-      ...t, wins: 0, losses: 0, momentum: 0,
-      stats: { ppg: 0, oppg: 0, rpg: 0, apg: 0, spg: 0, bpg: 0, tpg: 0 },
-      performanceHistory: [{ gamesPlayed: 0, wins: 0 }],
-    })),
-    1,
-  );
-  const { coaches, teams: coached } = initCoaches(initialTeams);
-  // The real league carries a staff (staffService); its average is neutral.
-  const teams = initStaff(coached);
-  const players: { [k: string]: Player } = JSON.parse(JSON.stringify(playersData));
-  const userTeam = teams.find(t => t.id === userTeamId)!;
-  return {
-    status: 'active', playoffStage: 'none', gamesPlayed: 0, teams,
-    players, events: [], playoff: null, awards: null, userTeamId,
-    cup: simulationEngine.initCupGroups(teams),
-    gmLegacy: { seasons: 0, titles: 0 }, awardHistory: [],
-    owner: buildSeasonOwner(userTeam, teams, players),
-    schedule: generateSchedule(teams), coaches,
-  };
-};
+// The app's own first season (services/seasonLifecycle), not a copy of it.
+const buildSeason = (userTeamId: string): SeasonState => createSeason(userTeamId);
 
 // --- accumulators across every run -----------------------------------------
 const teamScores: number[] = [];

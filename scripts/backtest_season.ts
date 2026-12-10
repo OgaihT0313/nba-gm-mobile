@@ -11,15 +11,11 @@
 //
 // Run: bash scratchpad/run.sh backtest_season [runs]
 import './harness';
+import { createSeason } from '../services/seasonLifecycle';
 import { teamsData, playersData } from '../constants';
 import type { Team, Player, SeasonState } from '../types';
-import { simulationEngine, getRotationWeights } from '../services/simulationService';
-import { generateSchedule } from '../services/scheduleService';
+import { getRotationWeights } from '../services/simulationService';
 import { simulateOneDay } from '../services/seasonRunner';
-import { buildSeasonOwner } from '../services/ownerService';
-import { initCoaches } from '../services/coachService';
-import { initStaff } from '../services/staffService';
-import { initialPickAssets } from '../services/draftService';
 import reality from './fixtures/reality_2025_26.json';
 
 declare const process: { argv: string[] };
@@ -41,29 +37,8 @@ const pearson = (xs: number[], ys: number[]) => {
 const ranks = (a: number[]) => { const idx = a.map((v, i) => [v, i] as const).sort((x, y) => x[0] - y[0]); const r = new Array(a.length); idx.forEach(([, i], k) => { r[i] = k; }); return r as number[]; };
 const spearman = (xs: number[], ys: number[]) => pearson(ranks(xs), ranks(ys));
 
-const buildSeason = (userTeamId: string): SeasonState => {
-  const initialTeams: Team[] = initialPickAssets(
-    (teamsData as Team[]).map(t => ({
-      ...t, wins: 0, losses: 0, momentum: 0,
-      stats: { ppg: 0, oppg: 0, rpg: 0, apg: 0, spg: 0, bpg: 0, tpg: 0 },
-      performanceHistory: [{ gamesPlayed: 0, wins: 0 }],
-    })),
-    1,
-  );
-  const { coaches, teams: coached } = initCoaches(initialTeams);
-  // The real league carries a staff (staffService); its average is neutral.
-  const teams = initStaff(coached);
-  const players: { [k: string]: Player } = JSON.parse(JSON.stringify(playersData));
-  const userTeam = teams.find(t => t.id === userTeamId)!;
-  return {
-    status: 'active', playoffStage: 'none', gamesPlayed: 0, teams,
-    players, events: [], playoff: null, awards: null, userTeamId,
-    cup: simulationEngine.initCupGroups(teams),
-    gmLegacy: { seasons: 0, titles: 0 }, awardHistory: [],
-    owner: buildSeasonOwner(userTeam, teams, players),
-    schedule: generateSchedule(teams), coaches,
-  };
-};
+// The app's own first season (services/seasonLifecycle), not a copy of it.
+const buildSeason = (userTeamId: string): SeasonState => createSeason(userTeamId);
 
 // Preseason talent: the engine's own minutes-weighted rotation OVR.
 const talentOf = (t: Team, players: { [k: string]: Player }) => {

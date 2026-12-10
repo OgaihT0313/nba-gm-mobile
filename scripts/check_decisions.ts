@@ -14,14 +14,10 @@
 //     --esModuleInterop --resolveJsonModule --skipLibCheck
 //   cp -r data .check/data && node .check/scripts/check_decisions.js [seasons]
 import './harness';
-import { teamsData, playersData } from '../constants';
-import type { Team, Player, SeasonState, Decision } from '../types';
-import { simulationEngine } from '../services/simulationService';
-import { generateSchedule } from '../services/scheduleService';
+import { createSeason } from '../services/seasonLifecycle';
+import { teamsData } from '../constants';
+import type { Team, SeasonState, Decision } from '../types';
 import { simulateOneDay } from '../services/seasonRunner';
-import { buildSeasonOwner } from '../services/ownerService';
-import { initCoaches } from '../services/coachService';
-import { initialPickAssets } from '../services/draftService';
 import { resolveDecision, extensionTerms } from '../services/decisionService';
 import { OFFER_TTL, MAX_PENDING_OFFERS } from '../services/tradeService';
 import { MAX_PRESS_PER_SEASON, PRESS_MIN_GAP, PROMISE_KEPT, PROMISE_BROKEN, calloutResponse, settlePromise } from '../services/pressService';
@@ -38,26 +34,8 @@ const check = (label: string, ok: boolean, detail = '') => {
   if (!ok) { failures++; console.log(`  FAIL ${label} ${detail}`); }
 };
 
-const buildSeason = (userTeamId: string): SeasonState => {
-  const initialTeams: Team[] = initialPickAssets(
-    (teamsData as Team[]).map(t => ({
-      ...t, wins: 0, losses: 0, momentum: 0,
-      stats: { ppg: 0, oppg: 0, rpg: 0, apg: 0, spg: 0, bpg: 0, tpg: 0 },
-      performanceHistory: [{ gamesPlayed: 0, wins: 0 }],
-    })),
-    1,
-  );
-  const { coaches, teams } = initCoaches(initialTeams);
-  const players: { [k: string]: Player } = JSON.parse(JSON.stringify(playersData));
-  return {
-    status: 'active', playoffStage: 'none', gamesPlayed: 0, teams, players,
-    events: [], playoff: null, awards: null, userTeamId,
-    cup: simulationEngine.initCupGroups(teams),
-    gmLegacy: { seasons: 0, titles: 0 }, awardHistory: [],
-    owner: buildSeasonOwner(teams.find(t => t.id === userTeamId)!, teams, players),
-    schedule: generateSchedule(teams), coaches,
-  };
-};
+// The app's own first season (services/seasonLifecycle), not a copy of it.
+const buildSeason = (userTeamId: string): SeasonState => createSeason(userTeamId);
 
 const perSeason: number[] = [];
 const byKind: Record<string, number> = {};

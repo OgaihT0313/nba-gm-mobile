@@ -24,12 +24,10 @@
 //      average and budgets stay put with a user who keeps losing his 5s.
 // Sections 2-5 use professionals with no trait, so they measure the rating alone.
 import './harness';
+import { createSeason } from '../services/seasonLifecycle';
 import { teamsData, playersData } from '../constants';
 import type { Team, Player, SeasonState, DraftState } from '../types';
-import { simulationEngine } from '../services/simulationService';
-import { generateSchedule } from '../services/scheduleService';
 import { simulateOneDay } from '../services/seasonRunner';
-import { buildSeasonOwner } from '../services/ownerService';
 import { initCoaches } from '../services/coachService';
 import { initialPickAssets, generateDraftClass, scoutProspect, consensusValue } from '../services/draftService';
 import {
@@ -92,19 +90,13 @@ const dist = (rs: number[]) => [1, 2, 3, 4, 5].map(k => `${k}:${f((100 * rs.filt
 if (ONLY.includes('2')) {
 console.log(`\n=== 2. Preparador físico (experimento controlado, ${N} temporadas por braço) ===`);
 const seasonWithTrainer = (targetId: string, rating: number | null): SeasonState => {
-  const { coaches, teams: coached } = initCoaches(baseTeams());
-  const teams = coached.map(t => (t.id === targetId && rating !== null
-    ? { ...t, staff: { trainer: plain('trainer', rating) } }
-    : t));
-  const players: { [k: string]: Player } = JSON.parse(JSON.stringify(playersData));
-  const userId = teams.find(t => t.id !== targetId)!.id;
-  return {
-    status: 'active', playoffStage: 'none', gamesPlayed: 0, teams, players,
-    events: [], playoff: null, awards: null, userTeamId: userId,
-    cup: simulationEngine.initCupGroups(teams), gmLegacy: { seasons: 0, titles: 0 }, awardHistory: [],
-    owner: buildSeasonOwner(teams.find(t => t.id === userId)!, teams, players),
-    schedule: generateSchedule(teams), coaches,
-  };
+  const userId = (teamsData as Team[]).find(t => t.id !== targetId)!.id;
+  // The app's own first season, then the experiment: only the target has a staff.
+  const base = createSeason(userId);
+  const teams = base.teams.map(t => ({
+    ...t, staff: t.id === targetId && rating !== null ? { trainer: plain('trainer', rating) } : undefined,
+  }));
+  return { ...base, teams };
 };
 // Player-games the target's top eight (by OVR at the start) spend injured.
 const gamesLost = (s: SeasonState, id: string): { lost: number; injuries: number } => {
@@ -186,17 +178,11 @@ console.log(`\n=== 4. Assistente de vestiário (${N} temporadas da liga por bra�
   const byRating: Record<number, { requests: number; teamSeasons: number; morale: number[]; wins: number[] }> = {};
   for (let k = 1; k <= 5; k++) byRating[k] = { requests: 0, teamSeasons: 0, morale: [], wins: [] };
   for (const arm of [5, 3, 1]) for (let run = 0; run < N; run++) {
-    const { coaches, teams: coached } = initCoaches(baseTeams());
-    const teams = coached.map(t => ({ ...t, staff: { locker: plain('locker', arm) } }));
-    const players: { [k: string]: Player } = JSON.parse(JSON.stringify(playersData));
-    const userId = teams[run % teams.length].id;
-    let s: SeasonState = {
-      status: 'active', playoffStage: 'none', gamesPlayed: 0, teams, players,
-      events: [], playoff: null, awards: null, userTeamId: userId,
-      cup: simulationEngine.initCupGroups(teams), gmLegacy: { seasons: 0, titles: 0 }, awardHistory: [],
-      owner: buildSeasonOwner(teams.find(t => t.id === userId)!, teams, players),
-      schedule: generateSchedule(teams), coaches,
-    };
+    // The app's own first season, then the experiment: one locker rating league-wide.
+    const base = createSeason((teamsData as Team[])[run % teamsData.length].id);
+    const teams = base.teams.map(t => ({ ...t, staff: { locker: plain('locker', arm) } }));
+    const userId = base.userTeamId;
+    let s: SeasonState = { ...base, teams };
     const asked = new Set<string>();
     const count: Record<string, number> = {};
     for (let d = 0; d < 82; d++) {
@@ -297,16 +283,9 @@ console.log('\n=== 5. Analista de desempenho ===');
 if (ONLY.includes('6')) {
 console.log(`\n=== 6. Traços (nota 3 com cada traço contra nota 3 sem traço) ===`);
 const withTrait = (role: StaffRole, trait: StaffTrait | undefined): StaffMember => ({ ...makeMember(role, 3), trait });
-const leagueSeason = (teams: Team[], coaches: SeasonState['coaches']): SeasonState => {
-  const players: { [k: string]: Player } = JSON.parse(JSON.stringify(playersData));
-  return {
-    status: 'active', playoffStage: 'none', gamesPlayed: 0, teams, players,
-    events: [], playoff: null, awards: null, userTeamId: teams[0].id,
-    cup: simulationEngine.initCupGroups(teams), gmLegacy: { seasons: 0, titles: 0 }, awardHistory: [],
-    owner: buildSeasonOwner(teams[0], teams, players),
-    schedule: generateSchedule(teams), coaches,
-  };
-};
+// The app's own first season, then the experiment's teams and coaches.
+const leagueSeason = (teams: Team[], coaches: SeasonState['coaches']): SeasonState =>
+  ({ ...createSeason(teams[0].id), teams, coaches });
 {
   // How many have one, and the split inside each role.
   const all = [0, 1, 2].flatMap(() => initStaff(baseTeams())).flatMap(t => STAFF_ROLES.map(r => t.staff![r]!));

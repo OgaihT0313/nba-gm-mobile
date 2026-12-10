@@ -7,18 +7,13 @@
 // Everything here is pure and synchronous, so a whole career can run headless
 // (scripts/check_career.ts) exactly the way the screens run it.
 import type { Player, SeasonState, Team } from '../../types';
-import { teamsData, playersData } from '../../constants';
 import { simulationEngine, getRotationWeights } from '../simulationService';
-import { buildSeasonOwner } from '../ownerService';
-import { generateSchedule } from '../scheduleService';
 import { simulateOneDay, type PinnedGameResult } from '../seasonRunner';
-import { initialPickAssets, makeScoutReport } from '../draftService';
+import { makeScoutReport } from '../draftService';
 import { startOffseason, finishDraft, startSeason } from '../offseasonService';
-import { initCoaches } from '../coachService';
-import { initStaff } from '../staffService';
+import { createSeason } from '../seasonLifecycle';
 import { MAX_ROSTER_SIZE } from '../tradeService';
-import { ERAS, eraById } from '../../data/eras';
-import { cupInYear, seasonGamesFor } from '../../src/eraYear';
+import { eraById } from '../../data/eras';
 import { NO_TEAM, type CareerGame, type CareerSeasonLine, type CareerState, type CareerCreation, type CombineResult } from './careerTypes';
 import { buildCareerPlayer, rollPotential, STARTING_OVR } from './careerCreate';
 import { afterGame, favorFor, roleOf, roleFromMinutes, initialTrust, applyWeeklyTraining, TRAINING_DAYS, capAtCeiling } from './careerTrust';
@@ -35,43 +30,11 @@ import { relationsAfterGame, tickPress } from './careerLife';
  * (era / eraChainIndex), so the summer replays the real moves and the draft
  * after it is the REAL class -- with you inserted in it.
  */
-export const newLeague = (eraId?: string): SeasonState => {
-  const era = eraId ? eraById(eraId) : undefined;
-  const seedTeams = era ? era.teams : teamsData;
-  const seedPlayers = era ? era.players : playersData;
-  const teams: Team[] = initialPickAssets(
-    seedTeams.map((t) => ({
-      ...t, wins: 0, losses: 0, momentum: 0,
-      stats: { ppg: 0, oppg: 0, rpg: 0, apg: 0, spg: 0, bpg: 0, tpg: 0 },
-      performanceHistory: [{ gamesPlayed: 0, wins: 0 }],
-    })),
-    1,
-  );
-  // Every team has its staff, as in the GM (PLANO-STAFF fase 3): your team's
-  // preparador and vestiário weigh on you, and the CPU runs them all.
-  const { coaches, teams: coached } = initCoaches(teams);
-  const withCoaches = initStaff(coached);
-  return {
-    status: 'active',
-    playoffStage: 'none',
-    gamesPlayed: 0,
-    teams: withCoaches,
-    players: { ...seedPlayers },
-    events: [],
-    playoff: null,
-    awards: null,
-    userTeamId: NO_TEAM,
-    cup: cupInYear(era ? parseInt(era.seasonLabel, 10) + 1 : null) ? simulationEngine.initCupGroups(withCoaches) : undefined,
-    gmLegacy: { seasons: 0, titles: 0 },
-    awardHistory: [],
-    // Nobody's owner: required by the type, never read with no user team.
-    owner: buildSeasonOwner(withCoaches[0], withCoaches, seedPlayers),
-    schedule: generateSchedule(withCoaches, seasonGamesFor(era ? parseInt(era.seasonLabel, 10) + 1 : null)),
-    coaches,
-    era: era ? { id: era.id, label: era.label, seasonLabel: era.seasonLabel } : undefined,
-    eraChainIndex: era ? ERAS.findIndex((e) => e.id === era.id) : undefined,
-  };
-};
+export const newLeague = (eraId?: string): SeasonState =>
+  // The GM's own first season (services/seasonLifecycle), with nobody at the
+  // controls. Every team has its staff, as in the GM (PLANO-STAFF fase 3): your
+  // team's preparador and vestiário weigh on you, and the CPU runs them all.
+  createSeason(NO_TEAM, eraId);
 
 /** First year of the career league's first season (2025 for the live league). */
 export const startYearOf = (s: CareerState) => s.startYear ?? 2025;
