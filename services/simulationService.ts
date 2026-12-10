@@ -825,6 +825,20 @@ export const TACTIC_META: Record<LiveTactic, { label: string; blurb: string; sel
 // PLAY_CHOREO in services/watchDirector.ts. TACTIC_META's three emphases have
 // no bodies to move, and the Game 7 screen keeps using it untouched.
 //
+// What a set is worth is not in this table: it is the matchup. Each play
+// attacks one thing a defense can be bad at (watchDirector.defenseWeakness),
+// and the quarter gains PLAY_MATCHUP_PTS per point that weakness sits above
+// the opponent five's own average across the four, capped at PLAY_MATCHUP_CAP.
+// Against any five the four average to zero, so a play called blind is worth
+// nothing on average, the one that hits the weakness pays and the one that
+// runs into their strength costs. The fixed deltas below are pace only (both
+// sides by the same amount), never a net edge.
+//
+// They used to be a net edge for every play (+1 to +3 a quarter), so watching
+// beat simulating whatever you called: measured over 600 random matchups, the
+// user at home won 59% simulated and 78-88% watched, with "Pular" keeping the
+// edge without watching anything (2026-12-09).
+//
 // `variance` widens or narrows that quarter's random swing: a night living off
 // pindown threes is streakier than one feeding the post, whatever the average
 // says. Applied on top of LIVE_QUARTER_VARIANCE.
@@ -834,30 +848,39 @@ export const WATCH_PLAY_META: Record<WatchPlay, {
 }> = {
     pick_roll: {
         label: 'Pick & Roll', short: 'P&R',
-        blurb: 'O pivô sobe para o bloqueio e rola para a cesta. Equilibrado, funciona contra quase tudo.',
-        selfDelta: 2, oppDelta: 0, variance: 0,
+        blurb: 'O pivô sobe para o bloqueio e rola para a cesta. Rende contra uma dupla armador-pivô que defende mal o bloqueio.',
+        selfDelta: 0, oppDelta: 0, variance: 0,
     },
     pindown: {
         label: 'Pindown 3PT', short: '3PT',
-        blurb: 'Bloqueio na linha de fundo para liberar o ala-armador atrás do arco. Noite de altos e baixos.',
-        selfDelta: 3, oppDelta: 1, variance: 5,
+        blurb: 'Bloqueio na linha de fundo para liberar o arremessador atrás do arco. Rende contra alas lentos; noite de altos e baixos.',
+        selfDelta: 1, oppDelta: 1, variance: 5,
     },
     post_up: {
         label: 'Post-Up', short: 'POSTE',
-        blurb: 'Bola no garrafão, de costas para a cesta. Poucos pontos a mais, mas quase sem risco.',
-        selfDelta: 1, oppDelta: -2, variance: -3,
+        blurb: 'Bola no garrafão, de costas para a cesta. Rende contra pivôs fracos na defesa; jogo mais lento e com menos risco.',
+        selfDelta: -1, oppDelta: -1, variance: -3,
     },
     iso: {
         label: 'Isolar a estrela', short: 'ISO',
-        blurb: 'Todo mundo abre e o seu melhor pontuador resolve sozinho.',
-        selfDelta: 4, oppDelta: 1, variance: 2,
+        blurb: 'Todo mundo abre e o seu melhor pontuador ataca o defensor mais fraco deles. Rende quando há um elo fraco.',
+        selfDelta: 0, oppDelta: 0, variance: 2,
     },
 };
+/** Points a quarter per point of the opponent's weakness to the play called (see above). */
+export const PLAY_MATCHUP_PTS = 0.25;
+/** The most a play can add or cost in one quarter from the matchup. */
+export const PLAY_MATCHUP_CAP = 1.5;
 
-// Timeout bonus is a flat, one-time bump to the user's own side for the rest
-// of the quarter — "stopping the bleeding," not a tactical choice, so it
-// stacks with a play and (in a Game 7) a tactic.
+// The timeout's bump to the user's own side for the rest of the quarter is
+// "stopping the bleeding": it only pays when the opponent is on a run (at
+// least TIMEOUT_RUN points better over the last TIMEOUT_RUN_WINDOW seconds).
+// Any other timeout still re-opens the play, the five and their legs, but adds
+// nothing. It used to pay every time, so four timeouts called at the start of
+// each quarter were +12 a game for nothing.
 export const TIMEOUT_BONUS = 3;
+export const TIMEOUT_RUN = 6;
+export const TIMEOUT_RUN_WINDOW = 180;
 export const STARTING_TIMEOUTS = 4;
 // Uniform width (not a standard deviation) of a single period's swing in the
 // watched-game director (it was shared with the old quarter-by-quarter Game 7

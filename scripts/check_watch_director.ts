@@ -12,9 +12,9 @@
 //   cp -r data .check/data && node .check/scripts/check_watch_director.js
 import './harness';
 import { teamsData, playersData } from '../constants';
-import { buildFive, planQuarter, courtStateAt, quarterSeconds, breakRecovery, rotationAt, advanceClock, SCREEN_SPRINT, type Energy, type FiveOnCourt } from '../services/watchDirector';
+import { buildFive, planQuarter, courtStateAt, quarterSeconds, breakRecovery, rotationAt, advanceClock, playMatchup, SCREEN_SPRINT, type Energy, type FiveOnCourt } from '../services/watchDirector';
 import type { WatchPlay, Player, LiveTactic } from '../types';
-import { simulationEngine, getRotationWeights } from '../services/simulationService';
+import { simulationEngine, getRotationWeights, TIMEOUT_BONUS, TIMEOUT_RUN } from '../services/simulationService';
 
 const home = teamsData[0];
 const away = teamsData[1];
@@ -433,5 +433,78 @@ console.log(`\n300 full games: avg ${mean.toFixed(1)} pts, range ${lo}-${hi}, ${
     !(t.isolar.m > t.defesa.m + 0.5 && t.isolar.sd <= t.defesa.sd) && !(t.defesa.m > t.isolar.m + 0.5 && t.defesa.sd >= t.isolar.sd));
 }
 
+// --- Watching is not a free edge over simulating ---
+// Every play used to add points a quarter whatever the opponent, and "Pular"
+// kept the call running: opening a game and skipping it won 78-88% at home
+// against 59% simulated. Now a play is worth only its matchup (zero on average
+// over the four), a timeout pays only against a run, and skipped periods are
+// the sim's. Measured over random matchups, the user at home.
+{
+  const PLAYS4: WatchPlay[] = ['pick_roll', 'pindown', 'post_up', 'iso'];
+  const GAMES_W = 500;
+  const pairs = Array.from({ length: GAMES_W }, () => {
+    const a = teamsData[Math.floor(Math.random() * teamsData.length)];
+    let b = a;
+    while (b === a) b = teamsData[Math.floor(Math.random() * teamsData.length)];
+    return [a, b] as const;
+  });
+  // A whole game in four planned quarters, the call picked per quarter.
+  const watchedMargin = (h: typeof home, a: typeof away, pick: (fa: FiveOnCourt) => WatchPlay | null) => {
+    const fh = buildFive(h, players, 'home');
+    const fa = buildFive(a, players, 'away');
+    let m = 0;
+    for (let q = 1; q <= 4; q++) {
+      const call = pick(fa);
+      const plan = planQuarter({
+        home: h, away: a, players, coaches: {}, fiveHome: fh, fiveAway: fa,
+        userSide: 'home', play: call ?? 'pick_roll', coached: call !== null, timeout: false, quarter: q, from: 0,
+      });
+      m += plan.pointsHome - plan.pointsAway;
+    }
+    return m;
+  };
+  const summary = (margins: number[]) => ({
+    win: margins.filter((x) => x > 0).length / margins.length + margins.filter((x) => x === 0).length / (2 * margins.length),
+    mean: margins.reduce((x, y) => x + y, 0) / margins.length,
+  });
+  const sim = summary(pairs.map(([h, a]) => {
+    const r = simulationEngine.simulateGame(h, a, players, h.id, {});
+    return r.winner.id === h.id ? r.scoreWinner - r.scoreLoser : r.scoreLoser - r.scoreWinner;
+  }));
+  const skipped = summary(pairs.map(([h, a]) => watchedMargin(h, a, () => null)));
+  const blind = summary(pairs.map(([h, a]) => watchedMargin(h, a, () => PLAYS4[Math.floor(Math.random() * 4)])));
+  const always = PLAYS4.map((p) => ({ p, ...summary(pairs.map(([h, a]) => watchedMargin(h, a, () => p))) }));
+  const best = summary(pairs.map(([h, a]) => watchedMargin(h, a, (fa) =>
+    [...PLAYS4].sort((x, y) => playMatchup(y, fa, players) - playMatchup(x, fa, players))[0])));
+  const pct = (v: number) => `${(100 * v).toFixed(0)}%`;
+  console.log(`\nAssistir x simular (${GAMES_W} jogos em casa): simulado ${pct(sim.win)} (${sim.mean.toFixed(1)}), pulado ${pct(skipped.win)} (${skipped.mean.toFixed(1)}), `
+    + `jogada às cegas ${pct(blind.win)} (${blind.mean.toFixed(1)}), sempre a melhor do confronto ${pct(best.win)} (${best.mean.toFixed(1)})`);
+  console.log('  sempre a mesma: ' + always.map((x) => `${x.p} ${pct(x.win)} (${x.mean.toFixed(1)})`).join(', '));
+  check('pular o jogo não rende mais que simular', Math.abs(skipped.mean - sim.mean) < 2, `${skipped.mean.toFixed(1)} vs ${sim.mean.toFixed(1)}`);
+  check('jogada às cegas não rende mais que pular', blind.mean - skipped.mean < 1, `${blind.mean.toFixed(1)} vs ${skipped.mean.toFixed(1)}`);
+  check('nenhuma jogada fixa vira vantagem', always.every((x) => x.mean - skipped.mean < 1.5),
+    always.map((x) => `${x.p} ${x.mean.toFixed(1)}`).join(' '));
+  check('ler o confronto vale alguma coisa', best.mean - blind.mean > 1, `${best.mean.toFixed(1)} vs ${blind.mean.toFixed(1)}`);
+  check('mas não decide o jogo sozinho', best.win - sim.win < 0.12, `${pct(best.win)} vs ${pct(sim.win)}`);
+
+  // The timeout's bump: only against a run.
+  const tq = (timeout: boolean, runAgainstPts: number) => {
+    let m = 0;
+    for (let n = 0; n < 2000; n++) {
+      const plan = planQuarter({
+        home, away, players, coaches: {}, fiveHome, fiveAway,
+        userSide: 'home', play: 'pick_roll', timeout, runAgainst: runAgainstPts, quarter: 1, from: 0,
+      });
+      m += plan.pointsHome - plan.pointsAway;
+    }
+    return m / 2000;
+  };
+  const noTimeout = tq(false, 0);
+  const calm = tq(true, 0);
+  const run = tq(true, TIMEOUT_RUN + 2);
+  console.log(`tempo técnico (margem por quarto): sem tempo ${noTimeout.toFixed(2)}, tempo sem arrancada contra ${calm.toFixed(2)}, contra uma arrancada ${run.toFixed(2)}`);
+  check('tempo sem arrancada contra não rende pontos', Math.abs(calm - noTimeout) < 0.6, `${calm.toFixed(2)} vs ${noTimeout.toFixed(2)}`);
+  check('tempo contra uma arrancada rende o bônus', run - noTimeout > TIMEOUT_BONUS - 1, `${run.toFixed(2)} vs ${noTimeout.toFixed(2)}`);
+}
 
 console.log(failures === 0 ? '\nALL CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`);

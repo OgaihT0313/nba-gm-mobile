@@ -5,7 +5,7 @@ import { useDesktop } from '../components/desktop/useDesktop';
 
 import { Team, Player, Coach, WatchPlay, LiveTactic } from '../types';
 import { getTeamAccent, getTeamCity, getTeamNickname, getTeamTricode, formatPositions, playerLastName } from '../constants';
-import { WATCH_PLAY_META, TACTIC_META, STARTING_TIMEOUTS, getRotationWeights } from '../services/simulationService';
+import { WATCH_PLAY_META, TACTIC_META, STARTING_TIMEOUTS, TIMEOUT_BONUS, TIMEOUT_RUN, getRotationWeights } from '../services/simulationService';
 import {
   buildFive,
   courtStateAt,
@@ -13,6 +13,7 @@ import {
   possessionAt,
   planQuarter,
   scoutingReport,
+  runAgainst,
   restagePossession,
   quarterSeconds,
   tipOffState,
@@ -245,6 +246,10 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
   const [tactic, setTactic] = useState<LiveTactic | null>(null);
   const [timeoutsLeft, setTimeoutsLeft] = useState(STARTING_TIMEOUTS);
   const [isTimeoutHuddle, setIsTimeoutHuddle] = useState(false);
+  // The run the other side was on when the timeout was called: the bump only
+  // pays from TIMEOUT_RUN (watchDirector.runAgainst).
+  const timeoutRunRef = useRef(0);
+  const [timeoutRun, setTimeoutRun] = useState(0);
   const [cameraView, setCameraViewState] = useState<CameraView>(lastCameraView);
   const setCameraView = (v: CameraView) => { lastCameraView = v; setCameraViewState(v); };
   const [quality3D, setQuality3DState] = useState<Quality3D>(lastQuality3D);
@@ -389,6 +394,7 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
       report,
       coached: !career,
       timeout: spendTimeout,
+      runAgainst: spendTimeout ? timeoutRunRef.current : 0,
       quarter: quarterRef.current,
       from,
     });
@@ -667,6 +673,9 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
     // has right now. Minutes up to the whistle are banked; the rest of the
     // quarter is replanned from here.
     const plan = planRef.current;
+    const run = plan ? runAgainst(plan, clockRef.current, userSide) : 0;
+    timeoutRunRef.current = run;
+    setTimeoutRun(run);
     if (plan) {
       const at = rotationAt(plan, clockRef.current);
       if (at) {
@@ -721,10 +730,12 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
         userPriority: priorityRef.current,
         userSide,
         play: playRef.current,
-        coached: !career,
-        // Skipped periods still get their report: the call left running pays
-        // when it happens to be the one a right report names.
-        report: career ? null : scoutingReport(userTeam, userSide === 'home' ? fa : fh, players),
+        // Skipped periods are the simulation's, not the GM's: no point from
+        // the call left running nor from the analyst's report. They used to
+        // keep both, so opening a game and skipping it straight away won 78-88%
+        // of the time against 59% simulated (2026-12-09).
+        coached: false,
+        report: null,
         timeout: false,
         quarter: q,
         from: 0,
@@ -884,7 +895,9 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
     : quarter === 1 ? 'Antes da bola subir' : `Intervalo do ${periodLabel(quarter, 'huddle')}`;
   const huddleTitle = decider ? `${decider} · ${huddleMoment}` : huddleMoment;
   const huddleSub = isTimeoutHuddle
-    ? `Reabre o restante do ${periodLabel(quarter, 'huddle')} com a nova jogada`
+    ? timeoutRun >= TIMEOUT_RUN
+      ? `Corta a arrancada deles (+${timeoutRun} em 3 min): +${TIMEOUT_BONUS} pts no restante do ${periodLabel(quarter, 'huddle')}`
+      : `Reabre o restante do ${periodLabel(quarter, 'huddle')} com a nova jogada`
     : `Escolha a jogada do ${periodLabel(quarter, 'huddle')}`;
 
   const margin = userSide === 'home' ? score.home - score.away : score.away - score.home;

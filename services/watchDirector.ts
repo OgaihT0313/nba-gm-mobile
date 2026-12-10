@@ -11,6 +11,10 @@ import {
     LIVE_QUARTER_VARIANCE,
     QUARTER_FLOOR,
     TIMEOUT_BONUS,
+    TIMEOUT_RUN,
+    TIMEOUT_RUN_WINDOW,
+    PLAY_MATCHUP_PTS,
+    PLAY_MATCHUP_CAP,
     TACTIC_META,
     threeRate,
     type GameEvent,
@@ -928,6 +932,33 @@ export const defenseWeakness = (five: FiveOnCourt, players: { [key: string]: Pla
     return { weak, value };
 };
 
+/**
+ * What calling `play` against this five is worth in a full quarter, before the
+ * analyst: PLAY_MATCHUP_PTS per point its weakness to the play sits above its
+ * own average weakness across the four, capped. The four average to zero
+ * against any five, so a blind call gains nothing on average.
+ */
+export const playMatchup = (play: WatchPlay, oppFive: FiveOnCourt, players: { [key: string]: Player }): number => {
+    const { weak } = defenseWeakness(oppFive, players);
+    const plays = Object.keys(weak) as WatchPlay[];
+    const mean = plays.reduce((s, k) => s + weak[k], 0) / plays.length;
+    return Math.max(-PLAY_MATCHUP_CAP, Math.min(PLAY_MATCHUP_CAP, (weak[play] - mean) * PLAY_MATCHUP_PTS));
+};
+
+/**
+ * How many points the other side has outscored `side` by over the last
+ * TIMEOUT_RUN_WINDOW seconds of this plan, up to `seconds`: the run a timeout
+ * stops (TIMEOUT_RUN). Never negative.
+ */
+export const runAgainst = (plan: QuarterPlan, seconds: number, side: CourtSide): number => {
+    let diff = 0;
+    for (const p of plan.possessions) {
+        if (!p.made || p.shotAt > seconds || p.shotAt <= seconds - TIMEOUT_RUN_WINDOW) continue;
+        diff += p.side === side ? -p.points : p.points;
+    }
+    return Math.max(0, diff);
+};
+
 const REASON: Record<WatchPlay, (v: number) => string> = {
     pindown: (v) => `os alas deles sofrem para perseguir arremessador (Def. perímetro ${Math.round(v)})`,
     post_up: (v) => `o garrafão deles é frágil de costas para a cesta (Def. interior ${Math.round(v)})`,
@@ -964,8 +995,10 @@ export interface PlanQuarterArgs {
      * the CPU plays it straight. */
     userSide: CourtSide;
     play: WatchPlay;
-    /** Spends the timeout bonus on the user's side for this span. */
+    /** A timeout re-opened this span. Its bonus pays only with `runAgainst` at TIMEOUT_RUN or more. */
     timeout: boolean;
+    /** The run the user's side was suffering when he called it (see runAgainst). Omitted: none. */
+    runAgainst?: number;
     /** Game 7 only: the user's emphasis for this quarter (TACTIC_META). */
     tactic?: LiveTactic | null;
     /** The analyst's report for this period; pays only if `play` follows a right one. */
@@ -1062,7 +1095,12 @@ export const planQuarter = (args: PlanQuarterArgs): QuarterPlan => {
     let selfDelta = coached ? meta.selfDelta : 0;
     let oppDelta = coached ? meta.oppDelta : 0;
     let tacticVariance = 0;
-    if (timeout) selfDelta += TIMEOUT_BONUS;
+    // The set against the five it runs into (WATCH_PLAY_META's header): zero
+    // on average over the four, the weakness pays, their strength costs.
+    if (coached) selfDelta += playMatchup(play, userSide === 'home' ? args.fiveAway : args.fiveHome, players)
+        * (quarterSeconds(quarter) / REGULATION_SECONDS);
+    // Only a timeout that stops a run gets the bump (TIMEOUT_RUN).
+    if (timeout && (args.runAgainst ?? 0) >= TIMEOUT_RUN) selfDelta += TIMEOUT_BONUS;
     // Scaled by the span like everything else here: a report followed after a
     // late timeout pays for the minutes left, not the whole quarter.
     if (args.report?.correct && args.report.play === play) selfDelta += args.report.bonus;
@@ -1079,8 +1117,8 @@ export const planQuarter = (args: PlanQuarterArgs): QuarterPlan => {
     const variance = Math.max(4, LIVE_QUARTER_VARIANCE + (coached ? meta.variance : 0) + tacticVariance);
     const swing = () => Math.random() * variance - variance / 2;
 
-    // simulateGame clamps every other game on the calendar to at least 80
-    // points a side. A watched game is the same game, so it gets the same
+    // simulateGame clamps every other game on the calendar to at least
+    // MIN_GAME_SCORE points a side. A watched game is the same game, so it gets the same
     // guarantee, spread over the four regulation periods — otherwise the one
     // game the user actually sits through is the only one that can end 73-91.
     // An overtime period keeps the narrower Game 7 floor, scaled to length.
