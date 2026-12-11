@@ -105,8 +105,23 @@ export function simulateOneDay(season: SeasonState, pinnedResult?: PinnedGameRes
     // in place (wins/losses/stats), and a shallow copy would mutate the same
     // objects still referenced by the current `season` state.
     const newTeams: Team[] = JSON.parse(JSON.stringify(season.teams));
-    // Players are cloned too: recordGameStats mutates each player's seasonStats.
-    const newPlayers: { [key: string]: Player } = JSON.parse(JSON.stringify(season.players));
+    // Players are copied too, but only as deep as the day writes: recordGameStats
+    // adds to a player's seasonStats in place, everything else the day changes
+    // (morale, the former-team mark, a new seasonStats) is a field of the player
+    // himself. So each active player is a fresh object with a fresh seasonStats,
+    // and the rest (career history, ratings, contract) is shared with
+    // yesterday. A retired player is on no roster and only ever read here: he
+    // is shared whole. The JSON copy of the whole map this replaced was a third
+    // of the day's cost, and grew every season with every career's history.
+    // scripts/bench_season.ts (GUARD=1) freezes the day before to prove
+    // nothing writes into it.
+    const newPlayers: { [key: string]: Player } = {};
+    for (const id in season.players) {
+        const p = season.players[id];
+        // No seasonStats key at all when he has none: `seasonStats: undefined`
+        // is not the same player to code that asks `'seasonStats' in p`.
+        newPlayers[id] = p.retired ? p : p.seasonStats ? { ...p, seasonStats: { ...p.seasonStats } } : { ...p };
+    }
     const newEvents = [...season.events];
     const newSchedule = [...season.schedule];
 

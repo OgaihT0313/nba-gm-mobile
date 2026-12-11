@@ -4,6 +4,7 @@
 import { readSave, writeSave, removeSave } from '../saveStorage';
 import type { CareerState } from './careerTypes';
 import { ensureStaff } from '../staffService';
+import { reportSave, kindOf } from '../saveHealth';
 
 const VERSION = 1;
 
@@ -32,11 +33,15 @@ const flush = async () => {
     const career = queued;
     queued = null;
     const gen = generation;
+    let text = '';
     try {
-      await writeSave(JSON.stringify({ version: VERSION, savedAt: new Date().toISOString(), career }), 'career');
+      text = JSON.stringify({ version: VERSION, savedAt: new Date().toISOString(), career });
+      await writeSave(text, 'career');
       if (gen !== generation) removeSave('career');
+      reportSave('career', null);
     } catch (e) {
       console.warn('[carreira] gravação falhou', e);
+      reportSave('career', { kind: kindOf(e), bytes: text.length, slot: 'career' });
     }
   }
   writing = false;
@@ -51,4 +56,5 @@ export const deleteCareer = (): void => {
   queued = null;
   generation++;
   removeSave('career');
+  reportSave('career', null);
 };

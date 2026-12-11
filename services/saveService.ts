@@ -10,6 +10,7 @@ import type { SeasonState } from '../types';
 import { readSave, writeSave, removeSave, type SaveSlot } from './saveStorage';
 import { ensureStaff } from './staffService';
 import { loadActiveSlot } from './prefsService';
+import { reportSave, kindOf } from './saveHealth';
 import { sortStandings } from './scheduleService';
 import { getTeamNickname, getTeamTricode } from '../constants';
 import { eraEndYearOf, seasonLabelOf } from '../src/eraYear';
@@ -75,12 +76,16 @@ const flush = async () => {
     const { season, slot } = queued;
     queued = null;
     const gen = generation;
+    let text = '';
     try {
       const file: SaveFile = { version: SAVE_VERSION, savedAt: new Date().toISOString(), season };
-      await writeSave(JSON.stringify(file), storageOf(slot));
+      text = JSON.stringify(file);
+      await writeSave(text, storageOf(slot));
       if (gen !== generation) removeSave(storageOf(slot));
+      reportSave(slot, null);
     } catch (e) {
       console.warn('[save] gravação falhou', e);
+      reportSave(slot, { kind: kindOf(e), bytes: text.length, slot });
     }
   }
   writing = false;
@@ -95,6 +100,7 @@ export const deleteSave = (slot: GmSlot = activeSlot()): void => {
   if (queued?.slot === slot) queued = null;
   generation++;
   removeSave(storageOf(slot));
+  reportSave(slot, null);
 };
 
 /** What a slot's card on Home shows, without making that save the one on screen. */

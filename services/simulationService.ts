@@ -592,6 +592,23 @@ const isAlignedOffDefScale = (players: { [key: string]: Player }): boolean => {
     return count > 0 ? (gapSum / count) < 6.5 : true;
 };
 
+// The same answer, once per player map instead of once per game: the loop
+// above walks every player who ever played, retired ones included (966 after
+// 12 seasons), and a day of games used to walk it fifteen times over the very
+// same map. Keyed by the map object: the runner hands every game of the day
+// the same one, and ratings never change inside a map once games read it
+// (progression writes ovr/off/def only into its own fresh copy, before
+// anything prices a game with it, and asks the uncached version).
+const alignedScaleCache = new WeakMap<object, boolean>();
+const isAlignedOffDefScaleCached = (players: { [key: string]: Player }): boolean => {
+    let aligned = alignedScaleCache.get(players);
+    if (aligned === undefined) {
+        aligned = isAlignedOffDefScale(players);
+        alignedScaleCache.set(players, aligned);
+    }
+    return aligned;
+};
+
 // instead of re-deriving a second, drifting copy of this formula.
 export const computeExpectedPoints = (
     // `null` is a neutral floor (the Cup's semifinal and final): nobody is home.
@@ -644,7 +661,7 @@ export const computeExpectedPoints = (
     // net out, which is where the modern NBA actually scores. It used to be 98
     // — a 1998 number that made a 118-112 final literally unreachable (the
     // highest score in 14,760 measured games was 120).
-    const alignedScale = isAlignedOffDefScale(players);
+    const alignedScale = isAlignedOffDefScaleCached(players);
     let baseScore = alignedScale ? 117.5 : 115;
     const styles = [teamA.style, teamB.style];
     if (styles.includes('Run and Gun') || styles.includes('Pace and Space')) {

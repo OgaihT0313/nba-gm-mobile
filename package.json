@@ -50,6 +50,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "check": "node scripts/run_checks.js",
+    "bench": "node scripts/run_bench.js",
     "lint": "expo lint"
   },
   "private": true,
