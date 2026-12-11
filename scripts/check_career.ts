@@ -1,4 +1,4 @@
-// Minha Carreira, measured (PLANO-CARREIRA.md, "Medição"): whole careers run
+// Minha Carreira, measured (docs/PLANO-CARREIRA.md, "Medição"): whole careers run
 // headless through services/career exactly as the screens drive them, and the
 // outcomes compared with the real NBA by draft range.
 //

@@ -11,7 +11,7 @@ import {
   Panel, MonoLabel, CtaButton, GhostButton, FilterRow, SectionLabel, ScreenTitle, Tag, TeamBadge, BodyText, Name, Dock, Well,
 } from '../components/ui/kit';
 import { useDesktop } from '../components/desktop/useDesktop';
-import { DPage, DDock, DCta, DStep, DTitle, Hover, Cols, Col } from '../components/desktop/kit';
+import { DPage, DDock, DCta, DStep, DTitle, Cols, Col } from '../components/desktop/kit';
 import { seasonStartYearOf } from '../src/eraYear';
 
 // Design 3c ("Transmissão"). Nobody knows what these kids become: the number is

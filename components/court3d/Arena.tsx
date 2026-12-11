@@ -7,10 +7,7 @@ import Hoop3D, { RIM_X } from './Hoop3D';
 import { QUALITY_PROFILES, type QualityProfile } from './quality';
 import { buildBannerTexture, createJumboTexture, paintJumbo, JUMBO_W, JUMBO_H, type JumboFace } from './richTextures';
 import { onPainterReady } from './painter';
-import {
-  buildLedTexture, hexToRgb, LIGHT_POOLS,
-  buildScoreboardTexture, paintScoreboard, buildShotClockTexture, paintShotClock,
-} from './textures';
+import { buildLedTexture, LIGHT_POOLS, buildScoreboardTexture, paintScoreboard, buildShotClockTexture, paintShotClock } from './textures';
 
 export { RIM_X };
 

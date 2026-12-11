@@ -1,4 +1,4 @@
-// Minha Carreira's moments, measured (PLANO-CARREIRA.md, fase 2): real players
+// Minha Carreira's moments, measured (docs/PLANO-CARREIRA.md, fase 2): real players
 // of the 2025-26 league stand in for "you", against the real man guarding them,
 // and three robots decide every moment of many games -- by the read, at random,
 // and against the read. Targets:

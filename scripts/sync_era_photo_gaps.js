@@ -1,4 +1,4 @@
-// Fill the eras' photo gaps (PLANO-FOTOS-ERAS.md): the NBA's CDN answers a
+// Fill the eras' photo gaps (docs/PLANO-FOTOS-ERAS.md): the NBA's CDN answers a
 // missing headshot with a generic grey silhouette (always the same 4,937-byte
 // 260x190 file), and most players before ~2005 get it -- 267 of 287 in
 // 1979-80, Jason Kidd and Tim Hardaway in 1995-96.

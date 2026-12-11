@@ -218,7 +218,7 @@ export const buildFive = (team: Team, players: { [key: string]: Player }, side: 
 // bench, and the coach rotates on it. Tuned so the automatic rotation lands
 // starters in the mid-30s in minutes -- what the season's box score already
 // gives them -- which keeps a watched game the same game as an unwatched one.
-// See PLANO-BANCO.md.
+// See docs/PLANO-BANCO.md.
 
 export type Energy = { [playerId: string]: number };
 
@@ -886,7 +886,7 @@ const madeDrop = (side: CourtSide, real: number): Vec3 => {
 };
 
 /* ------------------------------------------------------------------ */
-/* The analyst's report (PLANO-STAFF.md, phase 2).                     */
+/* The analyst's report (docs/PLANO-STAFF.md, phase 2).                */
 /* ------------------------------------------------------------------ */
 // Before each period the analista reads the five the opponent has out there
 // and names the set that hurts it most. Each set attacks one thing a defense

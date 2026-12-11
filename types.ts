@@ -284,7 +284,7 @@ export interface StaffMember {
 }
 
 // Each role has two traits that mirror each other: one is better where the
-// other is worse, so neither is free (PLANO-STAFF.md, fase 3).
+// other is worse, so neither is free (docs/PLANO-STAFF.md, fase 3).
 export type StaffTrait =
   | 'veteranos' | 'jovens'            // preparador: 30+ vs. 23 and under
   | 'teto' | 'pe_no_chao'             // olheiro: the potential read vs. the band

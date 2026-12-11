@@ -11,7 +11,7 @@ import { FONT } from '../../src/theme/tokens';
 //
 // In an era save, a player whose career went on past 2015 has no official
 // photo of his own time: the closest one is years later, sometimes in another
-// uniform (PLANO-FOTOS-ERAS.md; the era data marks him `photoOffEra`). His face
+// uniform (docs/PLANO-FOTOS-ERAS.md; the era data marks him `photoOffEra`). His face
 // gets an era treatment instead of passing for a photo of that season -- faded
 // to sepia, film grain, and a cream border like an old card. Everyone else is
 // drawn exactly as before.

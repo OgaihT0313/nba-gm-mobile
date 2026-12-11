@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, ScrollView } from 'react-native';
+import { View, Text } from 'react-native';
 import { Team, Coach } from '../types';
 import { coachOf } from '../constants';
 import { coachFit, reputation, generateCandidates } from '../services/coachService';

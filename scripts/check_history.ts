@@ -22,9 +22,9 @@ import { startOffseason, finishDraft, startSeason } from '../services/offseasonS
 import { getFreeAgents, signFreeAgentLegality, evaluateSigningInterest, signPlayer } from '../services/freeAgencyService';
 import { playerValue } from '../services/tradeService';
 
+import { evaluateAchievements, hallOfFame, hallOfFameScore, leagueRecords, franchiseRecords, jerseyCandidates, RESULT_LABEL } from '../services/historyService';
+
 declare const process: { argv: string[] };
-const CAREERS = Number(process.argv[2] || 3);
-const YEARS = Number(process.argv[3] || 6);
 // Third argument: `passivo` -- the user never re-signs anyone, the worst case;
 // `competente` -- see playRegularSeason.
 const RESIGN = process.argv[4] !== 'passivo';
@@ -34,9 +34,6 @@ let failures = 0;
 const check = (label: string, ok: boolean, detail = '') => {
   if (!ok) { failures++; console.log(`  FAIL ${label} ${detail}`); }
 };
-const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / (a.length || 1);
-const q = (a: number[], p: number) => { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))] ?? 0; };
-const M = (v: number) => `$${(v / 1e6).toFixed(0)}M`;
 
 // The app's own first season (services/seasonLifecycle), not a copy of it.
 const buildSeason = (userTeamId: string): SeasonState => createSeason(userTeamId);
@@ -102,8 +99,6 @@ const userSummer = (s: SeasonState): SeasonState => {
   check('a temporada abre', opened.status === 'active', `elenco ${s.teams.find(t => t.id === s.userTeamId)!.roster.length}`);
   return opened;
 };
-
-import { evaluateAchievements, hallOfFame, hallOfFameScore, leagueRecords, franchiseRecords, jerseyCandidates, RESULT_LABEL } from '../services/historyService';
 
 
 

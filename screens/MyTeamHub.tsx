@@ -1,11 +1,9 @@
 import React, { useState } from 'react';
-import { View, Text, Pressable, ScrollView, Modal } from 'react-native';
+import { View, Text, Pressable, Modal } from 'react-native';
 
 import { Team, Player, Coach, GmLegacy, OwnerExpectation, ScheduleGame, SeasonState, StaffMember, StaffRole } from '../types';
 import { sortStandings } from '../services/scheduleService';
-import {
-  getTeamLogoUrl, getTeamSalary, SALARY_CAP, getTeamNickname, conferenceLabel, coachOf,
-  getTeamCity, tricodeOf } from '../constants';
+import { getTeamSalary, SALARY_CAP, getTeamNickname, coachOf, getTeamCity, tricodeOf } from '../constants';
 import { MIN_ROSTER_SIZE } from '../services/tradeService';
 import { simulationEngine, DEFAULT_ROTATION_SIZE } from '../services/simulationService';
 import { COLORS, INK, RADIUS, FONT, withAlpha, onAccent, ovrColor, visibleTeamColor } from '../src/theme/tokens';
@@ -13,11 +11,7 @@ import { useTheme } from '../src/theme/ThemeProvider';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { teamRating } from '../services/formService';
 import Screen, { HeroBackdrop, Body } from '../components/ui/Screen';
-import {
-  Panel, MonoLabel, Eyebrow, HeroTitle, Stat, Meter, CtaButton, GhostButton, SectionLabel, StatTile,
-  StatStrip, Dock, Name, BodyText, TeamBadge, PlayerFace,
-} from '../components/ui/kit';
-import RosterRow from '../components/ui/RosterRow';
+import { Panel, MonoLabel, HeroTitle, Stat, Meter, CtaButton, GhostButton, SectionLabel, StatTile, StatStrip, Dock, Name, BodyText, TeamBadge, PlayerFace } from '../components/ui/kit';
 import StartersCourt from '../components/StartersCourt';
 import TeamAnalytics from '../components/TeamAnalytics';
 import TeamComparisonChart from '../components/TeamComparisonChart';

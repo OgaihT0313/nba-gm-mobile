@@ -345,13 +345,6 @@ function CameraRig({
 // from the console while tuning), on globalThis.__court3d, so each stage of
 // PLANO-3D can be measured.
 // useFrame runs before the render, so the counters describe the previous frame.
-// The share of the screen's pixels the 3D view draws, scaled back up to fill
-// it. expo-gl always renders at the view's native resolution (R3F pins dpr
-// there), so the only way to draw fewer pixels is a smaller GLView, stretched.
-// At 1080p the full-res court cost the GPU most of each frame in fragment
-// work; 0.65 is ~42% of the pixels and still reads sharp on a phone. The web
-// build renders full size (its canvas has its own dpr).
-const RENDER_SCALE = Platform.OS === 'web' ? 1 : 0.65;
 
 // Drives the canvas (frameloop "never") from the shared 60 Hz pacer, right
 // after the screen's playback tick has written courtRef for this frame.
@@ -831,6 +824,11 @@ export default function Court3D({
   homeNickname, homeCity, crowd, onSound, replay, jumbo, tvYear = null, quality,
 }: Court3DProps) {
   const profile = QUALITY_PROFILES[quality ?? defaultQuality3D()];
+  // The share of the screen's pixels the 3D view draws, scaled back up to fill
+  // it. expo-gl always renders at the view's native resolution (R3F pins dpr
+  // there), so the only way to draw fewer pixels is a smaller GLView,
+  // stretched. Each quality tier sets its share (quality.ts nativeRenderScale);
+  // the web build renders full size (its canvas has its own dpr).
   const renderScale = Platform.OS === 'web' ? 1 : profile.nativeRenderScale;
   const soundRef = useRef(onSound);
   soundRef.current = onSound;

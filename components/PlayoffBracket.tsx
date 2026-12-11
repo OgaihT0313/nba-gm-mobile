@@ -2,12 +2,11 @@ import React, { useState } from 'react';
 import { View, Text, Dimensions, Pressable } from 'react-native';
 
 import { PlayoffState, PlayoffSeries, PlayInBracket, Team } from '../types';
-import { getTeamAccent, tricodeOf } from '../constants';
+import { getTeamAccent, tricodeOf, getTeamNickname } from '../constants';
 import { COLORS, FONT, withAlpha } from '../src/theme/tokens';
 import { SectionLabel } from './ui/kit';
 import Trophy from './Trophy';
 import { useDesktop } from './desktop/useDesktop';
-import { getTeamNickname } from '../constants';
 import { useLeague } from './LeagueContext';
 
 // Design 1d ("Transmissão"): a real converging bracket, laid out horizontally —
@@ -31,7 +30,6 @@ const BOX_W = 42;
 const FIN_W = 54;
 const ROW_H = 20;
 const TROPHY_H = 56;
-const BOX_H = ROW_H * 2;
 // PC (design "PC Playoffs"): the same bracket at ~3x — 1098px wide, 29px
 // rows, vertical positions stretched by 1.3.
 const MAX_W_BIG = 1098;

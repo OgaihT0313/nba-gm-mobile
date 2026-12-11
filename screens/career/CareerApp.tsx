@@ -1,4 +1,4 @@
-// Minha Carreira's root (PLANO-CARREIRA.md, fase 1). A mode of its own, apart
+// Minha Carreira's root (docs/PLANO-CARREIRA.md, fase 1). A mode of its own, apart
 // from the GM: its own save (services/career/careerSave.ts), its own screens,
 // the same pure league services underneath.
 //
@@ -10,16 +10,15 @@ import { View, Text, Pressable } from 'react-native';
 
 import { COLORS, FONT } from '../../src/theme/tokens';
 import { getTeamNickname } from '../../constants';
-import { seasonDays, seasonGamesOf, setSeasonGames } from '../../services/scheduleService';
+import { seasonDays } from '../../services/scheduleService';
 import type { PlayerAttributes } from '../../types';
 import type { CareerCreation, CareerState, CombineResult, WeeklyTraining } from '../../services/career/careerTypes';
-import { newCareer, simDay, simToNextGame, simPlayoffRound, runSummer, myTeam, me, nextGame } from '../../services/career/careerLeague';
+import { newCareer, simDay, simToNextGame, simPlayoffRound, runSummer, myTeam, me, nextGame, seasonLineFor } from '../../services/career/careerLeague';
 import { spendPoint, roleOf, favorFor } from '../../services/career/careerTrust';
 import { buildMoments, resolveMoment, type Moment, type MomentResult } from '../../services/career/careerMoments';
 import WatchGameScreen from '../WatchGameScreen';
 import { answerPress, requestTrade, acceptExtension, declineExtension, freeAgencyOffers, signOffer } from '../../services/career/careerLife';
 import { retire } from '../../services/career/careerLegacy';
-import { seasonLineFor } from '../../services/career/careerLeague';
 import { RetiredScreen } from './CareerLegacy';
 import { ERA_GROUPS, eraById } from '../../data/eras';
 import { loadCareer, saveCareer, deleteCareer } from '../../services/career/careerSave';
@@ -27,9 +26,8 @@ import CareerCreateScreen from './CareerCreateScreen';
 import CareerPreDraftScreen from './CareerPreDraftScreen';
 import CareerDraftScreen from './CareerDraftScreen';
 import CareerHub from './CareerHub';
-import { Page, Label, Title, Body, Box, Option, Cta, Ghost } from './careerUi';import { setEraYear } from '../../src/eraIdentity';
-import { eraEndYearOf, seasonStartYearOf } from '../../src/eraYear';
-import { setPhotoSeason } from '../../src/seasonPhoto';
+import { Page, Label, Title, Body, Box, Option, Cta, Ghost } from './careerUi';
+import { showSeason } from '../../src/seasonOnScreen';
 
 
 /** Days simulated per timer tick while a run is going. */
@@ -42,9 +40,7 @@ type Run = { kind: 'days'; left: number } | { kind: 'season' } | { kind: 'predra
 const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
   const [career, setCareer] = useState<CareerState | null>(() => loadCareer());
   // The career's league, when it is an era one, names its teams by its season.
-  setEraYear(career ? eraEndYearOf(career.league) : null);
-  setSeasonGames(seasonGamesOf(career?.league.schedule ?? []));
-  setPhotoSeason(career ? seasonStartYearOf(career.league) : null);
+  showSeason(career?.league);
   const [view, setView] = useState<'start' | 'create' | 'play' | 'game' | 'eras'>('start');
   // Fase 5: the era a new career starts in (undefined = the live league).
   const [pendingEra, setPendingEra] = useState<string | undefined>(undefined);

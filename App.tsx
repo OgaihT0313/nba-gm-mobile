@@ -9,30 +9,32 @@ import {
 } from '@expo-google-fonts/barlow-condensed';
 import { Barlow_400Regular, Barlow_500Medium, Barlow_600SemiBold } from '@expo-google-fonts/barlow';
 
-import { Team, Player, Coach, SeasonState, StaffMember, StaffRole, TrainingFocus, Notification as NotificationType } from './types';
-import { teamsData, playersData, picksOf, releaseWithDeadMoney, getTeamNickname } from './constants';
+import { Team, Coach, SeasonState, StaffMember, StaffRole, TrainingFocus, Notification as NotificationType } from './types';
+import { teamsData, playersData, getTeamNickname } from './constants';
 import { ERAS, eraById } from './data/eras';
-import { simulationEngine, ROTATION_MIN, ROTATION_MAX, homeCourtOf } from './services/simulationService';
+import { simulationEngine, homeCourtOf } from './services/simulationService';
 import { confidenceZone } from './services/ownerService';
-import { teamGamesPlayed, seasonGamesOf, setSeasonGames } from './services/scheduleService';
-import { simulateOneDay, SimEffect, allStarGame, PinnedGameResult } from './services/seasonRunner';
+import { teamGamesPlayed, seasonGamesOf } from './services/scheduleService';
+import { simulateOneDay, SimEffect, PinnedGameResult } from './services/seasonRunner';
 import { loadGame, saveGame, deleteSave, listSaves, summaryOf, GM_SLOTS, type GmSlot } from './services/saveService';
-import { loadActiveSlot, saveActiveSlot } from './services/prefsService';
+import { loadActiveSlot, saveActiveSlot, saveThemeMode } from './services/prefsService';
 import { bannerYears } from './services/historyService';
 import { canPromiseMinutes, promiseSeason, PROMISE_MPG } from './services/developmentService';
-import { MIN_ROSTER_SIZE, tradeDeadlineGame, evaluateTradeLegality } from './services/tradeService';
-import { makeUserPick, scoutProspect, consensusValue } from './services/draftService';
-import { signFreeAgentLegality, evaluateSigningInterest, signPlayer, askingSalary } from './services/freeAgencyService';
+import { tradeDeadlineGame } from './services/tradeService';
 import { resolveDecision } from './services/decisionService';
 import { isRival } from './services/rivalryService';
 import { startOffseason, finishDraft, startSeason } from './services/offseasonService';
-import { fireCoach, hireCoach } from './services/coachService';
 import { hireStaff, fireStaff, extendStaff } from './services/staffService';
 import { createSeason, crownChampion } from './services/seasonLifecycle';
+import {
+  draftPick, autoDraftPick, scoutDraftProspect, signFreeAgent, waiveRefusal, waivePlayer,
+  executeTrade, offerRefusal, acceptTradeOffer, rejectTradeOffer, toggleTradeBlock, toggleWatch,
+  setStarter, autoLineup, setRotationSize, toggleLoadManagement, setTrainingFocus, promiseMinutes,
+  retireJersey, fireUserCoach, hireUserCoach,
+} from './services/seasonActions';
 
 import { ThemeProvider } from './src/theme/ThemeProvider';
 import { COLORS, applyThemeMode, themeMode as currentThemeMode, type ThemeMode } from './src/theme/tokens';
-import { saveThemeMode } from './services/prefsService';
 import BottomNav, { type NavPillar, type NavBadges } from './components/BottomNav';
 import Sidebar from './components/desktop/Sidebar';
 import { useDesktop } from './components/desktop/useDesktop';
@@ -53,11 +55,9 @@ import NotificationContainer from './components/NotificationContainer';
 import FiredOverlay from './components/FiredOverlay';
 import DecisionModal from './components/DecisionModal';
 import FadeInView from './components/FadeInView';
-import { setEraYear } from './src/eraIdentity';
+import { showSeason } from './src/seasonOnScreen';
 import { WatchListContext, type WatchListValue } from './components/WatchListContext';
 import { LeagueContext, type LeagueValue } from './components/LeagueContext';
-import { eraEndYearOf, seasonStartYearOf } from './src/eraYear';
-import { setPhotoSeason } from './src/seasonPhoto';
 import ScreenTip, { tipFor } from './components/ScreenTip';
 import UndoBar from './components/UndoBar';
 import { buzzSuccess, buzzSoft } from './services/haptics';
@@ -154,9 +154,7 @@ export default function App() {
   // picked, that is the era being picked, not the save on disk.
   const picking = view === 'era-select' || view === 'team-select' || view === 'team-confirm';
   const pickingEra = picking && pendingEraId ? eraById(pendingEraId) : undefined;
-  setEraYear(picking ? (pickingEra ? parseInt(pickingEra.seasonLabel, 10) + 1 : null) : eraEndYearOf(season));
-  setSeasonGames(seasonGamesOf(season?.schedule ?? []));
-  setPhotoSeason(season && !picking ? seasonStartYearOf(season) : null);
+  showSeason(season, picking ? { eraYear: pickingEra ? parseInt(pickingEra.seasonLabel, 10) + 1 : null } : undefined);
   const [notifications, setNotifications] = useState<NotificationType[]>([]);
 
   // Date.now() alone collides when several events fire in the same tick
@@ -513,35 +511,15 @@ export default function App() {
   };
 
   const handleDraftPick = (playerId: string) => {
-    setSeason((prev) => {
-      if (!prev || !prev.draft) return prev;
-      const { draft, teams, players, events } = makeUserPick(prev.draft, prev.teams, prev.players, prev.userTeamId, playerId);
-      return { ...prev, draft, teams, players, events: [...events, ...prev.events].slice(0, 60) };
-    });
+    setSeason((prev) => (prev ? draftPick(prev, playerId) : prev));
   };
 
   const handleAutoPick = () => {
-    setSeason((prev) => {
-      if (!prev || !prev.draft || prev.draft.available.length === 0) return prev;
-      // Skipping hands the pick to the same board the CPU uses — the projected
-      // rating, not the real one. "Let the staff decide" can bust too.
-      const bestId = [...prev.draft.available].sort(
-        (a, b) => consensusValue(prev.draft!.reports[b]) - consensusValue(prev.draft!.reports[a]),
-      )[0];
-      const { draft, teams, players, events } = makeUserPick(prev.draft, prev.teams, prev.players, prev.userTeamId, bestId);
-      return { ...prev, draft, teams, players, events: [...events, ...prev.events].slice(0, 60) };
-    });
+    setSeason((prev) => (prev ? autoDraftPick(prev) : prev));
   };
 
-  // Spends one scouting report on a prospect: tightens his projected band and
-  // reveals a note. No-op (returns prev untouched) when the budget is gone or
-  // he's already fully scouted — scoutProspect decides, not the UI.
   const handleScoutProspect = (playerId: string) => {
-    setSeason((prev) => {
-      if (!prev || !prev.draft) return prev;
-      const draft = scoutProspect(prev.draft, prev.players, playerId);
-      return draft ? { ...prev, draft } : prev;
-    });
+    setSeason((prev) => (prev ? scoutDraftProspect(prev, playerId) : prev));
   };
 
   // Draft over → CPUs fill holes via free agency (now that rookies landed), then
@@ -554,21 +532,7 @@ export default function App() {
   const handleSignFreeAgent = (playerId: string) => {
     const name = season?.players[playerId]?.name;
     if (name) rememberUndo(`Contratação de ${name}`);
-    setSeason((prev) => {
-      if (!prev) return prev;
-      const player = prev.players[playerId];
-      const team = prev.teams.find((t) => t.id === prev.userTeamId);
-      if (!player || !team) return prev;
-      if (!signFreeAgentLegality(team, player, prev.players).legal) return prev;
-      // Players have agency — a star won't ride the bench on a rebuild.
-      if (!evaluateSigningInterest(player, team, prev.teams, prev.players).willing) return prev;
-      const signed = signPlayer(team, player, prev.players);
-      return {
-        ...prev,
-        players: { ...prev.players, [playerId]: signed.player },
-        teams: prev.teams.map((t) => (t.id === prev.userTeamId ? signed.team : t)),
-      };
-    });
+    setSeason((prev) => (prev ? signFreeAgent(prev, playerId) : prev));
   };
 
   const handleStartSeason = () => {
@@ -576,121 +540,41 @@ export default function App() {
     setView('simulation');
   };
 
-  // Execute a user-proposed trade. Rosters are "best player first" by
-  // convention (the sim reads roster.slice(0,8) as the rotation), so incoming
-  // players MUST be re-sorted by OVR, not appended — this was a real bug in the
-  // web app where a newly-acquired star contributed nothing.
-  const sortByOvrWith = (players: { [k: string]: Player }) => (roster: string[]) =>
-    [...roster].sort((a, b) => (players[b]?.ovr || 0) - (players[a]?.ovr || 0));
-
+  // A trade the user proposed (Trade Center checked it): seasonActions.executeTrade.
   const handleTradeExecute = (
-    uTeamId: string,
+    _uTeamId: string,
     partnerTeamId: string,
     userAssets: string[],
     partnerAssets: string[],
     userPickIds: string[] = [],
     partnerPickIds: string[] = [],
-    // Protection the user attached to their OWN outgoing picks, by pick id. The
-    // CPU already priced these in (pickAssetValue discounts a protected pick),
-    // so the flag just has to survive onto the asset that changes hands.
     protections: { [pickId: string]: number } = {},
   ) => {
     const partnerName = season?.teams.find((t) => t.id === partnerTeamId)?.name;
     if (partnerName) rememberUndo(`Troca com o ${partnerName}`);
     buzzSuccess();
-    setSeason((prev) => {
-      if (!prev) return prev;
-      const sortByOvr = sortByOvrWith(prev.players);
-      const sender = prev.teams.find((t) => t.id === uTeamId);
-      const partner = prev.teams.find((t) => t.id === partnerTeamId);
-      if (!sender || !partner) return prev;
-      // A team can only send picks it holds, so both lists are filtered against
-      // the actual inventories rather than trusted from the caller.
-      const toPartner = picksOf(sender).filter((p) => userPickIds.includes(p.id))
-        .map((p) => (protections[p.id] ? { ...p, protection: protections[p.id] } : p));
-      const toUser = picksOf(partner).filter((p) => partnerPickIds.includes(p.id));
-
-      const newTeams = prev.teams.map((t) => {
-        if (t.id === uTeamId) return {
-          ...t,
-          roster: sortByOvr(t.roster.filter((id) => !userAssets.includes(id)).concat(partnerAssets)),
-          picks: [...picksOf(t).filter((p) => !userPickIds.includes(p.id)), ...toUser],
-        };
-        if (t.id === partnerTeamId) return {
-          ...t,
-          roster: sortByOvr(t.roster.filter((id) => !partnerAssets.includes(id)).concat(userAssets)),
-          picks: [...picksOf(t).filter((p) => !partnerPickIds.includes(p.id)), ...toPartner],
-        };
-        return t;
-      });
-      return { ...prev, teams: newTeams };
-    });
+    setSeason((prev) => (prev ? executeTrade(prev, { partnerTeamId, userAssets, partnerAssets, userPickIds, partnerPickIds, protections }) : prev));
   };
 
-  // Accept a CPU offer. Re-validates against the CURRENT rosters (the offer may
-  // be stale) and drops the offer either way.
+  // Accept a CPU offer. The rules are checked on the state on screen first, so
+  // the reason can be said right away (seasonActions.offerRefusal).
   const handleAcceptOffer = (offerId: string) => {
-    // The rules too, not just whether the players are still there: a signing
-    // or a cut since the call came in can make the same deal illegal (a
-    // 2-for-1 onto an 18-man roster, a payroll now over the cap). Checked on
-    // the state on screen so the reason can be said right away.
-    const offer = season?.tradeOffers?.find((o) => o.id === offerId);
-    const cpuNow = offer && season?.teams.find((t) => t.id === offer.fromTeamId);
-    const userNow = season?.teams.find((t) => t.id === season.userTeamId);
-    if (season && offer && cpuNow && userNow) {
-      const legality = evaluateTradeLegality(
-        cpuNow, offer.offerIds, userNow, offer.requestIds, season.players, season.gamesPlayed, offer.offerPickIds?.length ?? 0, 0);
-      if (!legality.legal) {
-        addNotification(`A proposta do ${cpuNow.name} não vale mais: ${legality.reason}`, 'error');
-        handleRejectOffer(offerId);
-        return;
-      }
+    if (!season) return;
+    const refusal = offerRefusal(season, offerId);
+    if (refusal) {
+      addNotification(`A proposta do ${refusal.teamName} não vale mais: ${refusal.reason}`, 'error');
+      handleRejectOffer(offerId);
+      return;
     }
-    if (cpuNow) rememberUndo(`Troca com o ${cpuNow.name}`);
+    const offer = season.tradeOffers?.find((o) => o.id === offerId);
+    const cpuName = offer && season.teams.find((t) => t.id === offer.fromTeamId)?.name;
+    if (cpuName) rememberUndo(`Troca com o ${cpuName}`);
     buzzSuccess();
-    setSeason((prev) => {
-      if (!prev) return prev;
-      const offer = prev.tradeOffers?.find((o) => o.id === offerId);
-      if (!offer) return prev;
-      const cpu = prev.teams.find((t) => t.id === offer.fromTeamId);
-      const user = prev.teams.find((t) => t.id === prev.userTeamId);
-      const remainingOffers = (prev.tradeOffers || []).filter((o) => o.id !== offerId);
-      if (!cpu || !user) return { ...prev, tradeOffers: remainingOffers };
-
-      const stillValid =
-        offer.requestIds.every((id) => user.roster.includes(id)) &&
-        offer.offerIds.every((id) => cpu.roster.includes(id));
-      if (!stillValid) return { ...prev, tradeOffers: remainingOffers };
-
-      const sortByOvr = sortByOvrWith(prev.players);
-      // Picks the CPU threw in move with the players. Filtered against what the
-      // CPU actually still holds, since the offer may have gone stale.
-      const offeredPickIds = offer.offerPickIds ?? [];
-      const incomingPicks = picksOf(cpu).filter((p) => offeredPickIds.includes(p.id));
-      const newTeams = prev.teams.map((t) => {
-        if (t.id === user.id) return {
-          ...t,
-          roster: sortByOvr(t.roster.filter((id) => !offer.requestIds.includes(id)).concat(offer.offerIds)),
-          picks: [...picksOf(t), ...incomingPicks],
-        };
-        if (t.id === cpu.id) return {
-          ...t,
-          roster: sortByOvr(t.roster.filter((id) => !offer.offerIds.includes(id)).concat(offer.requestIds)),
-          picks: picksOf(t).filter((p) => !offeredPickIds.includes(p.id)),
-        };
-        return t;
-      });
-      return { ...prev, teams: newTeams, tradeOffers: remainingOffers };
-    });
+    setSeason((prev) => (prev ? acceptTradeOffer(prev, offerId) : prev));
   };
 
-  // The watch list (SeasonState.watchList): on and off from any player sheet.
   const handleToggleWatch = (playerId: string) => {
-    setSeason((prev) => {
-      if (!prev) return prev;
-      const list = prev.watchList ?? [];
-      return { ...prev, watchList: list.includes(playerId) ? list.filter((id) => id !== playerId) : [...list, playerId] };
-    });
+    setSeason((prev) => (prev ? toggleWatch(prev, playerId) : prev));
   };
   const watchListValue = useMemo<WatchListValue | null>(() => {
     if (!season) return null;
@@ -747,81 +631,32 @@ export default function App() {
     };
   }, [season?.players, season?.teams, season?.userTeamId, season?.status, season?.gamesPlayed, openTeam, openTrade]);
 
-  // The user's trade block (Team.tradeBlockIds): on and off, one player at a time.
   const handleToggleTradeBlock = (playerId: string) => {
-    setSeason((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        teams: prev.teams.map((t) => {
-          if (t.id !== prev.userTeamId || !t.roster.includes(playerId)) return t;
-          const block = (t.tradeBlockIds ?? []).filter((id) => t.roster.includes(id));
-          return { ...t, tradeBlockIds: block.includes(playerId) ? block.filter((id) => id !== playerId) : [...block, playerId] };
-        }),
-      };
-    });
+    setSeason((prev) => (prev ? toggleTradeBlock(prev, playerId) : prev));
   };
 
   const handleRejectOffer = (offerId: string) => {
-    setSeason((prev) => (prev ? { ...prev, tradeOffers: (prev.tradeOffers || []).filter((o) => o.id !== offerId) } : prev));
+    setSeason((prev) => (prev ? rejectTradeOffer(prev, offerId) : prev));
   };
 
-  // The GM pins a starter to a lineup slot; getLineup honors it unless the
-  // player is injured/suspended/traded or in a real slump.
   const handleSetStarter = (pos: string, playerId: string) => {
-    setSeason((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        teams: prev.teams.map((t) => (t.id === prev.userTeamId ? { ...t, starters: { ...t.starters, [pos]: playerId } } : t)),
-      };
-    });
+    setSeason((prev) => (prev ? setStarter(prev, pos, playerId) : prev));
   };
 
-  // "Melhor cinco": every pinned starter let go, so getLineup puts the best
-  // available player in each slot again.
   const handleAutoLineup = () => {
-    setSeason((prev) => (prev ? { ...prev, teams: prev.teams.map((t) => (t.id === prev.userTeamId ? { ...t, starters: undefined } : t)) } : prev));
+    setSeason((prev) => (prev ? autoLineup(prev) : prev));
   };
 
-  // How many players share real minutes — clamped here (not just in the sim)
-  // so the stored value itself is always valid, not merely read-clamped.
   const handleSetRotationSize = (size: number) => {
-    const clamped = Math.max(ROTATION_MIN, Math.min(ROTATION_MAX, Math.round(size)));
-    setSeason((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        teams: prev.teams.map((t) => (t.id === prev.userTeamId ? { ...t, rotationSize: clamped } : t)),
-      };
-    });
+    setSeason((prev) => (prev ? setRotationSize(prev, size) : prev));
   };
 
-  // Toggle load management for one of the user's players — a persistent flag
-  // (not a single-game rest), reducing his minutes share until turned back off.
   const handleToggleLoadManagement = (playerId: string) => {
-    setSeason((prev) => {
-      if (!prev) return prev;
-      const team = prev.teams.find((t) => t.id === prev.userTeamId);
-      if (!team) return prev;
-      const current = team.loadManagedIds ?? [];
-      const next = current.includes(playerId)
-        ? current.filter((id) => id !== playerId)
-        : [...current, playerId];
-      return {
-        ...prev,
-        teams: prev.teams.map((t) => (t.id === team.id ? { ...t, loadManagedIds: next } : t)),
-      };
-    });
+    setSeason((prev) => (prev ? toggleLoadManagement(prev, playerId) : prev));
   };
 
-  // The training focus of one of the user's players (developmentService).
   const handleSetTrainingFocus = (playerId: string, focus: TrainingFocus | undefined) => {
-    setSeason((prev) => {
-      const p = prev?.players[playerId];
-      if (!prev || !p) return prev;
-      return { ...prev, players: { ...prev.players, [playerId]: { ...p, trainingFocus: focus } } };
-    });
+    setSeason((prev) => (prev ? setTrainingFocus(prev, playerId, focus) : prev));
   };
 
   const handlePromiseMinutes = (playerId: string) => {
@@ -834,20 +669,12 @@ export default function App() {
       addNotification(allowed.why ?? 'Não dá para prometer minutos agora.', 'error');
       return;
     }
-    setSeason((prev) => {
-      const p = prev?.players[playerId];
-      if (!prev || !p || !canPromiseMinutes(prev, p).ok) return prev;
-      return { ...prev, minutesPromise: { playerId, season: promiseSeason(prev) } };
-    });
+    setSeason((prev) => (prev ? promiseMinutes(prev, playerId) : prev));
     addNotification(`Promessa feita: ${playerNow.name} terá ${PROMISE_MPG}+ minutos por jogo nesta temporada.`, 'info');
   };
 
-  // Raising a retired player's jersey: the franchise's call, made once.
   const handleRetireJersey = (playerId: string) => {
-    setSeason((prev) => {
-      if (!prev || prev.retiredJerseys?.some((j) => j.playerId === playerId)) return prev;
-      return { ...prev, retiredJerseys: [...(prev.retiredJerseys ?? []), { playerId, season: prev.awardHistory.length }] };
-    });
+    setSeason((prev) => (prev ? retireJersey(prev, playerId) : prev));
   };
 
   const handleWaivePlayer = (playerId: string) => {
@@ -856,76 +683,23 @@ export default function App() {
     // had not set yet -- so the cut or the refusal could go unannounced.
     const teamNow = season?.teams.find((t) => t.id === season.userTeamId);
     const playerNow = season?.players[playerId];
-    if (!teamNow || !playerNow || !teamNow.roster.includes(playerId)) return;
-    if (teamNow.roster.length <= MIN_ROSTER_SIZE) {
-      addNotification(`Você não pode ficar com menos de ${MIN_ROSTER_SIZE} jogadores no elenco.`, 'error');
+    if (!season || !teamNow || !playerNow || !teamNow.roster.includes(playerId)) return;
+    const refusal = waiveRefusal(season, playerId);
+    if (refusal) {
+      addNotification(refusal, 'error');
       return;
     }
     rememberUndo(`Dispensa de ${playerNow.name}`);
-    setSeason((prev) => {
-      if (!prev) return prev;
-      const team = prev.teams.find((t) => t.id === prev.userTeamId);
-      const player = prev.players[playerId];
-      if (!team || !player || !team.roster.includes(playerId) || team.roster.length <= MIN_ROSTER_SIZE) return prev;
-      // Drop the fixed-starter pick if the cut player held one, so the sim
-      // doesn't try to start a player the team no longer has.
-      const newStarters = team.starters
-        ? Object.fromEntries(Object.entries(team.starters).filter(([, id]) => id !== playerId))
-        : team.starters;
-      return {
-        ...prev,
-        // Cut loose, he asks the market for what he is worth now. No Bird
-        // right: you released him, you do not get to bring him back over the cap.
-        players: { ...prev.players, [playerId]: { ...player, contractYears: 0, salary: askingSalary(player), birdTeamId: undefined, nextSalary: undefined } },
-        teams: prev.teams.map((t) =>
-          t.id === team.id
-            ? { ...t, roster: t.roster.filter((id) => id !== playerId), starters: newStarters, deadMoney: releaseWithDeadMoney(t, player) }
-            : t
-        ),
-        // Any pending CPU offer that wanted this now-gone player is void.
-        tradeOffers: (prev.tradeOffers || []).filter((o) => !o.requestIds.includes(playerId)),
-      };
-    });
+    setSeason((prev) => (prev ? waivePlayer(prev, playerId) : prev));
     addNotification(`${playerNow.name} foi dispensado e virou agente livre.`, 'trade');
   };
 
-  // Fire the user's current coach. The team is left without one (CoachPanel
-  // then prompts a hire) rather than auto-assigning a replacement — unlike a
-  // coach retiring mid-lifecycle, a voluntary firing is a deliberate choice
-  // the user should immediately follow up on.
   const handleFireCoach = () => {
-    setSeason((prev) => {
-      if (!prev) return prev;
-      const team = prev.teams.find((t) => t.id === prev.userTeamId);
-      if (!team || !team.coachId) return prev;
-      const firedName = prev.coaches[team.coachId]?.name;
-      return {
-        ...prev,
-        coaches: fireCoach(prev.coaches, team),
-        teams: prev.teams.map((t) => (t.id === team.id ? { ...t, coachId: undefined } : t)),
-        events: firedName
-          ? [{ message: `🎓 ${firedName} foi demitido do comando do ${team.name}.`, type: 'info', teamIds: [team.id] }, ...prev.events].slice(0, 60)
-          : prev.events,
-      };
-    });
+    setSeason((prev) => (prev ? fireUserCoach(prev) : prev));
   };
 
-  // Hiring while someone is already employed swaps directly — drop the
-  // incumbent first so he doesn't linger as an orphaned, unreferenced entry in
-  // `coaches` (a closed set with no history to preserve, unlike players).
   const handleHireCoach = (coach: Coach) => {
-    setSeason((prev) => {
-      if (!prev) return prev;
-      const team = prev.teams.find((t) => t.id === prev.userTeamId);
-      if (!team) return prev;
-      const coaches = fireCoach(prev.coaches, team);
-      return {
-        ...prev,
-        coaches: hireCoach(coaches, coach),
-        teams: prev.teams.map((t) => (t.id === team.id ? { ...t, coachId: coach.id } : t)),
-        events: [{ message: `🎓 ${coach.name} é o novo técnico do ${team.name}.`, type: 'info', teamIds: [team.id] }, ...prev.events].slice(0, 60),
-      };
-    });
+    setSeason((prev) => (prev ? hireUserCoach(prev, coach) : prev));
   };
 
   // The rest of the staff (staffService): hiring checks the budget and the

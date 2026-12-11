@@ -1,10 +1,9 @@
 import React from 'react';
 import { View, Text } from 'react-native';
-import { Image } from 'expo-image';
 
 import { SeasonState, Player } from '../types';
-import { getTeamAccent, getTeamLogoUrl, getTeamNickname } from '../constants';
-import { COLORS, INK, RADIUS, FONT } from '../src/theme/tokens';
+import { getTeamAccent, getTeamNickname } from '../constants';
+import { COLORS, INK, FONT } from '../src/theme/tokens';
 import Screen, { Body } from '../components/ui/Screen';
 import { Panel, MonoLabel, CtaButton, SectionLabel, ScreenTitle, BodyText, Name, TeamBadge, Dock } from '../components/ui/kit';
 import { AwardCard, FinalsAwardCard } from '../components/AwardCards';
@@ -41,8 +40,6 @@ const AwardsScreen: React.FC<AwardsScreenProps> = ({ season, onGoToPlayoffs, onS
   const seasonNumber = season.awardHistory.length + (champion ? 0 : 1);
 
   // "4-2" from the user's side of the Finals, when the Finals resolved.
-  const finalsScore = season.playoff?.finals?.s;
-
   // Finals line, read positionally ("m[0]wins-m[1]wins").
   const finals = season.playoff?.finals;
   const finalsLine = (() => {

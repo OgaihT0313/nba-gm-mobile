@@ -9,7 +9,6 @@
 // swish, three-partial rim ring, two-tone whistle with a "pea" wobble).
 import { createAudioContext } from './audioContext';
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 type Ctx = any;
 
 /** Base crowd level: a murmur under the game. */

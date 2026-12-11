@@ -1,18 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { View, Text, Pressable } from 'react-native';
-import { Image } from 'expo-image';
 
 import { SeasonState, Player } from '../types';
-import {
-  getPlayerImageUrl, PLAYER_PLACEHOLDER_SVG, getTeamSalary, SALARY_CAP, LUXURY_TAX, getPlayerPositions,
-  formatPositions, getTeamNickname, attributeColor, LINEUP_POSITIONS,
-} from '../constants';
+import { getTeamSalary, SALARY_CAP, LUXURY_TAX, getPlayerPositions, formatPositions, getTeamNickname, LINEUP_POSITIONS } from '../constants';
 import { getFreeAgents, signFreeAgentLegality, offerYears, evaluateSigningInterest, signingRoute } from '../services/freeAgencyService';
 import { MIN_ROSTER_SIZE, MAX_ROSTER_SIZE } from '../services/tradeService';
-import { useTheme } from '../src/theme/ThemeProvider';
-import { COLORS, INK, RADIUS, FONT, ovrColor } from '../src/theme/tokens';
+import { COLORS, FONT, ovrColor } from '../src/theme/tokens';
 import Screen, { Body } from '../components/ui/Screen';
-import { Panel, MonoLabel, Eyebrow, Stat, Meter, Chip, CtaButton, GhostButton, FilterRow, ScreenTitle, BodyText, Name, Dock } from '../components/ui/kit';
+import { Panel, MonoLabel, Stat, CtaButton, GhostButton, FilterRow, ScreenTitle, BodyText, Name, Dock } from '../components/ui/kit';
 import { useDesktop } from '../components/desktop/useDesktop';
 import { DPage, DDock, DCta, DTitle } from '../components/desktop/kit';
 
@@ -56,7 +51,6 @@ const standingMeta = () => ( {
 } satisfies Record<string, Standing>);
 
 const FreeAgency: React.FC<FreeAgencyProps> = ({ season, onSign, onStartSeason }) => {
-  const { accent } = useTheme();
   const desktop = useDesktop();
   const [posFilter, setPosFilter] = useState('TODOS');
   const [sortKey, setSortKey] = useState<SortKey>('ovr');

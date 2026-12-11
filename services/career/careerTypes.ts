@@ -1,4 +1,4 @@
-// Minha Carreira (PLANO-CARREIRA.md): you are one player in the league, not
+// Minha Carreira (docs/PLANO-CARREIRA.md): you are one player in the league, not
 // its GM. The league itself is a normal SeasonState run with nobody at the
 // controls -- userTeamId is NO_TEAM, which no team matches, so every team is
 // the CPU's and every GM-only system (owner, decisions, offers) stays quiet.

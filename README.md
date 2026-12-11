@@ -27,7 +27,7 @@ Abre em http://localhost:8081. Para testar no celular, use `npm start` e o app E
 
 ## Gerar o APK
 
-Ver [BUILD.md](BUILD.md). O APK sai pelo GitHub Actions, na página Releases.
+Ver [docs/BUILD.md](docs/BUILD.md). O APK sai pelo GitHub Actions, na página Releases.
 
 ## Organização
 
@@ -39,4 +39,4 @@ Ver [BUILD.md](BUILD.md). O APK sai pelo GitHub Actions, na página Releases.
 | `data/` | Jogadores, times e as eras históricas |
 | `scripts/` | Coleta de dados e testes de equilíbrio (`check_*.ts`) |
 
-O [ROADMAP.md](ROADMAP.md) tem o que foi feito e o que vem a seguir.
+O [docs/ROADMAP.md](docs/ROADMAP.md) tem o que foi feito e o que vem a seguir.

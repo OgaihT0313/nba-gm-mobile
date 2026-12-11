@@ -1,4 +1,4 @@
-// Minha Carreira, off the floor (PLANO-CARREIRA.md, fase 3): the "Vida" tab
+// Minha Carreira, off the floor (docs/PLANO-CARREIRA.md, fase 3): the "Vida" tab
 // (relations, contract, trade request, agent) and the two cards that come up
 // on "Hoje" -- a press question and, at the end of a deal, the offers.
 import React from 'react';
@@ -80,7 +80,7 @@ export const OffersCard: React.FC<{ career: CareerState; actions: LifeActions }>
   return (
     <Box highlight={COLORS.gold}>
       <Label color={COLORS.gold}>Agência livre · escolha o seu time</Label>
-      {pick ? <Body color={COLORS.text}>Seu agente: "{pick.why}"</Body> : null}
+      {pick ? <Body color={COLORS.text}>Seu agente: “{pick.why}”</Body> : null}
       <View style={{ gap: 6 }}>
         {career.offers.map((o) => {
           const t = career.league.teams.find((x) => x.id === o.teamId);

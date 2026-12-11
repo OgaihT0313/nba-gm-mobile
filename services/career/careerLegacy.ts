@@ -1,4 +1,4 @@
-// Your legacy (PLANO-CARREIRA.md, fase 4): what the career adds up to.
+// Your legacy (docs/PLANO-CARREIRA.md, fase 4): what the career adds up to.
 //   - Hall of Fame: the same score the league's own Hall uses
 //     (historyService.hallOfFameScore), shown as you go, with how far it is.
 //   - Retirement: yours to call. The summer never retires you (keepIds in the

@@ -3,7 +3,7 @@
 // attributes it gives him, so the trade-offs (a taller guard shoots worse,
 // a protector of the rim can't stretch the floor) are visible before he exists.
 import React, { useMemo, useState } from 'react';
-import { View, Text, TextInput, Pressable } from 'react-native';
+import { View, TextInput, Pressable } from 'react-native';
 
 import { COLORS, FONT } from '../../src/theme/tokens';
 import { PERSONALITIES, type PersonalityId } from '../../services/personalityService';

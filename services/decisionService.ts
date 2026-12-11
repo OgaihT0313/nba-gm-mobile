@@ -16,8 +16,7 @@ import { getPlayerPositions, getTeamSalary, LUXURY_TAX } from '../constants';
 import { simulationEngine, ROTATION_MIN, DEFAULT_ROTATION_SIZE, TRADE_REQUEST_MORALE } from './simulationService';
 import { getFreeAgents, signFreeAgentLegality, evaluateSigningInterest, signPlayer, askingSalary, newContractYears, willingToReSign } from './freeAgencyService';
 import { luxuryTaxConfidenceHit } from './ownerService';
-import { playerValue, MAX_PENDING_OFFERS } from './tradeService';
-import { generateCpuTradeOffer, tradeDeadlineGame } from './tradeService';
+import { playerValue, MAX_PENDING_OFFERS, generateCpuTradeOffer, tradeDeadlineGame } from './tradeService';
 import { sortStandings } from './scheduleService';
 import { playoffFormatOf, seedCuts } from '../src/eraYear';
 import { personalityOf, rushLoadCost } from './personalityService';
@@ -516,9 +515,6 @@ export const resolveDecision = (season: SeasonState, decisionId: string, optionI
     const rest = (season.decisions ?? []).filter(d => d.id !== decisionId);
     const team = teamOf(season, season.userTeamId);
     if (!team) return { ...season, decisions: rest };
-
-    const sortByOvr = (roster: string[], players: { [k: string]: Player }) =>
-        [...roster].sort((a, b) => (players[b]?.ovr || 0) - (players[a]?.ovr || 0));
 
     const [action, targetId] = optionId.split(':');
 

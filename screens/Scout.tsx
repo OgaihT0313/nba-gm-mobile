@@ -1,14 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { View, Text, Pressable, FlatList, TextInput, ScrollView } from 'react-native';
-import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Player, Team } from '../types';
-import {
-  getPlayerImageUrl, PLAYER_PLACEHOLDER_SVG, getTeamLogoUrl, getPlayerPositions,
-  formatPositions, attributeColor, tricodeOf } from '../constants';
-import { useTheme } from '../src/theme/ThemeProvider';
-import { COLORS, FONT, withAlpha, ovrColor } from '../src/theme/tokens';
+import { getPlayerPositions, formatPositions, tricodeOf } from '../constants';
+import { COLORS, FONT, ovrColor } from '../src/theme/tokens';
 import { ScreenTitle, BodyText, Name, PlayerFace } from '../components/ui/kit';
 import { useInHub } from '../components/ui/HubTabs';
 import PlayerDetailModal from '../components/PlayerDetailModal';
@@ -51,8 +47,6 @@ const matchesAge = (age: number, f: string) =>
 const matchesOvr = (ovr: number, f: string) =>
   f === '90+' ? ovr >= 90 : f === '80-89' ? ovr >= 80 && ovr <= 89 : f === '70-79' ? ovr >= 70 && ovr <= 79 : f === '<70' ? ovr < 70 : true;
 
-const NBA_FALLBACK = 'https://a.espncdn.com/i/teamlogos/nba/500/nba.png';
-
 // Combining-diacritics range, written as escapes so the source stays ASCII.
 const DIACRITICS = /[̀-ͯ]/g;
 
@@ -64,7 +58,6 @@ const Scout: React.FC<ScoutProps> = ({ players, teams, userTeamId, autoFocusSear
   const insets = useSafeAreaInsets();
   const inHub = useInHub();
   const topInset = inHub ? 0 : insets.top;
-  const { accent } = useTheme();
   const desktop = useDesktop();
   const [query, setQuery] = useState('');
   const [posFilter, setPosFilter] = useState('TODOS');

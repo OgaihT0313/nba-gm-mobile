@@ -3,7 +3,7 @@
 // careerService.ts / draftService.ts.
 import type { Team, StaffMember, StaffRole, StaffTrait, Event, SeasonState, WatchPlay } from '../types';
 
-// The staff beyond the head coach (PLANO-STAFF.md). One rule keeps the league
+// The staff beyond the head coach (docs/PLANO-STAFF.md). One rule keeps the league
 // calibrated: every role touches ONE system, and its effect is measured
 // against the average professional. A rating 3 changes nothing; 5 helps and 1
 // hurts by the same amount. All 30 teams carry a staff whose ratings average

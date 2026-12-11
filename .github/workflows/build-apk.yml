@@ -2,7 +2,7 @@
 # signed with the same keystore EAS uses, so it installs over an EAS-built
 # APK without uninstalling (the save lives in the app's data and would go with
 # an uninstall). The APK is attached to a pre-release on the repo's Releases
-# page — open that page on the phone to download it. See BUILD.md.
+# page — open that page on the phone to download it. See docs/BUILD.md.
 #
 # One-time setup — repository secrets (Settings -> Secrets and variables ->
 # Actions), from `npx eas-cli credentials -p android` -> credentials.json:

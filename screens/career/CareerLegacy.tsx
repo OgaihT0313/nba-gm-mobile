@@ -1,4 +1,4 @@
-// Minha Carreira, the legacy (PLANO-CARREIRA.md, fase 4): the Hall of Fame
+// Minha Carreira, the legacy (docs/PLANO-CARREIRA.md, fase 4): the Hall of Fame
 // meter, your place among the careers the league holds, the body's warnings,
 // the retirement button, and the screen after it.
 import React, { useState } from 'react';

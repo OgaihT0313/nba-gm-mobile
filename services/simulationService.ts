@@ -1,9 +1,8 @@
 
-import { playersData, getPlayerPositions, getPlayerAttributes, LINEUP_POSITIONS } from '../constants';
+import { getPlayerPositions, getPlayerAttributes, LINEUP_POSITIONS } from '../constants';
 import type { Team, Player, Coach, Event, PlayoffState, PlayoffSeries, PlayoffConference, PlayInBracket, PlayoffFormat, AllStarResult, CupState, ScheduleGame, LiveTactic, WatchPlay } from '../types';
 import { tradeDeadlineGame } from './tradeService';
-import { onSeasonScale } from './scheduleService';
-import { sortStandings, compareStandings } from './scheduleService';
+import { onSeasonScale, sortStandings, compareStandings } from './scheduleService';
 import { coachOffenseMod, coachDefenseMod } from './coachService';
 import { trainerInjuryMult, trainerDurationMult, trainerLoadMult, lockerMoraleShift, lockerTraitShift } from './staffService';
 import { personalityOf, moraleTargetShift, moraleSpeed, fatigueFactor, developmentFactor, LEADER_LIFT } from './personalityService';
@@ -765,7 +764,7 @@ export const threeRate = (player: Player | undefined): number => {
 //
 // `pool` narrows who is eligible to score. The watch screen passes the five
 // actually standing on the court (substitutions aren't implemented yet — see
-// ROADMAP.md), because a basket has to come out of a body the user can see.
+// docs/ROADMAP.md), because a basket has to come out of a body the user can see.
 // Omitted, it falls back to the full rotation, which is what the box score
 // itself is split across.
 export const generateScoringPlays = (

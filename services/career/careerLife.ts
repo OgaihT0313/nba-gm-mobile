@@ -1,4 +1,4 @@
-// Off the floor (PLANO-CARREIRA.md, fase 3): the people around your career and
+// Off the floor (docs/PLANO-CARREIRA.md, fase 3): the people around your career and
 // the business of it.
 //   - Relations: the coach is the trust you already earn; the locker room and
 //     the front office are two more numbers (0-100) that move with how you

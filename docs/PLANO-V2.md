@@ -9,7 +9,7 @@ construída, avaliada e **descartada** (2026-09-09) — ver abaixo.
 
 ## Fase 1 — Diagnóstico (FEITO)
 
-Instrumento: [`scripts/diagnose_season.ts`](scripts/diagnose_season.ts). Roda o motor
+Instrumento: [`scripts/diagnose_season.ts`](../scripts/diagnose_season.ts). Roda o motor
 fora do app (mesmo caminho de `check_watch_director.ts`), simula N temporadas de 82
 jogos com os dados reais e compara a saída com faixas reais da NBA.
 

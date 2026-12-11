@@ -1,5 +1,5 @@
 // Does the staff matter, and does it leave the league where it was?
-// (PLANO-STAFF.md, phases 1-2: preparador, olheiro, vestiário, analista.)
+// (docs/PLANO-STAFF.md, phases 1-2: preparador, olheiro, vestiário, analista.)
 //
 //   1. The league's staffs: opening night (initStaff) and after ten offseasons
 //      of CPU refills (staffOffseason). The rating average must stay ~3, the
@@ -26,7 +26,7 @@
 import './harness';
 import { createSeason } from '../services/seasonLifecycle';
 import { teamsData, playersData } from '../constants';
-import type { Team, Player, SeasonState, DraftState } from '../types';
+import type { Team, Player, SeasonState, DraftState, StaffTrait, StaffRole, StaffMember, WatchPlay } from '../types';
 import { simulateOneDay } from '../services/seasonRunner';
 import { initCoaches } from '../services/coachService';
 import { initialPickAssets, generateDraftClass, scoutProspect, consensusValue } from '../services/draftService';
@@ -34,12 +34,10 @@ import {
   initStaff, staffOffseason, staffPayroll, staffBudget, makeMember, scoutBudgetFor, STAFF_ROLES,
   lockerRequestLineShift, analystAccuracy, analystBonus, poachChance, extensionTerms, TRAITS,
 } from '../services/staffService';
-import type { StaffTrait, StaffRole, StaffMember } from '../types';
 import { TRADE_REQUEST_MORALE } from '../services/simulationService';
 import { TRADE_REQUEST_MIN_OVR } from '../services/decisionService';
 import { personalityOf } from '../services/personalityService';
 import { buildFive, defenseWeakness, scoutingReport, planQuarter } from '../services/watchDirector';
-import type { WatchPlay } from '../types';
 
 declare const process: { argv: string[] };
 const N = Number(process.argv[2] || 12);
@@ -181,7 +179,6 @@ console.log(`\n=== 4. Assistente de vestiário (${N} temporadas da liga por bra�
     // The app's own first season, then the experiment: one locker rating league-wide.
     const base = createSeason((teamsData as Team[])[run % teamsData.length].id);
     const teams = base.teams.map(t => ({ ...t, staff: { locker: plain('locker', arm) } }));
-    const userId = base.userTeamId;
     let s: SeasonState = { ...base, teams };
     const asked = new Set<string>();
     const count: Record<string, number> = {};

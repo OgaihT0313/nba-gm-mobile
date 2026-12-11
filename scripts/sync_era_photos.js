@@ -1,5 +1,5 @@
 // Gives every era player the official headshot closest to that era, instead
-// of the latest one (PLANO-FOTOS-ERAS.md, phases 1 and 3).
+// of the latest one (docs/PLANO-FOTOS-ERAS.md, phases 1 and 3).
 //
 // The NBA serves a photo per team and season at
 //   cdn.nba.com/headshots/nba/{teamId}/{year}/1040x760/{nbaId}.png

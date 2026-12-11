@@ -1,5 +1,5 @@
 # Runs the game's check suite (npm run check: the balance and rules checks in
-# scripts/check_*.ts plus diagnose_season) and the TypeScript compiler on every
+# scripts/check_*.ts plus diagnose_season), ESLint and the TypeScript compiler on every
 # push and pull request. A check that prints FAIL fails the run, so a change
 # that breaks the engine's calibration is seen the day it lands instead of
 # weeks later. Takes several minutes: the checks simulate whole seasons.
@@ -33,6 +33,11 @@ jobs:
 
       - name: TypeScript
         run: npx tsc --noEmit -p .
+
+      # Errors fail the run; warnings (the React Compiler's rules, see
+      # eslint.config.js) are listed but do not.
+      - name: ESLint
+        run: npm run lint
 
       - name: Check suite
         run: npm run check

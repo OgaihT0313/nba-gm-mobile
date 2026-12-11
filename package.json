@@ -39,6 +39,8 @@
   "devDependencies": {
     "@types/react": "~19.2.2",
     "@types/three": "^0.185.4",
+    "eslint": "^9.0.0",
+    "eslint-config-expo": "~57.0.2",
     "tailwindcss": "^3.4.19",
     "typescript": "~6.0.3"
   },
@@ -47,7 +49,8 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "check": "node scripts/run_checks.js"
+    "check": "node scripts/run_checks.js",
+    "lint": "expo lint"
   },
   "private": true,
   "allowScripts": {

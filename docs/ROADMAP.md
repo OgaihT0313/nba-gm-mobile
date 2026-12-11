@@ -29,7 +29,7 @@ só as transferências do verão e a classe do draft. Em ordem:
 ### O pipeline de dados, recriado — 2026-11-09
 
 O original (`nba-gm-simulator/pipeline`) nunca foi commitado e se perdeu na formatação. A
-recriação fica em [`pipeline/`](pipeline/README.md), dentro do repositório, em Python puro:
+recriação fica em [`pipeline/`](../pipeline/README.md), dentro do repositório, em Python puro:
 - **Não baixa nada.** O Basketball-Reference e o `stats.nba.com` recusam acesso automatizado
   (403 e silêncio para um cliente que se identifica). O original se passava por Chrome
   (`curl_cffi`); este lê páginas salvas à mão pelo navegador em `.bbref-cache/`.

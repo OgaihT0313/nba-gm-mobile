@@ -34,8 +34,8 @@ import { ROLE_LABEL, TRAITS, analystAccuracy } from '../services/staffService';
 import { stageOf, type Moment, type MomentResult } from '../services/career/careerMoments';
 import { eraGroupForEraId } from '../data/eras';
 import { getEraVisual } from '../src/theme/eraVisuals';
-import { COLORS, INK, RADIUS, FONT, withAlpha, onAccent, ovrColor } from '../src/theme/tokens';
-import { Panel, MonoLabel, Stat, CtaButton, GhostButton, Meter } from '../components/ui/kit';
+import { COLORS, FONT, onAccent, ovrColor } from '../src/theme/tokens';
+import { CtaButton, Meter } from '../components/ui/kit';
 import { onPacedFrame } from '../components/court3d/framePacer';
 import Court3D, { CameraView, type CourtSound, type JumboData, type Quality3D } from '../components/court3d/Court3D';
 import { defaultQuality3D, nextQuality3D, QUALITY_PROFILES } from '../components/court3d/quality';
@@ -889,7 +889,6 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
 
   const exhausted = liveFive.filter((p) => p.energy < EXHAUSTED);
 
-  const userAccent = userSide === 'home' ? homeAccent : awayAccent;
   const huddleMoment = isTimeoutHuddle
     ? 'Tempo pedido'
     : quarter === 1 ? 'Antes da bola subir' : `Intervalo do ${periodLabel(quarter, 'huddle')}`;

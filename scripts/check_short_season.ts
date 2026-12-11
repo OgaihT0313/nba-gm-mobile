@@ -16,11 +16,9 @@ import { eraById } from '../data/eras';
 import { seasonGamesOf } from '../services/scheduleService';
 import { simulateOneDay } from '../services/seasonRunner';
 import { makeUserPick, consensusValue } from '../services/draftService';
-import { tradeDeadlineGame } from '../services/tradeService';
+import { tradeDeadlineGame, MAX_ROSTER_SIZE } from '../services/tradeService';
 import { startOffseason, finishDraft, startSeason } from '../services/offseasonService';
-import { seasonGamesFor } from '../src/eraYear';
 import { getFreeAgents, signFreeAgentLegality, evaluateSigningInterest, signPlayer } from '../services/freeAgencyService';
-import { MAX_ROSTER_SIZE } from '../services/tradeService';
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail = '') => {

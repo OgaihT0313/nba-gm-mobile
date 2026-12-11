@@ -1,23 +1,14 @@
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { View, Text, Pressable, ScrollView, Modal } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 
-import { Team, Player, TradeOffer, DraftPickAsset } from '../types';
-import {
-  getTeamLogoUrl, getTeamSalary, SALARY_CAP,
-  formatPositions, getPlayerPositions, picksOf, getTeamNickname, getTeamTricode, attributeColor, tricodeOf } from '../constants';
-import {
-  evaluateTradeLegality, evaluateTradeValue, tradeDeadlineGame, playerValue, picksValue, OFFER_TTL, suggestPackage,
-} from '../services/tradeService';
+import { Team, Player, TradeOffer } from '../types';
+import { formatPositions, getPlayerPositions, picksOf, getTeamNickname, attributeColor, tricodeOf } from '../constants';
+import { evaluateTradeLegality, evaluateTradeValue, tradeDeadlineGame, playerValue, picksValue, OFFER_TTL, suggestPackage } from '../services/tradeService';
 import { projectedPickSlot } from '../services/draftService';
 import { useTheme } from '../src/theme/ThemeProvider';
 import { COLORS, INK, RADIUS, FONT, withAlpha } from '../src/theme/tokens';
 import Screen, { Body } from '../components/ui/Screen';
-import {
-  Panel, Well, MonoLabel, Eyebrow, HeroTitle, Stat, Chip, CtaButton, GhostButton, FilterRow,
-  ScreenTitle, Tag, TeamBadge, TeamLogo, BodyText, Name, Dock, SectionLabel,
-} from '../components/ui/kit';
-import Icon from '../components/Icon';
+import { Panel, MonoLabel, HeroTitle, Stat, Chip, CtaButton, GhostButton, FilterRow, ScreenTitle, Tag, TeamBadge, TeamLogo, BodyText, Name, Dock, SectionLabel } from '../components/ui/kit';
 import PlayerDetailModal from '../components/PlayerDetailModal';
 import { useDesktop } from '../components/desktop/useDesktop';
 import { DPage, DDock, DCta, DTitle, DLabel, Hover, PAGE_X, PAGE_Y } from '../components/desktop/kit';
@@ -36,8 +27,6 @@ const POSITION_FILTERS = [
   { id: 'TODOS', label: 'Todos' }, { id: 'PG', label: 'PG' }, { id: 'SG', label: 'SG' },
   { id: 'SF', label: 'SF' }, { id: 'PF', label: 'PF' }, { id: 'C', label: 'C' },
 ];
-const NBA_FALLBACK = 'https://a.espncdn.com/i/teamlogos/nba/500/nba.png';
-
 interface TradeCenterProps {
   teams: Team[];
   players: { [key: string]: Player };
@@ -1024,45 +1013,5 @@ const OffersInbox: React.FC<{
     </View>
   );
 };
-
-const OfferSide: React.FC<{
-  label: string;
-  color: string;
-  list: Player[];
-  onSelect: (p: Player) => void;
-  extra?: number;
-}> = ({ label, color, list, onSelect, extra }) => (
-  <View style={{ gap: 6 }}>
-    <MonoLabel size={8.5} color={color}>{label}</MonoLabel>
-    <View className="flex-row flex-wrap" style={{ gap: 6 }}>
-      {list.map((p) => (
-        <Pressable accessibilityRole="button"
-          key={p.id}
-          onPress={() => onSelect(p)}
-          className="flex-row items-center active:opacity-70"
-          style={{
-            gap: 6, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 9,
-            backgroundColor: COLORS.panel, borderWidth: 1, borderColor: COLORS.line,
-          }}
-        >
-          <Text className="font-bold text-fg" style={{ fontSize: 11 }} numberOfLines={1}>{p.name}</Text>
-          <Stat size={10} color={attributeColor(p.ovr)}>{p.ovr}</Stat>
-        </Pressable>
-      ))}
-      {extra ? (
-        <View
-          style={{
-            paddingHorizontal: 8, paddingVertical: 5, borderRadius: 9,
-            backgroundColor: COLORS.panel, borderWidth: 1, borderColor: COLORS.line,
-          }}
-        >
-          <MonoLabel size={9.5} color={COLORS.warn} style={{ letterSpacing: 0 }}>
-            +{extra} {extra === 1 ? 'pick' : 'picks'}
-          </MonoLabel>
-        </View>
-      ) : null}
-    </View>
-  </View>
-);
 
 export default TradeCenter;

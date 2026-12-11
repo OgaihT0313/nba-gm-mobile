@@ -1,4 +1,4 @@
-// The moments of a game you play (PLANO-CARREIRA.md, fase 2): the possessions
+// The moments of a game you play (docs/PLANO-CARREIRA.md, fase 2): the possessions
 // where the ball -- or the decision -- is yours. The rest of the game is the
 // watched game as the GM sees it; these few stop the clock and ask.
 //
