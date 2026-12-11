@@ -27,8 +27,8 @@ import { startOffseason, finishDraft, startSeason } from './services/offseasonSe
 import { hireStaff, fireStaff, extendStaff } from './services/staffService';
 import { createSeason, crownChampion } from './services/seasonLifecycle';
 import {
-  draftPick, autoDraftPick, scoutDraftProspect, signFreeAgent, waiveRefusal, waivePlayer,
-  executeTrade, offerRefusal, acceptTradeOffer, rejectTradeOffer, toggleTradeBlock, toggleWatch,
+  draftPick, autoDraftPick, scoutDraftProspect, signRefusal, signFreeAgent, waiveRefusal, waivePlayer,
+  tradeRefusal, executeTrade, offerRefusal, acceptTradeOffer, rejectTradeOffer, toggleTradeBlock, toggleWatch,
   setStarter, autoLineup, setRotationSize, toggleLoadManagement, setTrainingFocus, promiseMinutes,
   retireJersey, fireUserCoach, hireUserCoach,
 } from './services/seasonActions';
@@ -529,9 +529,17 @@ export default function App() {
     navigateTo('free-agency');
   };
 
+  // Every move below is checked on the state on screen BEFORE the undo is
+  // offered and the phone buzzes: both used to fire for a move the rules then
+  // refused, leaving "Desfazer" for something that never happened.
   const handleSignFreeAgent = (playerId: string) => {
-    const name = season?.players[playerId]?.name;
-    if (name) rememberUndo(`Contratação de ${name}`);
+    if (!season) return;
+    const refusal = signRefusal(season, playerId);
+    if (refusal) {
+      addNotification(refusal, 'error');
+      return;
+    }
+    rememberUndo(`Contratação de ${season.players[playerId].name}`);
     setSeason((prev) => (prev ? signFreeAgent(prev, playerId) : prev));
   };
 
@@ -550,10 +558,16 @@ export default function App() {
     partnerPickIds: string[] = [],
     protections: { [pickId: string]: number } = {},
   ) => {
-    const partnerName = season?.teams.find((t) => t.id === partnerTeamId)?.name;
-    if (partnerName) rememberUndo(`Troca com o ${partnerName}`);
+    if (!season) return;
+    const trade = { partnerTeamId, userAssets, partnerAssets, userPickIds, partnerPickIds, protections };
+    const refusal = tradeRefusal(season, trade);
+    if (refusal) {
+      addNotification(`A troca não pôde ser feita: ${refusal}`, 'error');
+      return;
+    }
+    rememberUndo(`Troca com o ${season.teams.find((t) => t.id === partnerTeamId)!.name}`);
     buzzSuccess();
-    setSeason((prev) => (prev ? executeTrade(prev, { partnerTeamId, userAssets, partnerAssets, userPickIds, partnerPickIds, protections }) : prev));
+    setSeason((prev) => (prev ? executeTrade(prev, trade) : prev));
   };
 
   // Accept a CPU offer. The rules are checked on the state on screen first, so

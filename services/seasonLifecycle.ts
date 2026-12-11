@@ -19,8 +19,7 @@ import { buildSeasonRecord } from './historyService';
 import { cupInYear, eraEndYearOf, seasonGamesFor } from '../src/eraYear';
 import { teamNameFor } from '../src/eraIdentity';
 
-/** How many events the feed keeps. */
-export const EVENT_FEED_LIMIT = 60;
+import { EVENT_FEED_LIMIT } from './eventFeed';
 
 /**
  * A new save's first season: the live league, or an era's real season when

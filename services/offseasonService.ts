@@ -26,6 +26,7 @@ import { rivalriesAfterSeason } from './rivalryService';
 import { settleMinutesPromise, applyPromiseMorale, PROMISE_DEV_BONUS } from './developmentService';
 import { withWatchNews } from './watchListService';
 import { applyRelocations, expansionTeams, realStayers, realDepartures, realArrivals } from './eraHistoryService';
+import { EVENT_FEED_LIMIT } from './eventFeed';
 
 // The season screen's feed shows only the user's own team, so before each
 // category is cut to its share of the buffer, his events move to the front --
@@ -311,7 +312,7 @@ const startOffseasonCore = (prev: SeasonState, opts: OffseasonOptions = {}): Sea
       ...staffing.events.slice(0, 4),
       ...mineFirst(progressionEvents, prev.userTeamId).slice(0, 8),
       ...prev.events,
-    ].slice(0, 60),
+    ].slice(0, EVENT_FEED_LIMIT),
     playoff: null,
     awards: null,
     eraChainIndex: nextEraChainIndex,
@@ -355,7 +356,7 @@ const finishDraftCore = (prev: SeasonState): SeasonState => {
     // 60-slot buffer and wipes every earlier offseason headline out of
     // the save. Capped, the buffer keeps a mix instead of one stage's
     // worth of routine signings.
-    events: [...mineFirst(cpuFa.events, prev.userTeamId).slice(0, 15), ...prev.events].slice(0, 60),
+    events: [...mineFirst(cpuFa.events, prev.userTeamId).slice(0, 15), ...prev.events].slice(0, EVENT_FEED_LIMIT),
     draft: undefined,
     };
 };
@@ -373,7 +374,7 @@ const startSeasonCore = (prev: SeasonState): SeasonState => {
     if (released[id].birdTeamId === prev.userTeamId) released[id] = { ...released[id], birdTeamId: undefined };
   }
   const lastCall = runCpuFreeAgency(prev.teams, released, prev.userTeamId);
-  prev = { ...prev, teams: lastCall.teams, players: lastCall.players, events: [...mineFirst(lastCall.events, prev.userTeamId).slice(0, 6), ...prev.events].slice(0, 60) };
+  prev = { ...prev, teams: lastCall.teams, players: lastCall.players, events: [...mineFirst(lastCall.events, prev.userTeamId).slice(0, 6), ...prev.events].slice(0, EVENT_FEED_LIMIT) };
   // Hiring closes: any staff role the user left open goes to an interim.
   const staffed = uTeam0 ? fillUserVacancies(prev.teams.find((t) => t.id === prev.userTeamId)!) : null;
   if (staffed && staffed.filled.length) {
@@ -383,7 +384,7 @@ const startSeasonCore = (prev: SeasonState): SeasonState => {
       events: [{
         message: `🧢 Cargos vagos na abertura da temporada (${staffed.filled.map((r) => ROLE_LABEL[r].toLowerCase()).join(', ')}): interinos nota 2 assumem até a offseason.`,
         type: 'info' as const, teamIds: [prev.userTeamId],
-      }, ...prev.events].slice(0, 60),
+      }, ...prev.events].slice(0, EVENT_FEED_LIMIT),
     };
   }
   const uTeam = prev.teams.find((t) => t.id === prev.userTeamId);

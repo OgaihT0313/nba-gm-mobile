@@ -5,6 +5,7 @@
 // filter), and during the season it is a toast too (seasonRunner).
 
 import type { Event, Player, SeasonState } from '../types';
+import { EVENT_FEED_LIMIT } from './eventFeed';
 
 /** An absence this long is news (rollInjury's "estiramento" tier and up). */
 const INJURY_NEWS_GAMES = 6;
@@ -54,7 +55,7 @@ export function watchNews(before: SeasonState, after: SeasonState): Event[] {
 /** `after` with the watch-list news since `before` at the top of its feed. */
 export const withWatchNews = (before: SeasonState, after: SeasonState): SeasonState => {
   const news = watchNews(before, after);
-  return news.length ? { ...after, events: [...news, ...after.events].slice(0, 60) } : after;
+  return news.length ? { ...after, events: [...news, ...after.events].slice(0, EVENT_FEED_LIMIT) } : after;
 };
 
 /** Watched players a team could sign right now (no team, not retired, not a prospect). */

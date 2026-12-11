@@ -2,6 +2,7 @@
 // (--experimental-strip-types) in a harness — see the pattern note in
 // careerService.ts / draftService.ts.
 import type { Team, StaffMember, StaffRole, StaffTrait, Event, SeasonState, WatchPlay } from '../types';
+import { EVENT_FEED_LIMIT } from './eventFeed';
 
 // The staff beyond the head coach (docs/PLANO-STAFF.md). One rule keeps the league
 // calibrated: every role touches ONE system, and its effect is measured
@@ -345,7 +346,7 @@ export const extendStaff = (season: SeasonState, role: StaffRole): SeasonState =
         events: [{
             message: `🧢 ${m.name} renovou como ${ROLE_LABEL[role].toLowerCase()}: mais ${terms.years} anos a ${fmtMoney(terms.salary)} por ano, a partir da próxima temporada.`,
             type: 'info' as const, teamIds: [team.id],
-        }, ...season.events].slice(0, 60),
+        }, ...season.events].slice(0, EVENT_FEED_LIMIT),
     };
 };
 
@@ -569,7 +570,7 @@ export const hireStaff = (season: SeasonState, member: StaffMember): SeasonState
         ...season,
         teams: season.teams.map((t) => (t.id === team.id ? updated : t)),
         staffMarket: season.staffMarket ? { ...season.staffMarket, [role]: market } : season.staffMarket,
-        events: [{ message: `🧢 ${member.name} é o novo ${ROLE_LABEL[role].toLowerCase()} do ${team.name}.${replacedNote}`, type: 'info' as const, teamIds: [team.id] }, ...season.events].slice(0, 60),
+        events: [{ message: `🧢 ${member.name} é o novo ${ROLE_LABEL[role].toLowerCase()} do ${team.name}.${replacedNote}`, type: 'info' as const, teamIds: [team.id] }, ...season.events].slice(0, EVENT_FEED_LIMIT),
     };
 };
 
@@ -585,7 +586,7 @@ export const fireStaff = (season: SeasonState, role: StaffRole): SeasonState => 
     return {
         ...season,
         teams: season.teams.map((t) => (t.id === team.id ? updated : t)),
-        events: [{ message: `🧢 ${m.name} foi demitido (${ROLE_LABEL[role].toLowerCase()}). O salário restante segue no orçamento.`, type: 'info' as const, teamIds: [team.id] }, ...season.events].slice(0, 60),
+        events: [{ message: `🧢 ${m.name} foi demitido (${ROLE_LABEL[role].toLowerCase()}). O salário restante segue no orçamento.`, type: 'info' as const, teamIds: [team.id] }, ...season.events].slice(0, EVENT_FEED_LIMIT),
     };
 };
 

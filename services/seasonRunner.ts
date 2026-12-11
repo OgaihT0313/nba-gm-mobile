@@ -1,14 +1,15 @@
 // Pure, React-free season simulation runner.
 //
 // This is the heavy per-day simulation logic that used to live inline in
-// App.tsx's `simulateDay`. Extracting it here (with NO React / DOM access) lets
-// the exact same code run inside a Web Worker (see `workers/simWorker.ts`) so a
-// multi-game simulation no longer blocks the UI thread. Anything that used to
-// call `addNotification` / `setView` now returns a serializable **effect** that
-// the main thread replays after applying the new state.
+// App.tsx's `simulateDay`. Extracted here with NO React / DOM access, the same
+// code runs in the app, in Minha Carreira (services/career) and headless in
+// the checks (scripts/). There is no Web Worker: the app runs it on the JS
+// thread, a day per timer tick. Anything that used to call `addNotification` /
+// `setView` returns a serializable **effect** instead, which App replays after
+// applying the new state.
 //
 // Keep this file free of any import that touches `window`/`document`/React —
-// it must be safe to import in a worker context.
+// the checks run it in Node.
 
 import { Team, Player, SeasonState } from '../types';
 import { simulationEngine, DEFAULT_ROTATION_SIZE } from './simulationService';
@@ -21,6 +22,7 @@ import { playoffFormatOf } from '../src/eraYear';
 import { watchNews } from './watchListService';
 import { trackMoves, applyRevengeNights, markRevengeFaced, settleUserGame, isRival } from './rivalryService';
 import { milestonesCrossed, MILESTONE_MORALE } from './milestoneService';
+import { EVENT_FEED_LIMIT } from './eventFeed';
 
 // Calendar checkpoints (moved out of App.tsx so the runner is self-contained).
 // Roughly where the real All-Star break falls on the 82-game calendar, a few
@@ -306,7 +308,7 @@ export function simulateOneDay(season: SeasonState, pinnedResult?: PinnedGameRes
         teams: teamsAfterEvents,
         players: newPlayers,
         schedule: newSchedule,
-        events: newEvents.slice(0, 50),
+        events: newEvents.slice(0, EVENT_FEED_LIMIT),
         status: nextStatus,
         playoff: nextPlayoff,
         allStar: nextAllStar,
@@ -347,7 +349,7 @@ export function simulateOneDay(season: SeasonState, pinnedResult?: PinnedGameRes
     // keeping an eye on reaches his feed and his screen.
     const watched = watchNews(season, nextSeason);
     if (watched.length) {
-        nextSeason.events = [...watched, ...nextSeason.events].slice(0, 50);
+        nextSeason.events = [...watched, ...nextSeason.events].slice(0, EVENT_FEED_LIMIT);
         watched.forEach(e => notify(e.message, 'info'));
     }
 

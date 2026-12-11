@@ -21,7 +21,7 @@ import type { SeasonState } from '../types';
 import { ROTATION_MAX, ROTATION_MIN } from '../services/simulationService';
 import { MIN_ROSTER_SIZE } from '../services/tradeService';
 import {
-  executeTrade, acceptTradeOffer, offerRefusal, waivePlayer, waiveRefusal, setStarter, autoLineup,
+  executeTrade, tradeRefusal, acceptTradeOffer, offerRefusal, signFreeAgent, signRefusal, waivePlayer, waiveRefusal, setStarter, autoLineup,
   setRotationSize, toggleTradeBlock, toggleWatch, toggleLoadManagement, rejectTradeOffer,
 } from '../services/seasonActions';
 
@@ -39,13 +39,17 @@ const partnerId = base.teams.find((t) => t.id !== base.userTeamId)!.id;
 
 console.log('Troca proposta pelo usuario');
 {
-  const mine = user(base).roster[user(base).roster.length - 1];
-  const theirs = team(base, partnerId).roster[0];
   const myPick = picksOf(user(base))[0];
-  const after = executeTrade(base, {
+  // The first one-for-one (plus the user's pick) the salary rules allow.
+  const tradeOf = (mine: string, theirs: string) => ({
     partnerTeamId: partnerId, userAssets: [mine], partnerAssets: [theirs],
     userPickIds: [myPick.id], protections: { [myPick.id]: 10 },
   });
+  const legal = user(base).roster.flatMap((m) => team(base, partnerId).roster.map((t) => [m, t] as const))
+    .find(([m, t]) => !tradeRefusal(base, tradeOf(m, t)));
+  check('existe uma troca legal de 1 por 1 para testar', !!legal);
+  const [mine, theirs] = legal ?? [user(base).roster[0], team(base, partnerId).roster[0]];
+  const after = executeTrade(base, tradeOf(mine, theirs));
   check('o jogador pedido chega ao usuario', user(after).roster.includes(theirs) && !team(after, partnerId).roster.includes(theirs));
   check('o jogador enviado vai ao parceiro', team(after, partnerId).roster.includes(mine) && !user(after).roster.includes(mine));
   check('os elencos seguem do melhor para o pior', bestFirst(after, user(after).roster) && bestFirst(after, team(after, partnerId).roster));
@@ -54,6 +58,16 @@ console.log('Troca proposta pelo usuario');
   const ghost = executeTrade(base, { partnerTeamId: partnerId, userAssets: [], partnerAssets: [], partnerPickIds: ['nao-existe'] });
   check('uma escolha que o parceiro nao tem nao muda de dono', picksOf(user(ghost)).length === picksOf(user(base)).length);
   check('parceiro inexistente devolve a temporada intacta', executeTrade(base, { partnerTeamId: 'xxx', userAssets: [mine], partnerAssets: [] }) === base);
+  // The player the user was sending is cut before the trade goes through.
+  const gone = waivePlayer(base, mine);
+  check('jogador que ja saiu recusa a troca', !!tradeRefusal(gone, tradeOf(mine, theirs)) && executeTrade(gone, tradeOf(mine, theirs)) === gone);
+}
+
+console.log('Contratacao');
+{
+  const rostered = team(base, partnerId).roster[0];
+  check('jogador com time nao pode ser contratado', !!signRefusal(base, rostered) && signFreeAgent(base, rostered) === base);
+  check('jogador inexistente e recusado', !!signRefusal(base, 'nao-existe') && signFreeAgent(base, 'nao-existe') === base);
 }
 
 console.log('Proposta da CPU');
@@ -78,6 +92,17 @@ console.log('Proposta da CPU');
   check('uma proposta velha nao executa', !team(accepted, partnerId).roster.includes(mine) && user(accepted).roster.includes(theirs) === false);
   check('e sai da lista', (accepted.tradeOffers ?? []).length === 0);
   check('recusar tira a proposta', (rejectTradeOffer(withOffer, 'o1').tradeOffers ?? []).length === 0);
+  // A pick the CPU threw in, traded away before the user accepts: accepting
+  // used to go through without it, silently.
+  const cpuPick = picksOf(team(base, partnerId))[0];
+  const withPick: SeasonState = { ...withOffer, tradeOffers: [{ ...withOffer.tradeOffers![0], offerPickIds: [cpuPick.id] }] };
+  const pickGone: SeasonState = {
+    ...withPick,
+    teams: withPick.teams.map((t) => (t.id === partnerId ? { ...t, picks: picksOf(t).filter((p) => p.id !== cpuPick.id) } : t)),
+  };
+  check('escolha que a CPU ja nao tem recusa a proposta', !!offerRefusal(pickGone, 'o1'));
+  const noPick = acceptTradeOffer(pickGone, 'o1');
+  check('e a troca nao acontece sem ela', !user(noPick).roster.includes(theirs) && (noPick.tradeOffers ?? []).length === 0);
 }
 
 console.log('Dispensa');

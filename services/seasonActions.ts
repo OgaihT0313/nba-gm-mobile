@@ -14,7 +14,7 @@ import { MIN_ROSTER_SIZE, evaluateTradeLegality } from './tradeService';
 import { makeUserPick, scoutProspect, consensusValue } from './draftService';
 import { signFreeAgentLegality, evaluateSigningInterest, signPlayer, askingSalary } from './freeAgencyService';
 import { fireCoach, hireCoach } from './coachService';
-import { EVENT_FEED_LIMIT } from './seasonLifecycle';
+import { EVENT_FEED_LIMIT } from './eventFeed';
 
 type PlayerMap = { [id: string]: Player };
 
@@ -62,14 +62,23 @@ export const scoutDraftProspect = (season: SeasonState, playerId: string): Seaso
 /* Free agency, cuts                                                    */
 /* ------------------------------------------------------------------ */
 
-export const signFreeAgent = (season: SeasonState, playerId: string): SeasonState => {
+/** Why a signing is refused, or null when it can go through. */
+export const signRefusal = (season: SeasonState, playerId: string): string | null => {
   const player = season.players[playerId];
   const team = userTeamOf(season);
-  if (!player || !team) return season;
-  if (!signFreeAgentLegality(team, player, season.players).legal) return season;
+  if (!player || !team || season.teams.some((t) => t.roster.includes(playerId))) return 'Esse jogador não está mais no mercado.';
+  const legality = signFreeAgentLegality(team, player, season.players);
+  if (!legality.legal) return legality.reason ?? 'Contratação fora das regras.';
   // Players have agency -- a star won't ride the bench on a rebuild.
-  if (!evaluateSigningInterest(player, team, season.teams, season.players).willing) return season;
-  const signed = signPlayer(team, player, season.players);
+  const interest = evaluateSigningInterest(player, team, season.teams, season.players);
+  if (!interest.willing) return interest.reason ?? `${player.name} não quer assinar com o seu time.`;
+  return null;
+};
+
+export const signFreeAgent = (season: SeasonState, playerId: string): SeasonState => {
+  if (signRefusal(season, playerId)) return season;
+  const team = userTeamOf(season)!;
+  const signed = signPlayer(team, season.players[playerId], season.players);
   return {
     ...withUserTeam(season, () => signed.team),
     players: { ...season.players, [playerId]: signed.player },
@@ -131,12 +140,32 @@ export interface UserTrade {
   protections?: { [pickId: string]: number };
 }
 
-/** A trade the user proposed and the partner accepted (Trade Center checked it). */
+/**
+ * Why a trade the partner accepted can no longer go through, or null when it
+ * can: every player still on the side that sends him, every pick still held,
+ * and the league rules on the rosters as they are now.
+ */
+export const tradeRefusal = (season: SeasonState, trade: UserTrade): string | null => {
+  const { partnerTeamId, userAssets, partnerAssets, userPickIds = [], partnerPickIds = [] } = trade;
+  const user = userTeamOf(season);
+  const partner = season.teams.find((t) => t.id === partnerTeamId);
+  if (!user || !partner) return 'Esse time não está na liga.';
+  if (!userAssets.every((id) => user.roster.includes(id)) || !partnerAssets.every((id) => partner.roster.includes(id))) {
+    return 'Um dos jogadores da troca já não está no elenco.';
+  }
+  const holds = (team: typeof user, ids: string[]) => ids.every((id) => picksOf(team).some((p) => p.id === id));
+  if (!holds(user, userPickIds) || !holds(partner, partnerPickIds)) return 'Uma das escolhas de draft da troca já mudou de dono.';
+  const legality = evaluateTradeLegality(
+    user, userAssets, partner, partnerAssets, season.players, season.gamesPlayed, userPickIds.length, partnerPickIds.length);
+  return legality.legal ? null : legality.reason ?? 'Troca fora das regras.';
+};
+
+/** A trade the user proposed and the partner accepted (Trade Center checked it; tradeRefusal checks it again). */
 export const executeTrade = (season: SeasonState, trade: UserTrade): SeasonState => {
   const { partnerTeamId, userAssets, partnerAssets, userPickIds = [], partnerPickIds = [], protections = {} } = trade;
-  const sender = userTeamOf(season);
-  const partner = season.teams.find((t) => t.id === partnerTeamId);
-  if (!sender || !partner) return season;
+  if (tradeRefusal(season, trade)) return season;
+  const sender = userTeamOf(season)!;
+  const partner = season.teams.find((t) => t.id === partnerTeamId)!;
   const order = sortByOvr(season.players);
   // A team can only send picks it holds, so both lists are filtered against
   // the actual inventories rather than trusted from the caller.
@@ -164,35 +193,39 @@ export const executeTrade = (season: SeasonState, trade: UserTrade): SeasonState
 /**
  * Whether a CPU offer can still go through, checked on the current rosters:
  * a signing or a cut since the call came in can make the same deal illegal (a
- * 2-for-1 onto an 18-man roster, a payroll now over the cap). Null when it can.
+ * 2-for-1 onto an 18-man roster, a payroll now over the cap), and a player or
+ * a pick in it may have moved since. Null when it can.
  */
 export const offerRefusal = (season: SeasonState, offerId: string): { teamName: string; reason: string } | null => {
   const offer = season.tradeOffers?.find((o) => o.id === offerId);
-  const cpu = offer && season.teams.find((t) => t.id === offer.fromTeamId);
+  if (!offer) return { teamName: 'time', reason: 'a proposta já expirou.' };
+  const cpu = season.teams.find((t) => t.id === offer.fromTeamId);
   const user = userTeamOf(season);
-  if (!offer || !cpu || !user) return null;
+  if (!cpu || !user) return { teamName: 'time', reason: 'esse time não está na liga.' };
+  if (!offer.requestIds.every((id) => user.roster.includes(id)) || !offer.offerIds.every((id) => cpu.roster.includes(id))) {
+    return { teamName: cpu.name, reason: 'um dos jogadores da troca já não está no elenco.' };
+  }
+  // Accepting used to go through without the pick, silently, when the CPU had
+  // traded it away since: the user got less than the offer said.
+  if (!(offer.offerPickIds ?? []).every((id) => picksOf(cpu).some((p) => p.id === id))) {
+    return { teamName: cpu.name, reason: `o ${cpu.name} já não tem uma das escolhas de draft oferecidas.` };
+  }
   const legality = evaluateTradeLegality(
     cpu, offer.offerIds, user, offer.requestIds, season.players, season.gamesPlayed, offer.offerPickIds?.length ?? 0, 0);
   return legality.legal ? null : { teamName: cpu.name, reason: legality.reason ?? '' };
 };
 
-/** Accept a CPU offer. Re-validates against the CURRENT rosters (the offer may be stale) and drops the offer either way. */
+/** Accept a CPU offer. Re-validated on the CURRENT rosters (offerRefusal: the offer may be stale); dropped either way. */
 export const acceptTradeOffer = (season: SeasonState, offerId: string): SeasonState => {
   const offer = season.tradeOffers?.find((o) => o.id === offerId);
   if (!offer) return season;
-  const cpu = season.teams.find((t) => t.id === offer.fromTeamId);
-  const user = userTeamOf(season);
   const remainingOffers = (season.tradeOffers || []).filter((o) => o.id !== offerId);
-  if (!cpu || !user) return { ...season, tradeOffers: remainingOffers };
-
-  const stillValid =
-    offer.requestIds.every((id) => user.roster.includes(id)) &&
-    offer.offerIds.every((id) => cpu.roster.includes(id));
-  if (!stillValid) return { ...season, tradeOffers: remainingOffers };
+  if (offerRefusal(season, offerId)) return { ...season, tradeOffers: remainingOffers };
+  const cpu = season.teams.find((t) => t.id === offer.fromTeamId)!;
+  const user = userTeamOf(season)!;
 
   const order = sortByOvr(season.players);
-  // Picks the CPU threw in move with the players. Filtered against what the
-  // CPU actually still holds, since the offer may have gone stale.
+  // Picks the CPU threw in move with the players, every one still held (offerRefusal).
   const offeredPickIds = offer.offerPickIds ?? [];
   const incomingPicks = picksOf(cpu).filter((p) => offeredPickIds.includes(p.id));
   return {
