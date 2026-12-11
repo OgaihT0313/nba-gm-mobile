@@ -15,4 +15,7 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
   return (defaultResolve ?? context.resolveRequest)(context, moduleName, platform);
 };
 
+// 3D models (PLANO-3D-V2): .glb files are assets, read as bytes at runtime.
+if (!config.resolver.assetExts.includes('glb')) config.resolver.assetExts.push('glb');
+
 module.exports = withNativeWind(config, { input: './global.css' });

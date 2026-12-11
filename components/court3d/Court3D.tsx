@@ -10,6 +10,7 @@ import { buildArenaEnvMap } from './arenaEnv';
 import { onPacedFrame } from './framePacer';
 import { createRig, dribblePhase, type Rig, type RigPlayer } from './PlayerRig';
 import { loadPainterFont, painterReady } from './painter';
+import SkinnedSpike, { SPIKE_ENABLED, SpikeOverlay } from './SkinnedSpike';
 import { defaultQuality3D, QUALITY_PROFILES, type Quality3D, type QualityProfile } from './quality';
 import { buildApronDecal, buildCenterDecal } from './richTextures';
 import { buildBallTexture, buildFloorPbrMaps, buildFloorTexture, buildShadowTexture, hexToRgb, FLOOR_L, FLOOR_W } from './textures';
@@ -902,6 +903,7 @@ export default function Court3D({
             <fog attach="fog" args={['#06080f', 175, 540]} />
             <CameraRig stateRef={camState} preset={preset} courtRef={courtRef} insets={scaledInsets} />
             {__DEV__ ? <RenderProbe /> : null}
+            {SPIKE_ENABLED ? <SkinnedSpike pbr={profile.pbr} /> : null}
             <Scene
               home={home} away={away} courtRef={courtRef} visual={visual} homeLabel={homeLabel} bodies={bodies}
               scoreboard={scoreboard} banners={banners} homeNickname={homeNickname} homeCity={homeCity} crowd={crowd} soundRef={soundRef}
@@ -911,6 +913,7 @@ export default function Court3D({
           </Canvas>
         </View>
       ) : null}
+      {SPIKE_ENABLED ? <SpikeOverlay top={(insets?.top ?? 0) + 6} /> : null}
     </View>
   );
 }
