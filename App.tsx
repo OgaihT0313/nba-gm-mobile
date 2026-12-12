@@ -826,6 +826,7 @@ export default function App() {
           onWatchGame={startWatchGame}
           onGoToPhase={(v) => navigateTo(v)}
           onHome={() => setView('home')}
+          onOpenStandings={() => navigateTo('standings')}
           onOpen={(target) => {
             if (target.view === 'my-team') setMyTeamTab(target.tab);
             navigateTo(target.view === 'scout' ? 'search' : target.view);

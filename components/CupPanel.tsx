@@ -3,7 +3,7 @@ import { View, Text } from 'react-native';
 import { CupState, Team } from '../types';
 import { getTeamNickname } from '../constants';
 import { Panel, MonoLabel, Well, Stat } from './ui/kit';
-import { COLORS, INK } from '../src/theme/tokens';
+import { COLORS, INK, FONT } from '../src/theme/tokens';
 
 // NBA Cup, on the redesign's surface. Gold is reserved for trophies in this
 // system, so the champion line is the one thing here allowed to use it.
@@ -17,7 +17,7 @@ const CupPanel: React.FC<CupPanelProps> = ({ cup, teams }) => {
   const name = (id?: string | null) => getTeamNickname(team(id)) || '—';
 
   return (
-    <Panel padding={14}>
+    <Panel padding={16}>
       <MonoLabel size={9} style={{ marginBottom: 10 }}>Copa NBA</MonoLabel>
 
       {cup?.championId ? (
@@ -39,7 +39,7 @@ const CupPanel: React.FC<CupPanelProps> = ({ cup, teams }) => {
               <MonoLabel size={8.5} color={INK.meta}>{groupId}</MonoLabel>
               <View style={{ marginTop: 4, gap: 1 }}>
                 {teamIds.map((id) => (
-                  <Text key={id} style={{ fontSize: 11, color: COLORS.textSoft }} numberOfLines={1}>
+                  <Text key={id} style={{ fontFamily: FONT.cond600, fontSize: 14, lineHeight: 18, color: COLORS.textSoft }} numberOfLines={1}>
                     {name(id)}
                   </Text>
                 ))}
@@ -48,7 +48,7 @@ const CupPanel: React.FC<CupPanelProps> = ({ cup, teams }) => {
           ))}
         </View>
       ) : (
-        <Text style={{ fontSize: 11.5, color: INK.body }}>Aguardando sorteio dos grupos.</Text>
+        <Text style={{ fontFamily: FONT.body500, fontSize: 13, color: INK.body }}>Aguardando sorteio dos grupos.</Text>
       )}
     </Panel>
   );

@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 
 import { SeasonState, Team } from '../types';
-import { getTeamNickname, getTeamCity, conferenceLabel, getTeamAccent } from '../constants';
+import { getTeamNickname, getTeamCity, conferenceLabel, getTeamAccent, tricodeOf } from '../constants';
 import { MANDATE_META, ZONE_META, confidenceZone } from '../services/ownerService';
 import { PROMISE_LABEL, PROMISE_KEPT, PROMISE_BROKEN } from '../services/pressService';
 import { headlines } from '../services/headlineService';
@@ -12,12 +12,12 @@ import { sortStandings, seasonDays, teamGamesPlayed, seasonGamesOf } from '../se
 import SeasonSummaryCard from '../components/SeasonSummaryCard';
 import { nextStop } from '../services/seasonRunner';
 import { attentionItems, type AttentionTarget } from '../services/attentionService';
-import { COLORS, RADIUS, FONT, withAlpha, visibleTeamColor, colorDistance } from '../src/theme/tokens';
+import { COLORS, RADIUS, FONT, LAYOUT, SPACE, TYPE, withAlpha, visibleTeamColor, colorDistance } from '../src/theme/tokens';
 import { PROMISE_MPG } from '../services/developmentService';
 import Screen, { Body } from '../components/ui/Screen';
 import {
-  Panel, MonoLabel, Eyebrow, HeroTitle, Stat, Meter, CtaButton, GhostButton, SectionLabel,
-  TeamBadge, Tag, Name, BodyText, Dock,
+  Panel, MonoLabel, HeroTitle, Stat, Meter, CtaButton, GhostButton, SectionLabel,
+  TeamBadge, Tag, Name, BodyText, Dock, ContextBar, SplitCta,
 } from '../components/ui/kit';
 import { currentEra } from '../data/eras';
 import { seasonStartYearOf, hasCup } from '../src/eraYear';
@@ -44,6 +44,8 @@ interface SimulationScreenProps {
   onOpen?: (target: AttentionTarget) => void;
   /** Mobile quick link back to Home (save slots, theme toggle, Minha Carreira). */
   onHome?: () => void;
+  /** Opens the full standings (Liga). */
+  onOpenStandings?: () => void;
 }
 
 type PhaseView = 'playoffs' | 'awards' | 'draft' | 'free-agency';
@@ -86,7 +88,7 @@ const surname = (name: string) =>
   name.split(' ').filter((w) => !/^(Jr\.?|Sr\.?|II|III|IV)$/.test(w)).slice(-1)[0] ?? name;
 
 const SimulationScreen: React.FC<SimulationScreenProps> = ({
-  season, isSimulating, onAdvance, onWatchGame, onGoToPhase, onOpen, onHome,
+  season, isSimulating, onAdvance, onWatchGame, onGoToPhase, onOpen, onHome, onOpenStandings,
 }) => {
   const desktop = useDesktop();
   const league = useLeague();
@@ -207,8 +209,8 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
   ) : null;
 
   const attentionPanel = attention.length > 0 ? (
-    <Panel style={{ gap: 2 }}>
-      <SectionLabel>Precisa da sua atenção</SectionLabel>
+    <Panel padding={SPACE.md} bar={attention.some((a) => a.tone === 'bad') ? COLORS.bad : COLORS.warn} style={{ gap: 2 }}>
+      <SectionLabel right={<Text style={{ fontFamily: FONT.cond800, fontSize: 15, color: COLORS.text }}>{attention.length}</Text>}>Precisa da sua atenção</SectionLabel>
       {attention.map((a, i) => {
         const tone = a.tone === 'bad' ? COLORS.bad : a.tone === 'warn' ? COLORS.warn : COLORS.east;
         return (
@@ -219,12 +221,12 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
             onPress={onOpen ? () => onOpen(a.target) : undefined}
             disabled={!onOpen}
             className="active:opacity-75"
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: COLORS.lineSoft }}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: LAYOUT.touch, paddingVertical: SPACE.xs, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: COLORS.lineSoft }}
           >
             <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: tone }} />
             <View style={{ flex: 1, gap: 1 }}>
-              <Name size={14.5}>{a.title}</Name>
-              <BodyText size={12.5}>{a.detail}</BodyText>
+              <Name size={16}>{a.title}</Name>
+              <BodyText size={13}>{a.detail}</BodyText>
             </View>
             {onOpen ? <Text style={{ fontFamily: FONT.cond800, fontSize: 20, color: COLORS.dim }}>›</Text> : null}
           </Pressable>
@@ -371,6 +373,7 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
         <Cols style={{ marginTop: 26 }}>
           <Col>
             {eraPanel}
+            {attentionPanel}
             {opponent && fixture && userTeam ? (
               <Panel padding={20} radius={18} style={{ gap: 16 }}>
                 <View className="flex-row justify-between">
@@ -453,7 +456,6 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
               </Panel>
             </View>
 
-            {attentionPanel}
             {notesPanel}
 
             {front.length > 0 ? (
@@ -505,142 +507,102 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
     );
   }
 
+  // ------------------------------------------------------------------ phone
+  // Layout pass (2026-12), in the order a GM reads it: what needs a decision,
+  // the next game, the owner's target, the calendar, then the context. The
+  // team and the record moved into the fixed bar on top (they used to scroll
+  // away with a 260px scoreboard), and the dock is one row: the main step with
+  // the others behind its "▾".
+  const confName = userTeam?.conference === 'East' ? 'Leste' : 'Oeste';
+  const barMeta = offseason && phase
+    ? phase.eyebrow
+    : `${wins}–${losses}${gp > 0 ? ` · ${confRank}º ${confName}` : ''} · Jogo ${played}/${GAMES_PER_SEASON}`;
+  const recent = results.slice(-5);
+  const upcoming = userTeam
+    ? season.schedule
+      .filter((g) => !g.played && (g.homeTeamId === userTeam.id || g.awayTeamId === userTeam.id))
+      .sort((a, b) => a.day - b.day)
+      .slice(0, 5)
+    : [];
+  const sevenDays = Math.min(days, gp + 7);
+
+  const phoneDock = (
+    <Dock>
+      {/* No sub: the bar on top already names the phase, and the note was cut. */}
+      {over && phase && onGoToPhase ? (
+        <CtaButton label={phase.label} onPress={() => onGoToPhase(phase.view)} />
+      ) : busy ? (
+        <CtaButton label={isSimulating ? 'Simulando…' : 'Temporada encerrada'} onPress={() => {}} disabled />
+      ) : (
+        <SplitCta
+          label="Simular 7 dias"
+          sub={`até o dia ${sevenDays}`}
+          onPress={() => onAdvance(sevenDays)}
+          menuLabel="Outros passos da simulação"
+          options={[
+            { label: '+1 dia', sub: `dia ${gp + 1}`, onPress: () => onAdvance(gp + 1) },
+            ...(stop ? [{ label: stop.label, sub: `dia ${stop.target}`, onPress: () => onAdvance(stop.target) }] : []),
+            { label: 'Simular temporada', sub: `${remaining} ${remaining === 1 ? 'jogo' : 'jogos'}`, onPress: () => onAdvance(days) },
+          ]}
+        />
+      )}
+    </Dock>
+  );
+
   return (
     <Screen
-      heroHeight={260}
-      stickyHeader={
-        <View className="flex-row items-center" style={{ gap: 10 }}>
-          {userTeam ? <TeamBadge teamId={userTeam.id} width={34} height={22} /> : null}
-          <Name size={17}>{getTeamNickname(userTeam)}</Name>
-          <Stat size={15}>{wins}–{losses}</Stat>
-          <View className="flex-1" />
-          <MonoLabel size={9.5} color={COLORS.muted}>Jogo {played}/{GAMES_PER_SEASON}</MonoLabel>
-          <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: zoneColor }} />
-        </View>
-      }
-      footer={
-        <Dock>
-          {over ? null : (
-            <View className="flex-row" style={{ gap: 8 }}>
-              <GhostButton filled label="+1 dia" onPress={() => onAdvance(gp + 1)} disabled={busy} style={{ flex: 1 }} />
-              <GhostButton filled label="+7 dias" onPress={() => onAdvance(Math.min(days, gp + 7))} disabled={busy} style={{ flex: 1 }} />
-              {stop ? <GhostButton filled label={stop.label} onPress={() => onAdvance(stop.target)} disabled={busy} style={{ flex: 1 }} /> : null}
+      header={
+        <ContextBar
+          title={getTeamNickname(userTeam)}
+          meta={barMeta}
+          onBack={onHome}
+          backA11y="Início e saves"
+          lead={userTeam ? <TeamBadge teamId={userTeam.id} width={32} height={22} /> : null}
+          right={
+            <View
+              accessibilityLabel={`Confiança do dono ${season.owner.confidence}%, ${ZONE_META[zone].label}`}
+              className="flex-row items-center"
+              style={{ gap: 6, borderWidth: 1, borderColor: withAlpha(zoneColor, 0.4), paddingHorizontal: 10, height: 30, borderRadius: RADIUS.pill }}
+            >
+              <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: zoneColor }} />
+              <Text style={[TYPE.label, { color: COLORS.muted }]}>Dono</Text>
+              <Text style={{ fontFamily: FONT.cond800, fontSize: 15, color: zoneColor }}>{season.owner.confidence}%</Text>
             </View>
-          )}
-          {over && phase && onGoToPhase ? (
-            <CtaButton label={phase.label} sub={phase.note} onPress={() => onGoToPhase(phase.view)} />
-          ) : (
-            <CtaButton
-              label={isSimulating ? 'Simulando…' : over ? 'Temporada encerrada' : 'Simular temporada'}
-              sub={over ? undefined : `${remaining} ${remaining === 1 ? 'jogo' : 'jogos'}`}
-              onPress={() => onAdvance(days)}
-              disabled={busy}
-            />
-          )}
-        </Dock>
+          }
+        />
       }
+      footer={phoneDock}
     >
-      {/* --------------------------------------------------------- scoreboard */}
-      <View style={{ paddingHorizontal: 20, paddingTop: 4, gap: 16 }}>
-        <View className="flex-row items-center justify-between" style={{ gap: 8 }}>
-          <View className="flex-row items-center" style={{ gap: 10, flex: 1, minWidth: 0 }}>
-            {onHome ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Início e saves"
-                onPress={onHome}
-                hitSlop={8}
-                className="active:opacity-65"
-                style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: RADIUS.pill, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.line }}
-              >
-                <Text style={{ fontFamily: FONT.cond700, fontSize: 11, letterSpacing: 1.1, color: COLORS.muted, textTransform: 'uppercase' }}>‹ Saves</Text>
-              </Pressable>
-            ) : null}
-            <View style={{ flexShrink: 1 }}>
-              <Eyebrow size={12}>{offseason && phase ? phase.eyebrow : `Temporada ${seasonNumber} · ${yearLabel}`}</Eyebrow>
-            </View>
-          </View>
-          <View
-            className="flex-row items-center"
-            style={{ gap: 6, borderWidth: 1, borderColor: withAlpha(zoneColor, 0.35), paddingHorizontal: 10, paddingVertical: 4, borderRadius: RADIUS.pill }}
-          >
-            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: zoneColor }} />
-            <MonoLabel size={10} color={zoneColor}>{ZONE_META[zone].label}</MonoLabel>
-          </View>
-        </View>
-
-        <View className="flex-row items-end" style={{ gap: 14 }}>
-          {userTeam ? <TeamBadge teamId={userTeam.id} width={62} height={62} /> : null}
-          <View className="flex-1" style={{ gap: 3 }}>
-            <HeroTitle size={30} numberOfLines={1} adjustsFontSizeToFit>{getTeamNickname(userTeam)}</HeroTitle>
-            {/* Two lines: beside the big record, "9º no Oeste · 2 derrotas
-                seguidas" doesn't fit one on a phone (cut at "seg..."). */}
-            <BodyText size={13} numberOfLines={2}>
-              {gp > 0
-                ? `${confRank}º no ${userTeam?.conference === 'East' ? 'Leste' : 'Oeste'}`
-                : `${getTeamCity(userTeam)} · ${conferenceLabel(userTeam)}`}
-              {streak !== 0 ? (
-                <Text style={{ fontFamily: FONT.body600, color: streak > 0 ? COLORS.good : COLORS.bad }}>
-                  {' · '}{Math.abs(streak)} {streak > 0 ? (streak === 1 ? 'vitória' : 'vitórias seguidas') : (streak === -1 ? 'derrota' : 'derrotas seguidas')}
-                </Text>
-              ) : null}
-            </BodyText>
-          </View>
-          <Text style={{ fontFamily: FONT.cond800, fontSize: 58, lineHeight: 52, color: COLORS.text, fontVariant: ['tabular-nums'] }}>
-            {wins}–{losses}
-          </Text>
-        </View>
-
-        {/* All 82 games: two rows of 41, green won / red lost / dark to play. */}
-        <View style={{ gap: 7 }}>
-          <View className="flex-row justify-between">
-            <MonoLabel size={9}>Jogo {played} de {GAMES_PER_SEASON}</MonoLabel>
-            <MonoLabel size={9}>{remaining} restantes</MonoLabel>
-          </View>
-          <View style={{ gap: 2 }}>
-            {[0, 1].map((row) => (
-              <View key={row} className="flex-row" style={{ gap: 2 }}>
-                {strip.slice(row * Math.ceil(GAMES_PER_SEASON / 2), (row + 1) * Math.ceil(GAMES_PER_SEASON / 2)).map((r, i) => (
-                  <View
-                    key={i}
-                    style={{ flex: 1, height: 13, borderRadius: 2, backgroundColor: r === 'w' ? COLORS.good : r === 'l' ? COLORS.bad : COLORS.line }}
-                  />
-                ))}
-              </View>
-            ))}
-          </View>
-        </View>
-      </View>
-
-      <Body top={16} gap={14}>
+      <Body top={0}>
         {eraPanel}
+        {attentionPanel}
 
         {/* ------------------------------------------------------- next game */}
         {opponent && fixture && userTeam ? (
-          <Panel padding={16} radius={18} style={{ gap: 12 }}>
+          <Panel padding={SPACE.md} style={{ gap: SPACE.sm }}>
             <View className="flex-row justify-between">
-              <MonoLabel size={9}>Próximo jogo</MonoLabel>
-              <MonoLabel size={9}>Dia {fixture.day} · {atHome ? 'Em casa' : 'Fora'}</MonoLabel>
+              <Text style={[TYPE.label, { color: COLORS.muted }]}>Próximo jogo</Text>
+              <Text style={[TYPE.label, { color: COLORS.muted }]}>Dia {fixture.day} · {atHome ? 'Em casa' : 'Fora'}</Text>
             </View>
             <View className="flex-row items-center justify-between">
               <View className="flex-row items-center" style={{ gap: 10 }}>
                 <TeamBadge teamId={userTeam.id} width={44} height={44} />
-                <Text style={{ fontFamily: FONT.cond700, fontSize: 15, color: COLORS.textSoft }}>{wins}–{losses}</Text>
+                <Text style={{ fontFamily: FONT.cond700, fontSize: 16, color: COLORS.textSoft }}>{wins}–{losses}</Text>
               </View>
-              <Text style={{ fontFamily: FONT.cond800, fontSize: 13, letterSpacing: 2.6, color: COLORS.faint }}>VS</Text>
+              <Text style={[TYPE.label, { letterSpacing: 2.4, color: COLORS.faint }]}>VS</Text>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Ver ${getTeamNickname(opponent)}`}
                 onPress={league?.openTeam ? () => league.openTeam!(opponent.id) : undefined}
                 disabled={!league?.openTeam}
                 className="flex-row items-center active:opacity-70"
-                style={{ gap: 10 }}
+                style={{ gap: 10, minHeight: LAYOUT.touch }}
               >
                 <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={{ fontFamily: FONT.cond700, fontSize: 15, color: COLORS.textSoft }}>
+                  <Text style={{ fontFamily: FONT.cond700, fontSize: 16, color: COLORS.textSoft }}>
                     {opponent.wins ?? 0}–{opponent.losses ?? 0}
                   </Text>
-                  <Text style={{ fontFamily: FONT.cond700, fontSize: 10, letterSpacing: 0.8, color: COLORS.dim, textTransform: 'uppercase' }}>Ver time ›</Text>
+                  <Text style={[TYPE.label, { color: COLORS.dim }]}>Ver time ›</Text>
                 </View>
                 <TeamBadge teamId={opponent.id} width={44} height={44} />
               </Pressable>
@@ -651,13 +613,13 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
                 <View style={{ flex: 1, backgroundColor: oppBar }} />
               </View>
               <View className="flex-row justify-between items-center">
-                <Text style={{ fontFamily: FONT.cond700, fontSize: 14, color: COLORS.text }}>{Math.round(winPct * 100)}%</Text>
-                <MonoLabel size={8.5} color={COLORS.faint}>Chance de vitória</MonoLabel>
-                <Text style={{ fontFamily: FONT.cond700, fontSize: 14, color: COLORS.muted }}>{100 - Math.round(winPct * 100)}%</Text>
+                <Text style={{ fontFamily: FONT.cond700, fontSize: 15, color: COLORS.text }}>{Math.round(winPct * 100)}%</Text>
+                <Text style={[TYPE.label, { color: COLORS.faint }]}>Chance de vitória</Text>
+                <Text style={{ fontFamily: FONT.cond700, fontSize: 15, color: COLORS.muted }}>{100 - Math.round(winPct * 100)}%</Text>
               </View>
             </View>
             {rival || revenge.length ? (
-              <View style={{ gap: 8 }}>
+              <View style={{ gap: SPACE.xs }}>
                 <View className="flex-row flex-wrap" style={{ gap: 6 }}>
                   {rival ? <Tag color={COLORS.west}>Rival · {rivalryReason(rival)}</Tag> : null}
                   {revenge.map((p) => (
@@ -665,7 +627,7 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
                   ))}
                 </View>
                 {rival ? (
-                  <BodyText size={12} color={COLORS.dim}>
+                  <BodyText size={13} color={COLORS.dim}>
                     Vencer o rival dá ânimo (+{RIVAL_WIN_MORALE}) e embalo; perder pesa ({RIVAL_LOSS_MORALE}).
                   </BodyText>
                 ) : null}
@@ -678,26 +640,81 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
         ) : null}
 
         {/* -------------------------------------------------- the owner's bar */}
-        <View className="flex-row" style={{ gap: 8 }}>
-          <Panel padding={13} className="flex-1" style={{ gap: 7 }}>
-            <MonoLabel size={9}>Meta · {season.owner.targetWins} V</MonoLabel>
-            {/* A pace off one or two games ("Ritmo 82" after a 1-0 start) is
-                noise; the mandate reads until there's a real sample. */}
-            <Stat size={22} fit>{played < 5 ? mandate.label : `Ritmo ${Math.round(paceWins)}`}</Stat>
-            <Meter
-              value={played === 0 ? 0 : targetProgress}
-              height={5}
-              color={played === 0 ? COLORS.neutral : targetProgress >= 0.95 ? COLORS.good : targetProgress >= 0.7 ? COLORS.warn : COLORS.bad}
-            />
-          </Panel>
-          <Panel padding={13} className="flex-1" style={{ gap: 7 }}>
-            <MonoLabel size={9}>Confiança do dono</MonoLabel>
-            <Stat size={22}>{season.owner.confidence}%</Stat>
-            <Meter value={season.owner.confidence / 100} height={5} color={zoneColor} />
-          </Panel>
-        </View>
+        {/* Three short columns and a meter. The mandate is a phrase, so it gets
+            two lines of its own instead of a big number cut at "Brigar pelo tít…". */}
+        <Panel padding={SPACE.md} style={{ gap: SPACE.sm }}>
+          <View className="flex-row" style={{ gap: SPACE.sm }}>
+            <View style={{ width: 64 }}>
+              <Text style={[TYPE.label, { color: COLORS.muted }]}>Meta</Text>
+              <Stat size={20}>{season.owner.targetWins} V</Stat>
+            </View>
+            <View style={{ width: 76 }}>
+              <Text style={[TYPE.label, { color: COLORS.muted }]}>Ritmo</Text>
+              {/* A pace off one or two games ("82 V" after a 1-0 start) is noise. */}
+              <Stat size={20} color={played < 5 ? COLORS.dim : COLORS.text}>{played < 5 ? '—' : `${Math.round(paceWins)} V`}</Stat>
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={[TYPE.label, { color: COLORS.muted }]}>Mandato</Text>
+              <Text numberOfLines={2} style={[TYPE.headline, { color: COLORS.text, marginTop: 2 }]}>{mandate.label}</Text>
+            </View>
+          </View>
+          <Meter
+            value={played === 0 ? 0 : targetProgress}
+            height={5}
+            color={played === 0 ? COLORS.neutral : targetProgress >= 0.95 ? COLORS.good : targetProgress >= 0.7 ? COLORS.warn : COLORS.bad}
+          />
+        </Panel>
 
-        {attentionPanel}
+        {/* -------------------------------------------------------- calendar */}
+        {/* The last five and the next five, readable; it replaces the strip of
+            82 slivers that said "you lost some" and nothing about whom. */}
+        {recent.length > 0 || upcoming.length > 0 ? (
+          <Panel padding={SPACE.md} style={{ gap: SPACE.sm }}>
+            <Text style={[TYPE.label, { color: COLORS.muted }]}>Calendário</Text>
+            {recent.length > 0 ? (
+              <View style={{ gap: 6 }}>
+                <Text style={[TYPE.label, { color: COLORS.dim }]}>Últimos</Text>
+                <View className="flex-row" style={{ gap: 6 }}>
+                  {recent.map((r) => (
+                    <View
+                      key={r.day}
+                      accessibilityLabel={`${r.won ? 'Vitória' : 'Derrota'} ${r.home ? 'contra' : 'no'} ${tricodeOf(r.opponentId)}, ${r.pf} a ${r.pa}`}
+                      style={{ flex: 1, minHeight: LAYOUT.touch, borderRadius: RADIUS.tag + 2, backgroundColor: COLORS.surface2, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 3, borderBottomColor: r.won ? COLORS.good : COLORS.bad }}
+                    >
+                      <Text style={{ fontFamily: FONT.cond700, fontSize: 14, color: COLORS.text }}>{r.home ? '' : '@'}{tricodeOf(r.opponentId)}</Text>
+                      <Text style={{ fontFamily: FONT.cond700, fontSize: 12, color: r.won ? COLORS.good : COLORS.bad }}>{r.won ? 'V' : 'D'} {r.pf}-{r.pa}</Text>
+                    </View>
+                  ))}
+                  {Array.from({ length: 5 - recent.length }, (_, i) => <View key={`r${i}`} style={{ flex: 1 }} />)}
+                </View>
+              </View>
+            ) : null}
+            {upcoming.length > 0 ? (
+              <View style={{ gap: 6 }}>
+                <Text style={[TYPE.label, { color: COLORS.dim }]}>Próximos</Text>
+                <View className="flex-row" style={{ gap: 6 }}>
+                  {upcoming.map((g) => {
+                    const home = g.homeTeamId === userTeam!.id;
+                    const opp = home ? g.awayTeamId : g.homeTeamId;
+                    const isRivalGame = isRival(season.rivalries, opp);
+                    return (
+                      <View
+                        key={g.day}
+                        accessibilityLabel={`Dia ${g.day}, ${home ? 'em casa contra' : 'fora contra'} ${tricodeOf(opp)}${isRivalGame ? ', rival' : ''}`}
+                        style={{ flex: 1, minHeight: LAYOUT.touch, borderRadius: RADIUS.tag + 2, borderWidth: 1, borderColor: isRivalGame ? withAlpha(COLORS.west, 0.6) : COLORS.line, alignItems: 'center', justifyContent: 'center' }}
+                      >
+                        <Text style={{ fontFamily: FONT.cond700, fontSize: 14, color: COLORS.text }}>{home ? '' : '@'}{tricodeOf(opp)}</Text>
+                        <Text style={{ fontFamily: FONT.cond600, fontSize: 12, color: COLORS.dim }}>Dia {g.day}</Text>
+                      </View>
+                    );
+                  })}
+                  {Array.from({ length: 5 - upcoming.length }, (_, i) => <View key={`u${i}`} style={{ flex: 1 }} />)}
+                </View>
+              </View>
+            ) : null}
+          </Panel>
+        ) : null}
+
         {notesPanel}
 
         {/* ------------------------------------------------------ headlines */}
@@ -706,13 +723,11 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
             {front.map((h, i) => (
               <View
                 key={h.id}
-                style={{ gap: 2, paddingHorizontal: 14, paddingVertical: 12, borderTopWidth: i ? 1 : 0, borderTopColor: COLORS.lineSoft }}
+                style={{ gap: 2, paddingHorizontal: SPACE.md, paddingVertical: SPACE.sm, borderTopWidth: i ? 1 : 0, borderTopColor: COLORS.lineSoft }}
               >
-                <MonoLabel size={9} color={headlineTone()[h.tone]} numberOfLines={1}>{h.kicker}</MonoLabel>
-                <View>
-                  <Text style={{ fontFamily: FONT.body600, fontSize: 14, lineHeight: 19, color: COLORS.text }}>{h.title}</Text>
-                  {h.sub ? <BodyText size={12} color={COLORS.dim} style={{ marginTop: 1 }}>{h.sub}</BodyText> : null}
-                </View>
+                <Text numberOfLines={1} style={[TYPE.label, { color: headlineTone()[h.tone] }]}>{h.kicker}</Text>
+                <Text style={{ fontFamily: FONT.body600, fontSize: 15, lineHeight: 20, color: COLORS.text }}>{h.title}</Text>
+                {h.sub ? <BodyText size={13} color={COLORS.dim}>{h.sub}</BodyText> : null}
               </View>
             ))}
           </Panel>
@@ -725,9 +740,9 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
 
         {/* ------------------------------------------------ your team's news */}
         {myEvents.length > 0 ? (
-          <Panel>
+          <Panel padding={SPACE.md}>
             <SectionLabel>Seu time</SectionLabel>
-            <View style={{ gap: 9, marginTop: 9 }}>
+            <View style={{ gap: SPACE.xs, marginTop: SPACE.xs }}>
               {myEvents.slice(0, 6).map((e, i) => (
                 <View key={i} className="flex-row" style={{ gap: 9 }}>
                   <View
@@ -736,7 +751,7 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
                       backgroundColor: e.type === 'injury' ? COLORS.warn : e.type === 'trade' ? COLORS.east : COLORS.good,
                     }}
                   />
-                  <BodyText size={12.5} color={COLORS.textSoft} style={{ flex: 1 }}>{e.message}</BodyText>
+                  <BodyText size={13} color={COLORS.textSoft} style={{ flex: 1 }}>{e.message}</BodyText>
                 </View>
               ))}
             </View>
@@ -745,15 +760,21 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
 
         {hasCup(season) ? <CupPanel cup={season.cup} teams={season.teams} /> : null}
 
-        <SectionLabel>Classificação</SectionLabel>
-        <Panel padding={13}>
-          <MonoLabel size={9} color={COLORS.west} style={{ marginBottom: 8 }}>Oeste</MonoLabel>
-          <StandingsTable teams={season.teams} conference="West" schedule={season.schedule} userTeamId={season.userTeamId} limit={8} />
-        </Panel>
-        <Panel padding={13}>
-          <MonoLabel size={9} color={COLORS.east} style={{ marginBottom: 8 }}>Leste</MonoLabel>
-          <StandingsTable teams={season.teams} conference="East" schedule={season.schedule} userTeamId={season.userTeamId} limit={8} />
-        </Panel>
+        {/* ----------------------------------------------------- standings */}
+        {/* Your neighbors only; the whole table is one tap away in Liga. */}
+        {userTeam ? (
+          <Panel padding={SPACE.md}>
+            <View className="flex-row items-center justify-between" style={{ marginBottom: SPACE.xxs }}>
+              <Text style={[TYPE.label, { color: userTeam.conference === 'East' ? COLORS.east : COLORS.west }]}>{confName}</Text>
+              {onOpenStandings ? (
+                <Pressable accessibilityRole="button" accessibilityLabel="Ver a classificação completa" onPress={onOpenStandings} hitSlop={{ top: 10, bottom: 10 }} className="active:opacity-70">
+                  <Text style={[TYPE.label, { color: COLORS.text }]}>Tabela completa ›</Text>
+                </Pressable>
+              ) : null}
+            </View>
+            <StandingsTable teams={season.teams} conference={userTeam.conference} schedule={season.schedule} userTeamId={season.userTeamId} around={2} />
+          </Panel>
+        ) : null}
       </Body>
     </Screen>
   );

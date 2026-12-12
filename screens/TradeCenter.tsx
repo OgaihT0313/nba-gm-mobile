@@ -2,13 +2,14 @@ import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { View, Text, Pressable, ScrollView, Modal } from 'react-native';
 
 import { Team, Player, TradeOffer } from '../types';
-import { formatPositions, getPlayerPositions, picksOf, getTeamNickname, attributeColor, tricodeOf } from '../constants';
+import { formatPositions, getPlayerPositions, picksOf, getTeamNickname, attributeColor, tricodeOf, getTeamSalary } from '../constants';
+import { teamRating } from '../services/formService';
 import { evaluateTradeLegality, evaluateTradeValue, tradeDeadlineGame, playerValue, picksValue, OFFER_TTL, suggestPackage } from '../services/tradeService';
 import { projectedPickSlot } from '../services/draftService';
 import { useTheme } from '../src/theme/ThemeProvider';
-import { COLORS, INK, RADIUS, FONT, withAlpha } from '../src/theme/tokens';
+import { COLORS, INK, RADIUS, FONT, LAYOUT, SPACE, TYPE, withAlpha } from '../src/theme/tokens';
 import Screen, { Body } from '../components/ui/Screen';
-import { Panel, MonoLabel, HeroTitle, Stat, Chip, CtaButton, GhostButton, FilterRow, ScreenTitle, Tag, TeamBadge, TeamLogo, BodyText, Name, Dock, SectionLabel } from '../components/ui/kit';
+import { Panel, MonoLabel, HeroTitle, Stat, Chip, CtaButton, GhostButton, FilterRow, Tag, TeamBadge, TeamLogo, BodyText, Name, Dock, SectionLabel } from '../components/ui/kit';
 import PlayerDetailModal from '../components/PlayerDetailModal';
 import { useDesktop } from '../components/desktop/useDesktop';
 import { DPage, DDock, DCta, DTitle, DLabel, Hover, PAGE_X, PAGE_Y } from '../components/desktop/kit';
@@ -57,22 +58,26 @@ interface TradeCenterProps {
 
 /* -------------------------------------------------------------------------- */
 
-/** One asset in a package column: name, then pos · OVR · salary (or the pick's terms). */
+/** One asset in a package: name, then pos · OVR · salary · contract (or the pick's terms). */
 const AssetRow: React.FC<{ label: string; sub: string; subColor?: string; onRemove?: () => void }> = ({
   label, sub, subColor, onRemove,
 }) => (
-  <View className="flex-row items-center" style={{ paddingHorizontal: 12, paddingVertical: 10, gap: 6, borderBottomWidth: 1, borderBottomColor: COLORS.line }}>
-    <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-      <Text numberOfLines={1} style={{ fontFamily: FONT.cond600, fontSize: 15, lineHeight: 17, color: COLORS.text }}>{label}</Text>
-      <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 12, color: subColor ?? COLORS.dim }}>{sub}</Text>
+  <View className="flex-row items-center" style={{ minHeight: 52, paddingLeft: SPACE.sm, paddingRight: SPACE.xs, paddingVertical: SPACE.xs, gap: SPACE.xs, borderBottomWidth: 1, borderBottomColor: COLORS.line }}>
+    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+      <Text numberOfLines={1} style={[TYPE.headline, { color: COLORS.text }]}>{label}</Text>
+      <Text numberOfLines={1} style={[TYPE.bodySm, { color: subColor ?? COLORS.dim }]}>{sub}</Text>
     </View>
     {onRemove ? (
-      <Pressable accessibilityRole="button" accessibilityLabel={`Tirar ${label}`} onPress={onRemove} hitSlop={10} className="active:opacity-60">
-        <Text style={{ fontSize: 16, color: COLORS.dim, lineHeight: 18 }}>×</Text>
+      // 36px with a visible ring: the old bare "×" was a 16px glyph.
+      <Pressable accessibilityRole="button" accessibilityLabel={`Tirar ${label}`} onPress={onRemove} hitSlop={4} className="active:opacity-60"
+        style={{ width: 36, height: 36, borderRadius: 18, borderWidth: 1, borderColor: COLORS.lineStrong, alignItems: 'center', justifyContent: 'center' }}>
+        <Text style={{ fontFamily: FONT.cond700, fontSize: 18, lineHeight: 20, color: COLORS.muted }}>−</Text>
       </Pressable>
     ) : null}
   </View>
 );
+
+const contractLabel = (years: number) => (years <= 0 ? 'sem contrato' : years === 1 ? 'último ano' : `${years} anos`);
 
 /** One side of the package, as a column: team badge header, assets, + ADICIONAR. */
 const PackagePanel: React.FC<{
@@ -88,23 +93,34 @@ const PackagePanel: React.FC<{
   onAdd?: () => void;
   onSwitchTeam?: () => void;
   emptyHint: string;
+  /** Under the title: the partner's name and rating. */
+  subtitle?: string;
 }> = ({
   title, team, playerIds, pickIds, players, teams, protections,
-  onRemovePlayer, onRemovePick, onAdd, onSwitchTeam, emptyHint,
+  onRemovePlayer, onRemovePick, onAdd, onSwitchTeam, emptyHint, subtitle,
 }) => {
   const picks = team ? picksOf(team).filter((p) => pickIds.includes(p.id)) : [];
+  const salary = playerIds.reduce((sum, id) => sum + (players[id]?.salary ?? 0), 0);
 
   return (
     <View style={{ flex: 1, minWidth: 0, backgroundColor: COLORS.surface, borderRadius: 16, overflow: 'hidden' }}>
+      {/* Header: who, and what the side weighs in salary -- the number the
+          salary rule is checked on. The partner's header is where you switch
+          partners (tap the name). */}
       <Pressable
         accessibilityRole={onSwitchTeam ? 'button' : undefined}
+        accessibilityLabel={onSwitchTeam ? (team ? `Trocar de parceiro: ${team.name}` : 'Escolher parceiro') : undefined}
         onPress={onSwitchTeam}
         disabled={!onSwitchTeam}
-        className="flex-row items-center"
-        style={{ paddingHorizontal: 12, paddingVertical: 10, gap: 8, borderBottomWidth: 1, borderBottomColor: COLORS.line }}
+        className="flex-row items-center active:opacity-75"
+        style={{ minHeight: 48, paddingHorizontal: SPACE.sm, paddingVertical: SPACE.xs, gap: SPACE.xs, borderBottomWidth: 1, borderBottomColor: COLORS.line }}
       >
         {team ? <TeamBadge teamId={team.id} width={30} height={20} /> : <View style={{ width: 30, height: 20, borderRadius: 4, backgroundColor: COLORS.surface2 }} />}
-        <Text style={{ fontFamily: FONT.cond700, fontSize: 11, letterSpacing: 1.5, color: COLORS.muted }}>{title}</Text>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text numberOfLines={1} style={[TYPE.label, { color: COLORS.muted }]}>{title}</Text>
+          {subtitle ? <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 15, color: COLORS.text }}>{subtitle}{onSwitchTeam ? ' ▾' : ''}</Text> : null}
+        </View>
+        {playerIds.length ? <Text style={{ fontFamily: FONT.cond800, fontSize: 17, color: COLORS.text }}>{money(salary)}</Text> : null}
       </Pressable>
 
       {playerIds.map((id) => {
@@ -114,7 +130,7 @@ const PackagePanel: React.FC<{
           <AssetRow
             key={id}
             label={pl.name}
-            sub={`${formatPositions(pl)} · ${pl.ovr} · ${money(pl.salary)}`}
+            sub={`${formatPositions(pl)} · ${pl.ovr} · ${money(pl.salary)} · ${contractLabel(pl.contractYears)}`}
             onRemove={() => onRemovePlayer(id)}
           />
         );
@@ -135,17 +151,16 @@ const PackagePanel: React.FC<{
       })}
 
       {playerIds.length + picks.length === 0 ? (
-        <Text style={{ fontFamily: FONT.body500, fontSize: 12, color: COLORS.dim, paddingHorizontal: 12, paddingVertical: 12 }}>{emptyHint}</Text>
+        <Text style={[TYPE.bodySm, { color: COLORS.dim, paddingHorizontal: SPACE.sm, paddingVertical: SPACE.sm }]}>{emptyHint}</Text>
       ) : null}
 
       {onAdd ? (
-        <Pressable accessibilityRole="button" onPress={onAdd} className="active:opacity-60" style={{ height: 44, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ fontFamily: FONT.cond700, fontSize: 13, letterSpacing: 1.3, color: COLORS.muted }}>+ ADICIONAR</Text>
+        <Pressable accessibilityRole="button" onPress={onAdd} className="active:opacity-60" style={{ minHeight: LAYOUT.touch, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={[TYPE.label, { fontSize: 13, color: COLORS.text }]}>+ Jogador ou escolha</Text>
         </Pressable>
-      ) : null}
-      {onSwitchTeam ? (
-        <Pressable accessibilityRole="button" onPress={onSwitchTeam} className="active:opacity-60" style={{ height: 28, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ fontFamily: FONT.body600, fontSize: 12, color: COLORS.dim }}>{team ? 'trocar parceiro ›' : 'escolher parceiro ›'}</Text>
+      ) : onSwitchTeam && !team ? (
+        <Pressable accessibilityRole="button" onPress={onSwitchTeam} className="active:opacity-60" style={{ minHeight: LAYOUT.touch, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={[TYPE.label, { fontSize: 13, color: COLORS.text }]}>Escolher parceiro ›</Text>
         </Pressable>
       ) : null}
     </View>
@@ -339,22 +354,28 @@ const TradeCenter: React.FC<TradeCenterProps> = ({
   // count would read "Prazo final em 55 dias" all summer.
   const deadlineLabel = offseason ? 'Trocas abertas na offseason'
     : daysLeft > 0 ? `Prazo final em ${daysLeft} ${daysLeft === 1 ? 'dia' : 'dias'}` : 'Prazo de trocas encerrado';
+  // One verdict. A blocked trade used to show "Justo" in green over a red box
+  // saying it could not be done; the rule now wins and the meter steps aside.
+  const blocked = !!legality && !legality.legal;
   const verdict = !hasPackage || !partnerEval
     ? null
-    : !partnerEval.accepted
+    : blocked
+      ? { label: 'Não fecha', color: COLORS.bad }
+      : !partnerEval.accepted
       ? { label: 'Recusa', color: COLORS.bad }
       : markerPos > 0.72
         ? { label: 'Generoso', color: COLORS.warn }
         : { label: 'Justo', color: COLORS.good };
 
   const balancePanel = (
-    <Panel style={{ gap: 10 }}>
+    <Panel padding={SPACE.md} bar={blocked ? COLORS.bad : undefined} style={{ gap: 10 }}>
       <View className="flex-row justify-between items-baseline">
-        <MonoLabel size={9}>Balança de valor</MonoLabel>
+        <Text style={[TYPE.label, { color: COLORS.muted }]}>{blocked ? 'A regra trava' : 'Balança de valor'}</Text>
         <Text style={{ fontFamily: FONT.cond800, fontSize: 18, color: verdict?.color ?? COLORS.dim, textTransform: 'uppercase' }}>
           {verdict ? verdict.label : 'Monte o pacote'}
         </Text>
       </View>
+      {blocked ? null : (<>
       <View style={{ height: 10, flexDirection: 'row', gap: 2, opacity: hasPackage ? 1 : 0.4 }}>
         <View style={{ flex: 1, borderTopLeftRadius: 3, borderBottomLeftRadius: 3, backgroundColor: '#5A2629' }} />
         <View style={{ flex: 1, backgroundColor: '#4A3A20' }} />
@@ -366,22 +387,21 @@ const TradeCenter: React.FC<TradeCenterProps> = ({
       </View>
       <View className="flex-row justify-between">
         {['Recusa', 'Justo', 'Generoso'].map((l) => (
-          <Text key={l} style={{ fontFamily: FONT.cond600, fontSize: 11, letterSpacing: 1.1, color: COLORS.faint, textTransform: 'uppercase' }}>{l}</Text>
+          <Text key={l} style={[TYPE.label, { color: COLORS.faint }]}>{l}</Text>
         ))}
       </View>
+      </>)}
       {/* Salary match / roster minimum / value, live as you build. Why a
           trade is blocked is a sentence, not a label: on a phone a one-line
           tag cut it to "...acima do teto salarial e não pode". */}
       {legality && !legality.legal ? (
-        <View style={{ borderRadius: 10, borderWidth: 1, borderColor: withAlpha(COLORS.bad, 0.55), paddingHorizontal: 10, paddingVertical: 8 }}>
-          <Text style={{ fontFamily: FONT.body600, fontSize: 12.5, lineHeight: 17, color: COLORS.bad }}>{legality.reason}</Text>
-        </View>
+        <Text style={{ fontFamily: FONT.body500, fontSize: 14, lineHeight: 20, color: COLORS.text }}>{legality.reason}</Text>
       ) : null}
       <View className="flex-row flex-wrap" style={{ gap: 6 }}>
         {legality?.legal ? <Tag color={COLORS.good}>Salários batem</Tag> : null}
         {hasPackage && userValueEval ? (
           <Tag color={valuePct > 5 ? COLORS.good : valuePct < -5 ? COLORS.warn : COLORS.textSoft}>
-            {valuePct > 5 ? `Você ganha ${valuePct}%` : valuePct < -5 ? `Você perde ${Math.abs(valuePct)}%` : 'Valor equilibrado'}
+            {`Valor para você: ${valuePct > 0 ? '+' : valuePct < 0 ? '−' : ''}${Math.abs(valuePct)}%`}
           </Tag>
         ) : null}
         {userTeam && outgoingCount > 0 ? (
@@ -478,7 +498,7 @@ const TradeCenter: React.FC<TradeCenterProps> = ({
               style={{ gap: 10, padding: 10, borderRadius: RADIUS.control, backgroundColor: on ? withAlpha(COLORS.warn, 0.18) : COLORS.panel, borderWidth: 1, borderColor: on ? COLORS.warn : COLORS.line }}>
               <PlayerPhoto player={p} style={{ width: 32, height: 32, borderRadius: RADIUS.pill, backgroundColor: COLORS.line }} contentFit="cover" />
               <View style={{ flex: 1 }}>
-                <Text className="font-bold text-fg" style={{ fontSize: 12 }} numberOfLines={1}>{p.name}</Text>
+                <Name size={15}>{p.name}</Name>
                 <MonoLabel size={9.5} color={INK.meta} style={{ letterSpacing: 0, marginTop: 2 }}>{formatPositions(p)} · {money(p.salary)}</MonoLabel>
               </View>
               <Stat size={15} color={attributeColor(p.ovr)}>{p.ovr}</Stat>
@@ -550,7 +570,7 @@ const TradeCenter: React.FC<TradeCenterProps> = ({
           <ScrollView style={{ flex: 1, minWidth: 0 }} contentContainerStyle={{ gap: 14 }}>
             <View className="flex-row" style={{ gap: 8 }}>
               <PackagePanel
-                title="VOCÊ CEDE"
+                title="Você envia"
                 team={userTeam}
                 playerIds={userAssets}
                 pickIds={userPickIds}
@@ -562,7 +582,7 @@ const TradeCenter: React.FC<TradeCenterProps> = ({
                 emptyHint="Clique no seu elenco, à esquerda."
               />
               <PackagePanel
-                title="VOCÊ RECEBE"
+                title="Você recebe"
                 team={partnerTeam}
                 playerIds={partnerAssets}
                 pickIds={partnerPickIds}
@@ -633,18 +653,20 @@ const TradeCenter: React.FC<TradeCenterProps> = ({
         </Dock>
       }
     >
-      <ScreenTitle
-        title="Trocas"
-        right={offers.length > 0 ? <Tag color={COLORS.east}>{offers.length} {offers.length === 1 ? 'oferta' : 'ofertas'}</Tag> : undefined}
-      />
-      <BodyText size={14} style={{ paddingHorizontal: 20, marginTop: -10 }}>
-        {deadlineLabel}
-      </BodyText>
+      {/* The tab already says "Trocas": the top line carries the deadline and
+          your payroll instead of repeating the title. */}
+      <View className="flex-row items-center justify-between" style={{ paddingHorizontal: LAYOUT.gutter, paddingTop: SPACE.sm, gap: SPACE.sm }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text numberOfLines={1} style={[TYPE.label, { color: COLORS.muted }]}>{deadlineLabel}</Text>
+          {userTeam ? <Text style={[TYPE.bodySm, { color: COLORS.textSoft }]}>Sua folha {money(getTeamSalary(userTeam, players))}</Text> : null}
+        </View>
+        {offers.length > 0 ? <Tag color={COLORS.east}>{offers.length} {offers.length === 1 ? 'oferta' : 'ofertas'}</Tag> : null}
+      </View>
 
-      <Body top={14} gap={14}>
-        <View className="flex-row" style={{ gap: 8 }}>
+      <Body top={SPACE.sm}>
+        <View style={{ gap: SPACE.sm }}>
           <PackagePanel
-            title="VOCÊ CEDE"
+            title="Você envia"
             team={userTeam}
             playerIds={userAssets}
             pickIds={userPickIds}
@@ -655,9 +677,10 @@ const TradeCenter: React.FC<TradeCenterProps> = ({
             onRemovePick={(id) => togglePick(id, 'user')}
             onAdd={() => setAssetSheet('user')}
             emptyHint="Jogadores ou picks para enviar."
+            subtitle={userTeam ? getTeamNickname(userTeam) : undefined}
           />
           <PackagePanel
-            title="VOCÊ RECEBE"
+            title="Você recebe"
             team={partnerTeam}
             playerIds={partnerAssets}
             pickIds={partnerPickIds}
@@ -669,6 +692,7 @@ const TradeCenter: React.FC<TradeCenterProps> = ({
             onAdd={partnerTeam ? () => setAssetSheet('partner') : undefined}
             onSwitchTeam={() => setPickerOpen(true)}
             emptyHint={partnerTeam ? 'O que pedir em troca.' : 'Escolha um parceiro de troca.'}
+            subtitle={partnerTeam ? `${getTeamNickname(partnerTeam)} · ${partnerTeam.wins ?? 0}–${partnerTeam.losses ?? 0} · OVR ${teamRating(partnerTeam, players)}` : undefined}
           />
         </View>
 
@@ -789,7 +813,7 @@ const AssetSheet: React.FC<{
                 contentFit="cover"
               />
               <View style={{ flex: 1 }}>
-                <Text className="font-bold text-fg" style={{ fontSize: 12 }} numberOfLines={1}>{p.name}</Text>
+                <Name size={15}>{p.name}</Name>
                 <MonoLabel size={9.5} color={INK.meta} style={{ letterSpacing: 0, marginTop: 2 }}>
                   {formatPositions(p)} · {money(p.salary)}
                 </MonoLabel>
@@ -828,9 +852,7 @@ const AssetSheet: React.FC<{
                     <MonoLabel size={9} color={COLORS.warn} style={{ letterSpacing: 0 }}>1ª</MonoLabel>
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text className="font-bold text-fg" style={{ fontSize: 12 }}>
-                      1ª rodada {tricodeOf(pick.originalTeamId)}
-                    </Text>
+                    <Name size={15}>1ª rodada {tricodeOf(pick.originalTeamId)}</Name>
                     <MonoLabel size={9.5} color={INK.meta} style={{ letterSpacing: 0, marginTop: 2 }}>
                       Draft {pick.draft} · projetada ~#{slot + 1}
                     </MonoLabel>
@@ -841,8 +863,6 @@ const AssetSheet: React.FC<{
           </>
         ) : null}
       </View>
-
-      <GhostButton label="Pronto" onPress={onClose} style={{ marginTop: 14, marginBottom: 8 }} />
     </Sheet>
   );
 };

@@ -6,7 +6,7 @@ import { sortStandings } from '../services/scheduleService';
 import { getTeamSalary, SALARY_CAP, getTeamNickname, coachOf, getTeamCity, tricodeOf } from '../constants';
 import { MIN_ROSTER_SIZE } from '../services/tradeService';
 import { simulationEngine, DEFAULT_ROTATION_SIZE } from '../services/simulationService';
-import { COLORS, INK, RADIUS, FONT, withAlpha, onAccent, ovrColor, visibleTeamColor } from '../src/theme/tokens';
+import { COLORS, INK, RADIUS, FONT, LAYOUT, SPACE, withAlpha, onAccent, ovrColor, visibleTeamColor } from '../src/theme/tokens';
 import { useTheme } from '../src/theme/ThemeProvider';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { teamRating } from '../services/formService';
@@ -190,7 +190,7 @@ const MyTeamHub: React.FC<MyTeamHubProps> = ({
           >
             <HeroTitle size={19}>Dispensar jogador?</HeroTitle>
             <Text style={{ fontSize: 12.5, lineHeight: 19, color: INK.body }}>
-              <Text className="font-bold text-fg">{confirmWaive?.name}</Text> vira agente livre e abre uma vaga no elenco.
+              <Text className="font-body-bold text-fg">{confirmWaive?.name}</Text> vira agente livre e abre uma vaga no elenco.
               {confirmWaive && confirmWaive.contractYears > 0
                 ? ` O contrato continua sendo pago: ${money(confirmWaive.salary)} por ano fica na sua folha como dinheiro morto por mais ${confirmWaive.contractYears} ${confirmWaive.contractYears === 1 ? 'temporada' : 'temporadas'}.`
                 : ' Ele está sem contrato, então não sobra nada na folha.'}
@@ -310,15 +310,16 @@ const MyTeamHub: React.FC<MyTeamHubProps> = ({
         ) : undefined}
       >
         {/* ---------------------------------------------- franchise block */}
-        <View style={{ height: 200, overflow: 'hidden' }}>
+        {/* 140 instead of 200: on a 860px screen the bench started below the fold. */}
+        <View style={{ height: 140, overflow: 'hidden' }}>
           <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 5, backgroundColor: accent.primary }} />
           <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 5, backgroundColor: accent.secondary }} />
-          <Text style={{ position: 'absolute', right: -10, bottom: -62, fontFamily: FONT.cond800, fontSize: 240, lineHeight: 240, color: heroInkA(0.13) }}>
+          <Text style={{ position: 'absolute', right: -10, bottom: -50, fontFamily: FONT.cond800, fontSize: 180, lineHeight: 180, color: heroInkA(0.13) }}>
             {tricodeOf(team.id)}
           </Text>
-          <View style={{ position: 'absolute', left: PAGE_X, right: PAGE_X, bottom: 30 }}>
+          <View style={{ position: 'absolute', left: PAGE_X, right: PAGE_X, bottom: 20 }}>
             <Text style={{ fontFamily: FONT.cond700, fontSize: 13, letterSpacing: 2.6, color: heroInkA(0.8) }}>MEU TIME</Text>
-            <HeroTitle size={64} color={heroInk} numberOfLines={1} style={{ marginTop: 4 }}>{getTeamNickname(team)}</HeroTitle>
+            <HeroTitle size={48} color={heroInk} numberOfLines={1} style={{ marginTop: 2 }}>{getTeamNickname(team)}</HeroTitle>
             <Text style={{ fontFamily: FONT.body500, fontSize: 15, color: heroInkA(0.88), marginTop: 6 }} numberOfLines={1}>
               {getTeamCity(team)} · {team.wins ?? 0}–{team.losses ?? 0}{gamesIn > 0 ? ` · ${confRank}º ${team.conference === 'East' ? 'Leste' : 'Oeste'}` : ''}
             </Text>
@@ -359,9 +360,9 @@ const MyTeamHub: React.FC<MyTeamHubProps> = ({
                         onPress={() => p && setViewing(p)}
                         style={{ flex: 1, minWidth: 0, backgroundColor: COLORS.surface, borderRadius: 14, overflow: 'hidden' }}
                       >
-                        <View style={{ height: 150, backgroundColor: COLORS.surface2, alignItems: 'center', justifyContent: 'flex-end', overflow: 'hidden' }}>
+                        <View style={{ height: 96, backgroundColor: COLORS.surface2, alignItems: 'center', justifyContent: 'flex-end', overflow: 'hidden' }}>
                           {p ? (
-                            <PlayerPhoto player={p} style={{ width: '100%', height: 140 }} contentFit="cover" contentPosition="top" />
+                            <PlayerPhoto player={p} style={{ width: '100%', height: 92 }} contentFit="cover" contentPosition="top" />
                           ) : null}
                           <Text style={{ position: 'absolute', top: 8, left: 10, fontFamily: FONT.cond800, fontSize: 13, letterSpacing: 0.65, color: COLORS.muted }}>{slot.bucket}</Text>
                         </View>
@@ -486,53 +487,11 @@ const MyTeamHub: React.FC<MyTeamHubProps> = ({
     );
   }
 
-  return (
-    <Screen
-      heroHeight={170}
-      backdrop={<HeroBackdrop height={170 + insets.top} primary={accent.primary} secondary={accent.secondary} />}
-      footer={
-        tab === 'roster' ? (
-          <Dock>
-            <CtaButton label="Editar rotação" sub={`${rotationSize} no giro`} onPress={() => setTab('rotation')} />
-          </Dock>
-        ) : undefined
-      }
-    >
-      {/* ------------------------------------------------- franchise block */}
-      <View style={{ height: 170 - 6, paddingHorizontal: 20, paddingTop: 6, paddingBottom: 22, justifyContent: 'flex-end', overflow: 'hidden' }}>
-        <Text
-          style={{
-            position: 'absolute', right: -14, bottom: -40, fontFamily: FONT.cond800, fontSize: 150, lineHeight: 150,
-            color: withAlpha(heroInk === '#ffffff' ? '#ffffff' : '#000000', 0.13),
-          }}
-        >
-          {tricodeOf(team.id)}
-        </Text>
-        <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 2.4, color: withAlpha(heroInk === '#ffffff' ? '#ffffff' : '#000000', 0.8) }}>
-          MEU TIME
-        </Text>
-        <HeroTitle size={48} color={heroInk} numberOfLines={1} adjustsFontSizeToFit style={{ marginTop: 4 }}>
-          {getTeamNickname(team)}
-        </HeroTitle>
-        <Text style={{ fontFamily: FONT.body500, fontSize: 14, color: withAlpha(heroInk === '#ffffff' ? '#ffffff' : '#000000', 0.88), marginTop: 4 }} numberOfLines={1}>
-          {getTeamCity(team)} · {team.wins ?? 0}–{team.losses ?? 0}{gamesIn > 0 ? ` · ${confRank}º ${team.conference === 'East' ? 'Leste' : 'Oeste'}` : ''}
-        </Text>
-      </View>
-
-      {/* ------------------------------------------------------ stat strip */}
-      <View style={{ borderBottomWidth: 1, borderBottomColor: COLORS.line, paddingVertical: 10, marginTop: 6 }}>
-        <StatStrip
-          size={30}
-          items={[
-            { label: 'Geral', value: teamRating(team, players) },
-            { label: 'Ataque', value: teamOff },
-            { label: 'Defesa', value: teamDef },
-            { label: 'Química', value: chemistry, color: chemColor },
-          ]}
-        />
-      </View>
-
-      {/* ------------------------------------------------------------- tabs */}
+  // Layout pass (2026-12): the franchise band is 108 tall instead of 170, and
+  // the tabs pin to the top once they scroll up to it, so switching from the
+  // bottom of the bench is one tap instead of a scroll back.
+  const BAND = 108;
+  const tabsRow = (
       <View className="flex-row" style={{ paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: COLORS.line }}>
         {TABS.map((t) => {
           const active = t.id === tab;
@@ -553,8 +512,58 @@ const MyTeamHub: React.FC<MyTeamHubProps> = ({
           );
         })}
       </View>
+  );
 
-      <Body top={16} gap={16}>
+  return (
+    <Screen
+      heroHeight={BAND + 104}
+      stickyHeader={<View style={{ marginHorizontal: -LAYOUT.gutter, marginBottom: -9, marginTop: -8 }}>{tabsRow}</View>}
+      backdrop={<HeroBackdrop height={BAND + insets.top} primary={accent.primary} secondary={accent.secondary} />}
+      footer={
+        tab === 'roster' ? (
+          <Dock>
+            <CtaButton label="Editar rotação" sub={`${rotationSize} no giro`} onPress={() => setTab('rotation')} />
+          </Dock>
+        ) : undefined
+      }
+    >
+      {/* ------------------------------------------------- franchise block */}
+      <View style={{ height: BAND - 6, paddingHorizontal: LAYOUT.gutter, paddingBottom: 14, justifyContent: 'flex-end', overflow: 'hidden' }}>
+        <Text
+          style={{
+            position: 'absolute', right: -10, bottom: -30, fontFamily: FONT.cond800, fontSize: 110, lineHeight: 110,
+            color: withAlpha(heroInk === '#ffffff' ? '#ffffff' : '#000000', 0.13),
+          }}
+        >
+          {tricodeOf(team.id)}
+        </Text>
+        <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 2.4, color: withAlpha(heroInk === '#ffffff' ? '#ffffff' : '#000000', 0.8) }}>
+          MEU TIME
+        </Text>
+        <HeroTitle size={34} color={heroInk} numberOfLines={1} adjustsFontSizeToFit style={{ marginTop: 2 }}>
+          {getTeamNickname(team)}
+        </HeroTitle>
+        <Text style={{ fontFamily: FONT.body500, fontSize: 14, color: withAlpha(heroInk === '#ffffff' ? '#ffffff' : '#000000', 0.88), marginTop: 4 }} numberOfLines={1}>
+          {getTeamCity(team)} · {team.wins ?? 0}–{team.losses ?? 0}{gamesIn > 0 ? ` · ${confRank}º ${team.conference === 'East' ? 'Leste' : 'Oeste'}` : ''}
+        </Text>
+      </View>
+
+      {/* ------------------------------------------------------ stat strip */}
+      <View style={{ borderBottomWidth: 1, borderBottomColor: COLORS.line, paddingVertical: SPACE.xs, marginTop: 6 }}>
+        <StatStrip
+          size={26}
+          items={[
+            { label: 'Geral', value: teamRating(team, players) },
+            { label: 'Ataque', value: teamOff },
+            { label: 'Defesa', value: teamDef },
+            { label: 'Química', value: chemistry, color: chemColor },
+          ]}
+        />
+      </View>
+
+      {tabsRow}
+
+      <Body top={SPACE.md} gap={SPACE.md}>
         {tab === 'roster' ? (
           <>
             {/* --------------------------------------------------- the five */}
@@ -577,16 +586,16 @@ const MyTeamHub: React.FC<MyTeamHubProps> = ({
                       className="active:opacity-75"
                       style={{ flex: 1, minWidth: 0, backgroundColor: COLORS.surface, borderRadius: 12, overflow: 'hidden' }}
                     >
-                      <View style={{ height: 76, backgroundColor: COLORS.surface2, alignItems: 'center', justifyContent: 'flex-end' }}>
+                      <View style={{ height: 58, backgroundColor: COLORS.surface2, alignItems: 'center', justifyContent: 'flex-end' }}>
                         {p ? (
-                          <PlayerPhoto player={p} style={{ width: '100%', height: 70 }} contentFit="cover" contentPosition="top" />
+                          <PlayerPhoto player={p} style={{ width: '100%', height: 54 }} contentFit="cover" contentPosition="top" />
                         ) : null}
                         <Text style={{ position: 'absolute', top: 5, left: 6, fontFamily: FONT.cond800, fontSize: 11, letterSpacing: 0.6, color: COLORS.muted }}>
                           {slot.bucket}
                         </Text>
                       </View>
-                      <View style={{ paddingHorizontal: 6, paddingTop: 6, paddingBottom: 8 }}>
-                        <Text style={{ fontFamily: FONT.cond800, fontSize: 24, lineHeight: 24, color: p ? ovrColor(p.ovr) : COLORS.dim }}>
+                      <View style={{ paddingHorizontal: 6, paddingTop: 4, paddingBottom: 6 }}>
+                        <Text style={{ fontFamily: FONT.cond800, fontSize: 22, lineHeight: 22, color: p ? ovrColor(p.ovr) : COLORS.dim }}>
                           {p?.ovr ?? '—'}
                         </Text>
                         <Text numberOfLines={1} style={{ fontFamily: FONT.cond600, fontSize: 12, color: COLORS.text }}>
@@ -598,9 +607,6 @@ const MyTeamHub: React.FC<MyTeamHubProps> = ({
                 })}
               </View>
             </View>
-
-            {/* -------------------------------------------------- payroll */}
-            {payrollPanel}
 
             {/* ---------------------------------------------------- bench */}
             <View>
@@ -616,11 +622,11 @@ const MyTeamHub: React.FC<MyTeamHubProps> = ({
                       accessibilityRole="button"
                       onPress={() => setViewing(p)}
                       className="flex-row items-center active:opacity-75"
-                      style={{ height: 48, gap: 10, borderBottomWidth: 1, borderBottomColor: COLORS.lineSoft }}
+                      style={{ minHeight: 56, paddingVertical: 6, gap: SPACE.sm, borderBottomWidth: 1, borderBottomColor: COLORS.lineSoft }}
                     >
-                      <Text style={{ width: 24, fontFamily: FONT.cond800, fontSize: 12, color: COLORS.dim }}>{p.pos}</Text>
+                      <PlayerFace player={p} teamId={team.id} size={40} />
                       <View className="flex-1" style={{ minWidth: 0, gap: 2 }}>
-                        <Name size={15}>{p.name}</Name>
+                        <Name size={16}><Text style={{ fontFamily: FONT.cond700, fontSize: 13, color: COLORS.dim }}>{p.pos}  </Text>{p.name}</Name>
                         <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 12, color: absence ? COLORS.bad : COLORS.dim }}>
                           {absence
                             ? `Fora ${absence.duration} ${absence.duration === 1 ? 'jogo' : 'jogos'} · ${absence.reason === 'injury' ? 'lesionado' : 'suspenso'}`
@@ -638,10 +644,13 @@ const MyTeamHub: React.FC<MyTeamHubProps> = ({
                   );
                 })}
               </View>
-              <BodyText size={12} color={COLORS.dim} style={{ marginTop: 10 }}>
+              <BodyText size={13} color={COLORS.dim} style={{ marginTop: 10 }}>
                 Toque num jogador para ver a ficha completa — estatísticas, carreira, atributos e contrato — ou dispensá-lo.
               </BodyText>
             </View>
+
+            {/* The payroll comes after the bench: the list is what you came for. */}
+            {payrollPanel}
           </>
         ) : null}
 

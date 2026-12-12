@@ -3,7 +3,7 @@ import { View, ScrollView, ScrollViewProps } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useTheme } from '../../src/theme/ThemeProvider';
-import { COLORS } from '../../src/theme/tokens';
+import { COLORS, LAYOUT, SPACE } from '../../src/theme/tokens';
 import { useInHub } from './HubTabs';
 
 // The page chrome every screen is built on, per the redesign:
@@ -17,7 +17,9 @@ import { useInHub } from './HubTabs';
 // it can bleed under the status bar and keep sitting behind the first cards as
 // they scroll past — the same "full-bleed hero" the mockups show.
 
-const SIDE = 14;
+// Layout pass (2026-12): one gutter (16) and one card rhythm (12) for every
+// screen, from the SPACE scale; they were 14/18/20 and 10/14 screen by screen.
+const SIDE = LAYOUT.gutter;
 
 /**
  * The team-colored band. Exported on its own for the two screens that own
@@ -52,6 +54,11 @@ interface ScreenProps extends Pick<ScrollViewProps, 'onScroll' | 'scrollEventThr
    * mood); without this it was gone the moment you read anything below it.
    */
   stickyHeader?: React.ReactNode;
+  /**
+   * A bar fixed on top from the start (the ContextBar): it owns the status-bar
+   * inset, and the content scrolls under it. Takes the place of stickyHeader.
+   */
+  header?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -61,6 +68,7 @@ const Screen: React.FC<ScreenProps> = ({
   backdrop,
   background = COLORS.bg,
   stickyHeader,
+  header,
   children,
   onScroll,
   ...scrollProps
@@ -74,6 +82,7 @@ const Screen: React.FC<ScreenProps> = ({
 
   return (
     <View className="flex-1" style={{ backgroundColor: background }}>
+      {header ? <View style={{ paddingTop: topInset, backgroundColor: COLORS.bg }}>{header}</View> : null}
       <ScrollView
         className="flex-1"
         contentContainerStyle={{ paddingBottom: footer ? 8 : 22 }}
@@ -105,7 +114,7 @@ const Screen: React.FC<ScreenProps> = ({
               the screens that own a team-color block (Meu Time, Confirmar)
               pass one in. */}
           {backdrop ?? null}
-          <View style={{ paddingTop: topInset + 6 }}>{children}</View>
+          <View style={{ paddingTop: header ? SPACE.md : topInset + 6 }}>{children}</View>
         </View>
       </ScrollView>
 
@@ -122,23 +131,25 @@ const Screen: React.FC<ScreenProps> = ({
         </View>
       ) : null}
 
-      {footer ? <View style={{ paddingHorizontal: SIDE, paddingTop: 10, paddingBottom: 10 }}>{footer}</View> : null}
+      {/* The footer is a <Dock>, which draws its own full-width bar: wrapped in
+          padding it read as a box floating inside the screen. */}
+      {footer ?? null}
     </View>
   );
 };
 
-/** The header block that sits on the hero band — 18px gutters, per the mockups. */
+/** The header block that sits on the hero band, on the screen gutter. */
 export const HeroContent: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className = '' }) => (
-  <View className={className} style={{ paddingHorizontal: 18 }}>
+  <View className={className} style={{ paddingHorizontal: SIDE }}>
     {children}
   </View>
 );
 
-/** The card column below the hero — 14px gutters, 10px rhythm. */
+/** The card column below the hero: screen gutter, 12px between cards. */
 export const Body: React.FC<{ children: React.ReactNode; gap?: number; top?: number }> = ({
   children,
-  gap = 10,
-  top = 16,
+  gap = LAYOUT.cardGap,
+  top = SPACE.md,
 }) => (
   <View style={{ paddingHorizontal: SIDE, marginTop: top, gap }}>
     {children}

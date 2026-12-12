@@ -9,8 +9,8 @@ import { personalityOf } from '../services/personalityService';
 import {
   formatPositionsFull, ATTRIBUTE_META, getPlayerAttributes, getTeamAccent,
 } from '../constants';
-import { COLORS, FONT, withAlpha, onAccent } from '../src/theme/tokens';
-import { StatStrip, Tag, SectionLabel, BodyText, FilterRow, GhostButton } from './ui/kit';
+import { COLORS, FONT, LAYOUT, SPACE, TYPE, withAlpha, onAccent } from '../src/theme/tokens';
+import { StatStrip, Tag, SectionLabel, BodyText, FilterRow, GhostButton, CtaButton, Panel } from './ui/kit';
 import { PROMISE_MAX_AGE, PROMISE_MPG } from '../services/developmentService';
 import { useDesktop } from './desktop/useDesktop';
 import PlayerPhoto from './ui/PlayerPhoto';
@@ -97,9 +97,11 @@ const PlayerDetailModal: React.FC<{
   const resolvedTeamId = teamId ?? league?.teamOf(player.id);
   const isOwnPlayer = !!(resolvedTeamId && league?.userTeamId && resolvedTeamId === league.userTeamId);
 
-  const teamAction: PlayerAction | null = league?.openTeam && resolvedTeamId && !player.prospect && !player.retired
+  // Not on your own players: the sheet opens from Meu Time, so "Ver meu time"
+  // led back to where you already were.
+  const teamAction: PlayerAction | null = league?.openTeam && resolvedTeamId && !isOwnPlayer && !player.prospect && !player.retired
     ? {
-        label: isOwnPlayer ? 'Ver meu time' : 'Ver franquia',
+        label: 'Ver franquia',
         onPress: () => { onClose(); league.openTeam!(resolvedTeamId); },
         sub: isOwnPlayer ? 'Abre o elenco, rotação e staff do seu time.' : 'Elenco, comparação lado a lado e escolhas de draft.',
       }
@@ -120,13 +122,20 @@ const PlayerDetailModal: React.FC<{
   const compareAction: PlayerAction | null = league && !player.prospect
     ? { label: 'Comparar', onPress: () => setComparing(true), sub: 'Lado a lado com outro jogador da liga.' }
     : null;
-  const actions = [
-    ...(ownActions ?? []),
+  // One row (layout pass, 2026-12): the main move, "Comparar", and a "⋯" with
+  // the rest. A destructive action (Dispensar) is never the first thing under
+  // the thumb: it goes to the end of the menu, and still asks before acting.
+  const danger = (ownActions ?? []).filter((a) => a.tone === 'danger');
+  const safeOwn = (ownActions ?? []).filter((a) => a.tone !== 'danger');
+  const ordered = [
+    ...safeOwn,
     ...(tradeAction ? [tradeAction] : []),
-    ...(teamAction ? [teamAction] : []),
-    ...(compareAction ? [compareAction] : []),
     ...(watchAction ? [watchAction] : []),
+    ...(teamAction ? [teamAction] : []),
   ];
+  const primaryAction = ordered[0] ?? null;
+  const overflow = [...ordered.slice(1), ...danger];
+  const [menuOpen, setMenuOpen] = useState(false);
   const attrs = getPlayerAttributes(player);
   const accent = teamId ? getTeamAccent(teamId) : { primary: COLORS.lineStrong, secondary: COLORS.ghostBorder };
   const ink = onAccent(accent.primary);
@@ -156,24 +165,27 @@ const PlayerDetailModal: React.FC<{
   // PC (design "PC Ficha do Jogador"): a centered 880px modal instead of the
   // sheet — bigger header, and the body split in two columns.
   const desktop = useDesktop();
-  const k = desktop ? 1 : 0;
 
+  // Compact top on the phone (110 instead of 170): name, OVR and the line that
+  // says who he is, with the contract right under it instead of a screen away.
+  const headH = desktop ? 200 : 116;
+  const photoW = desktop ? 200 : 96;
   const header = (
-    <View style={{ height: desktop ? 200 : 170, flexDirection: 'row', backgroundColor: accent.primary }}>
-      <View style={{ width: desktop ? 200 : 130, justifyContent: 'flex-end', backgroundColor: inkA(0.08) }}>
-        <PlayerPhoto player={player} style={{ width: desktop ? 200 : 130, height: desktop ? 180 : 150 }} contentFit="cover" contentPosition="top" />
+    <View style={{ height: headH, flexDirection: 'row', backgroundColor: accent.primary }}>
+      <View style={{ width: photoW, justifyContent: 'flex-end', backgroundColor: inkA(0.08) }}>
+        <PlayerPhoto player={player} style={{ width: photoW, height: headH - (desktop ? 20 : 8) }} contentFit="cover" contentPosition="top" />
       </View>
-      <View style={{ flex: 1, paddingVertical: desktop ? 20 : 16, paddingHorizontal: desktop ? 24 : 16, justifyContent: 'space-between' }}>
-        <View style={{ gap: desktop ? 4 : 3 }}>
+      <View style={{ flex: 1, paddingVertical: desktop ? 20 : 12, paddingLeft: desktop ? 24 : 14, paddingRight: desktop ? 64 : 52, justifyContent: 'space-between' }}>
+        <View style={{ gap: 2 }}>
           {status ? <Text style={{ fontFamily: FONT.cond800, fontSize: 12, letterSpacing: 1.2, color: ink === '#ffffff' ? '#FFD2D3' : '#7A0F12' }}>{status.toUpperCase()}</Text> : null}
-          <Text style={{ fontFamily: FONT.cond700, fontSize: desktop ? 13 : 12, letterSpacing: desktop ? 2.1 : 1.9, color: inkA(0.85) }}>
-            {player.pos}{player.number ? ` · #${player.number}` : ''} · {player.age} ANOS
+          <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: desktop ? 13 : 12, letterSpacing: 1.4, color: inkA(0.85), textTransform: 'uppercase' }}>
+            {player.pos}{player.number ? ` · #${player.number}` : ''} · {player.age} anos · {per.label}
           </Text>
-          <Text numberOfLines={2} style={{ fontFamily: FONT.cond800, fontSize: desktop ? 40 : 28, lineHeight: desktop ? 38 : 27, color: ink, textTransform: 'uppercase' }}>{player.name}</Text>
+          <Text numberOfLines={desktop ? 2 : 1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ fontFamily: FONT.cond800, fontSize: desktop ? 40 : 26, lineHeight: desktop ? 38 : 27, color: ink, textTransform: 'uppercase' }}>{player.name}</Text>
         </View>
         <View className="flex-row items-baseline" style={{ gap: desktop ? 10 : 8 }}>
-          <Text style={{ fontFamily: FONT.cond800, fontSize: desktop ? 72 : 56, lineHeight: desktop ? 62 : 50, color: ink }}>{player.ovr}</Text>
-          <Text style={{ fontFamily: FONT.cond700, fontSize: desktop ? 13 : 12, letterSpacing: desktop ? 1.6 : 1.4, color: inkA(0.85) }}>
+          <Text style={{ fontFamily: FONT.cond800, fontSize: desktop ? 72 : 40, lineHeight: desktop ? 62 : 38, color: ink }}>{player.ovr}</Text>
+          <Text style={{ fontFamily: FONT.cond700, fontSize: desktop ? 13 : 12, letterSpacing: 1.4, color: inkA(0.85) }}>
             OVR · POT {POTENTIAL_LABEL[player.potential]?.toUpperCase() ?? player.potential}
           </Text>
         </View>
@@ -183,10 +195,12 @@ const PlayerDetailModal: React.FC<{
         accessibilityRole="button"
         accessibilityLabel="Fechar"
         onPress={onClose}
-        hitSlop={10}
-        style={{ position: 'absolute', top: 10 + 2 * k, right: 10 + 2 * k, width: 30 + 2 * k, height: 30 + 2 * k, borderRadius: 16, backgroundColor: 'rgba(0,0,0,0.35)', alignItems: 'center', justifyContent: 'center' }}
+        className="active:opacity-70"
+        style={{ position: 'absolute', top: desktop ? 8 : 4, right: desktop ? 8 : 4, width: LAYOUT.touch, height: LAYOUT.touch, alignItems: 'center', justifyContent: 'center' }}
       >
-        <Text style={{ color: '#fff', fontSize: 18, lineHeight: 20 }}>×</Text>
+        <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(0,0,0,0.35)', alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ fontFamily: FONT.cond700, color: '#fff', fontSize: 20, lineHeight: 22 }}>×</Text>
+        </View>
       </Pressable>
     </View>
   );
@@ -218,43 +232,57 @@ const PlayerDetailModal: React.FC<{
     </BodyText>
   ) : null;
 
+  // Two columns: the seven fit without scrolling past the fold.
   const attributes = (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: SPACE.xs }}>
       <SectionLabel>Atributos</SectionLabel>
-      {ATTRIBUTE_META.map(({ key, label }) => {
-        const v = attrs[key];
-        const col = attrColor(v);
-        return (
-          <View key={key} className="flex-row items-center" style={{ gap: 10 }}>
-            <Text style={{ width: desktop ? 110 : 104, fontFamily: FONT.cond600, fontSize: 14, color: COLORS.textSoft }}>{label}</Text>
-            <View style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: COLORS.line }}>
-              <View style={{ height: '100%', borderRadius: 3, backgroundColor: col, width: `${Math.max(4, ((v - 55) / 44) * 100)}%` }} />
+      <View className="flex-row flex-wrap justify-between" style={{ rowGap: SPACE.sm }}>
+        {ATTRIBUTE_META.map(({ key, label }) => {
+          const v = attrs[key];
+          const col = attrColor(v);
+          return (
+            <View key={key} accessibilityLabel={`${label} ${v}`} style={{ width: '47%', gap: 4 }}>
+              <View className="flex-row items-baseline justify-between" style={{ gap: SPACE.xs }}>
+                <Text numberOfLines={1} style={{ flexShrink: 1, fontFamily: FONT.cond600, fontSize: 15, color: COLORS.textSoft }}>{label}</Text>
+                <Text style={{ fontFamily: FONT.cond800, fontSize: 17, color: col }}>{v}</Text>
+              </View>
+              <View style={{ height: 4, borderRadius: 2, backgroundColor: COLORS.line }}>
+                <View style={{ height: '100%', borderRadius: 2, backgroundColor: col, width: `${Math.max(4, ((v - 55) / 44) * 100)}%` }} />
+              </View>
             </View>
-            <Text style={{ width: 30, textAlign: 'right', fontFamily: FONT.cond800, fontSize: 16, color: col }}>{v}</Text>
-          </View>
-        );
-      })}
+          );
+        })}
+      </View>
     </View>
   );
 
-  const contractMorale = (
-    <View className="flex-row" style={{ gap: 8 }}>
-      <View style={{ flex: 1, backgroundColor: COLORS.surface, borderRadius: 14, padding: 12, gap: 3 }}>
-        <Text style={{ fontFamily: FONT.cond700, fontSize: 10.5, letterSpacing: 1.5, color: COLORS.muted }}>CONTRATO</Text>
-        <Text style={{ fontFamily: FONT.cond800, fontSize: desktop ? 22 : 20, lineHeight: desktop ? 22 : 21, color: COLORS.text }}>{money(player.salary)}</Text>
-        <BodyText size={12} color={COLORS.dim}>
-          {player.contractYears === 1 ? 'último ano' : `${player.contractYears} anos`}
-          {player.nextSalary !== undefined ? ` · estendido, depois ${money(player.nextSalary)}` : ''}
-        </BodyText>
-      </View>
-      <View style={{ flex: 1, backgroundColor: COLORS.surface, borderRadius: 14, padding: 12, gap: 3 }}>
-        <Text style={{ fontFamily: FONT.cond700, fontSize: 10.5, letterSpacing: 1.5, color: COLORS.muted }}>ÂNIMO</Text>
-        <Text style={{ fontFamily: FONT.cond800, fontSize: desktop ? 22 : 20, lineHeight: desktop ? 22 : 21, color: moraleColor }}>
-          {moraleLabel}{typeof m === 'number' ? ` · ${m}` : ''}
+  // The contract leads: how much, how long, and what happens next. The last
+  // year is marked in orange, because that is the one that asks for a decision.
+  const lastYear = player.contractYears === 1 && player.nextSalary === undefined;
+  const contractCard = (
+    <Panel padding={SPACE.md} bar={lastYear ? COLORS.warn : undefined} style={{ gap: 2 }}>
+      <View className="flex-row items-center justify-between">
+        <Text style={[TYPE.label, { color: COLORS.muted }]}>Contrato</Text>
+        <Text style={[TYPE.label, { color: lastYear ? COLORS.warn : COLORS.muted }]}>
+          {player.contractYears <= 0 ? 'Sem contrato' : player.contractYears === 1 ? 'Último ano' : `${player.contractYears} anos`}
         </Text>
-        <BodyText size={12} color={COLORS.dim}>{per.label} · {per.blurb}</BodyText>
       </View>
-    </View>
+      <Text style={{ fontFamily: FONT.cond800, fontSize: 24, lineHeight: 26, color: COLORS.text }}>{money(player.salary)}<Text style={{ fontFamily: FONT.cond700, fontSize: 14, color: COLORS.muted }}> por ano</Text></Text>
+      <BodyText size={13} color={COLORS.dim}>
+        {player.nextSalary !== undefined
+          ? `Estendido: depois passa a ${money(player.nextSalary)}.`
+          : lastYear ? 'Vira agente livre no verão.' : player.contractYears > 1 ? `Mais ${player.contractYears} temporadas de contrato, contando esta.` : 'Pode assinar com qualquer time.'}
+      </BodyText>
+    </Panel>
+  );
+  const moraleCard = (
+    <Panel padding={SPACE.md} style={{ gap: 2 }}>
+      <View className="flex-row items-center justify-between">
+        <Text style={[TYPE.label, { color: COLORS.muted }]}>Ânimo</Text>
+        <Text style={{ fontFamily: FONT.cond800, fontSize: 17, color: moraleColor }}>{moraleLabel}{typeof m === 'number' ? ` · ${m}` : ''}</Text>
+      </View>
+      <BodyText size={13} color={COLORS.dim}>{per.label} · {per.blurb}</BodyText>
+    </Panel>
   );
 
   const draftLine = player.draftInfo ? (
@@ -346,34 +374,60 @@ const PlayerDetailModal: React.FC<{
 
   const position = <BodyText size={12} color={COLORS.dim}>Posição · {formatPositionsFull(player)}</BodyText>;
 
-  const actionBar = actions && actions.length ? (
+  const actionBar = primaryAction || compareAction || overflow.length ? (
     <View
       style={{
-        paddingHorizontal: desktop ? 24 : 14, paddingTop: desktop ? 12 : 10, paddingBottom: desktop ? 12 : 12 + insets.bottom,
-        borderTopWidth: 1, borderTopColor: COLORS.line, gap: 8, backgroundColor: COLORS.dockBg,
-        flexDirection: desktop ? 'row' : 'column', justifyContent: 'flex-end',
+        paddingHorizontal: desktop ? 24 : LAYOUT.gutter, paddingTop: SPACE.sm, paddingBottom: desktop ? SPACE.sm : SPACE.sm + insets.bottom,
+        borderTopWidth: 1, borderTopColor: COLORS.line, gap: SPACE.xs, backgroundColor: COLORS.dockBg,
       }}
     >
-      {actions.map((a) => (
-        <Pressable
-          key={a.label}
-          accessibilityRole="button"
-          aria-disabled={!!a.disabled}
-          onPress={a.disabled ? undefined : a.onPress}
-          className="active:opacity-75"
-          style={{
-            minHeight: 48, borderRadius: 12, paddingHorizontal: 14, paddingVertical: desktop ? 8 : 9, justifyContent: 'center',
-            width: desktop ? 360 : undefined,
-            borderWidth: 1, borderColor: a.tone === 'danger' && !a.disabled ? withAlpha(COLORS.bad, 0.55) : COLORS.ghostBorder,
-            opacity: a.disabled ? 0.55 : 1,
-          }}
-        >
-          <Text style={{ fontFamily: FONT.cond800, fontSize: 15, letterSpacing: 1.1, color: a.tone === 'danger' && !a.disabled ? COLORS.bad : COLORS.textSoft, textTransform: 'uppercase' }}>
-            {a.label}
-          </Text>
-          {a.sub ? <BodyText size={12} color={COLORS.dim} style={{ marginTop: 1 }}>{a.sub}</BodyText> : null}
-        </Pressable>
-      ))}
+      {menuOpen && overflow.length ? (
+        <View style={{ gap: SPACE.xxs, padding: SPACE.xxs, borderRadius: 14, backgroundColor: COLORS.surface2, alignSelf: desktop ? 'flex-end' : 'stretch', width: desktop ? 420 : undefined }}>
+          {overflow.map((a) => {
+            const isDanger = a.tone === 'danger' && !a.disabled;
+            return (
+              <Pressable
+                key={a.label}
+                accessibilityRole="button"
+                aria-disabled={!!a.disabled}
+                accessibilityLabel={a.sub ? `${a.label}. ${a.sub}` : a.label}
+                onPress={a.disabled ? undefined : () => { setMenuOpen(false); a.onPress(); }}
+                className="active:opacity-75"
+                style={{ minHeight: LAYOUT.touch, justifyContent: 'center', paddingHorizontal: SPACE.md, paddingVertical: SPACE.xs, borderRadius: 10, backgroundColor: COLORS.surface, opacity: a.disabled ? 0.55 : 1 }}
+              >
+                <Text style={{ fontFamily: FONT.cond800, fontSize: 15, letterSpacing: 1, color: isDanger ? COLORS.bad : COLORS.text, textTransform: 'uppercase' }}>{a.label}</Text>
+                {a.sub ? <BodyText size={12.5} color={COLORS.dim} style={{ marginTop: 1 }}>{a.sub}</BodyText> : null}
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
+      <View className="flex-row" style={{ gap: SPACE.xs, justifyContent: 'flex-end' }}>
+        {primaryAction ? (
+          <CtaButton
+            label={primaryAction.label}
+            onPress={primaryAction.onPress}
+            disabled={primaryAction.disabled}
+            size={15}
+            style={{ flex: desktop ? undefined : 1, width: desktop ? 300 : undefined, minHeight: 48, paddingHorizontal: SPACE.sm }}
+          />
+        ) : null}
+        {compareAction ? (
+          <GhostButton label="Comparar" onPress={compareAction.onPress} style={{ flex: primaryAction || desktop ? undefined : 1, minWidth: 100, minHeight: 48 }} />
+        ) : null}
+        {overflow.length ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={menuOpen ? 'Fechar mais ações' : 'Mais ações'}
+            aria-expanded={menuOpen}
+            onPress={() => setMenuOpen((o) => !o)}
+            className="active:opacity-75"
+            style={{ width: 48, minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: COLORS.ghostBorder, alignItems: 'center', justifyContent: 'center', backgroundColor: menuOpen ? COLORS.surface2 : 'transparent' }}
+          >
+            <Text style={{ fontFamily: FONT.cond800, fontSize: 20, lineHeight: 22, color: COLORS.text }}>⋯</Text>
+          </Pressable>
+        ) : null}
+      </View>
     </View>
   ) : null;
 
@@ -394,7 +448,8 @@ const PlayerDetailModal: React.FC<{
                 {position}
               </View>
               <View style={{ flex: 1, minWidth: 0, gap: 14 }}>
-                {contractMorale}
+                {contractCard}
+                {moraleCard}
                 {developmentPanel}
                 {draftLine}
                 {career}
@@ -417,10 +472,11 @@ const PlayerDetailModal: React.FC<{
           {header}
           <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 18 }} showsVerticalScrollIndicator>
             {seasonStrip}
-            <View style={{ padding: 14, gap: 16 }}>
+            <View style={{ padding: LAYOUT.gutter, gap: SPACE.md }}>
               {seasonLine}
+              {contractCard}
               {attributes}
-              {contractMorale}
+              {moraleCard}
               {developmentPanel}
               {draftLine}
               {career}

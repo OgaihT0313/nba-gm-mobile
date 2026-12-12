@@ -25,12 +25,15 @@ interface StandingsTableProps {
   rivalIds?: string[];
   /** Cap the rows shown (the season screen doesn't need all 15). */
   limit?: number;
+  /** Only the user's neighbors: this many rows above and below him (the season
+   *  screen's summary; the full table lives in Liga). Wins over `limit`. */
+  around?: number;
   /** Row height: 36 by default, 42 on the PC standings page. */
   rowHeight?: number;
 }
 
 const StandingsTable: React.FC<StandingsTableProps> = ({
-  teams, conference, schedule, userTeamId, rivalIds = [], limit, rowHeight = 36,
+  teams, conference, schedule, userTeamId, rivalIds = [], limit, around, rowHeight = 36,
 }) => {
   const desktop = useDesktop();
   const league = useLeague();
@@ -45,7 +48,12 @@ const StandingsTable: React.FC<StandingsTableProps> = ({
     : [...confTeams].sort((a, b) => a.powerRank - b.powerRank);
 
   let rows = ranked;
-  if (limit && ranked.length > limit) {
+  const userIndex = ranked.findIndex((t) => t.id === userTeamId);
+  if (around !== undefined && userIndex >= 0) {
+    const span = around * 2 + 1;
+    const start = Math.max(0, Math.min(userIndex - around, ranked.length - span));
+    rows = ranked.slice(start, start + span);
+  } else if (limit && ranked.length > limit) {
     const head = ranked.slice(0, limit);
     const userRow = ranked.find((t) => t.id === userTeamId);
     rows = userRow && !head.includes(userRow) ? [...head, userRow] : head;
