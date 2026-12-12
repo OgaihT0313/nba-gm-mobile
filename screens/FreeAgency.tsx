@@ -5,9 +5,9 @@ import { SeasonState, Player } from '../types';
 import { getTeamSalary, SALARY_CAP, LUXURY_TAX, getPlayerPositions, formatPositions, getTeamNickname, LINEUP_POSITIONS } from '../constants';
 import { getFreeAgents, signFreeAgentLegality, offerYears, evaluateSigningInterest, signingRoute } from '../services/freeAgencyService';
 import { MIN_ROSTER_SIZE, MAX_ROSTER_SIZE } from '../services/tradeService';
-import { COLORS, FONT, ovrColor } from '../src/theme/tokens';
+import { COLORS, FONT, SPACE, ovrColor } from '../src/theme/tokens';
 import Screen, { Body } from '../components/ui/Screen';
-import { Panel, MonoLabel, Stat, CtaButton, GhostButton, FilterRow, ScreenTitle, BodyText, Name, Dock } from '../components/ui/kit';
+import { Panel, MonoLabel, Stat, CtaButton, GhostButton, FilterRow, TabHeader, BodyText, Name, Dock } from '../components/ui/kit';
 import { useDesktop } from '../components/desktop/useDesktop';
 import { DPage, DDock, DCta, DTitle } from '../components/desktop/kit';
 
@@ -253,12 +253,9 @@ const FreeAgency: React.FC<FreeAgencyProps> = ({ season, onSign, onStartSeason }
         </Dock>
       }
     >
-      <ScreenTitle title="Agência livre" />
-      <BodyText size={14} style={{ paddingHorizontal: 20, marginTop: -10 }}>
-        Offseason · {freeAgents.length} jogadores no mercado
-      </BodyText>
+      <TabHeader eyebrow="Offseason · agência livre" title={`${freeAgents.length} jogadores no mercado`} />
 
-      <Body top={14} gap={12}>
+      <Body top={SPACE.sm}>
         {tiles}
 
         {ownCount > 0 ? (

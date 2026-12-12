@@ -5,10 +5,10 @@ import { SeasonState, ScoutReport } from '../types';
 import { formatPositions, getTeamAccent, playerLastName, tricodeOf } from '../constants';
 import { consensusValue, draftVerdict, PROJECTION_FLOOR, PROJECTION_CEIL } from '../services/draftService';
 import { scoutBudgetFor, NEUTRAL_RATING, TRAITS } from '../services/staffService';
-import { COLORS, FONT, withAlpha } from '../src/theme/tokens';
+import { COLORS, FONT, LAYOUT, SPACE, TYPE, withAlpha } from '../src/theme/tokens';
 import Screen, { Body } from '../components/ui/Screen';
 import {
-  Panel, MonoLabel, CtaButton, GhostButton, FilterRow, SectionLabel, ScreenTitle, Tag, TeamBadge, BodyText, Name, Dock, Well,
+  Panel, MonoLabel, CtaButton, GhostButton, FilterRow, SectionLabel, Tag, TeamBadge, BodyText, Name, Dock, Well,
 } from '../components/ui/kit';
 import { useDesktop } from '../components/desktop/useDesktop';
 import { DPage, DDock, DCta, DStep, DTitle, Cols, Col } from '../components/desktop/kit';
@@ -233,25 +233,29 @@ const Draft: React.FC<DraftProps> = ({ season, onPick, onAutoPick, onFinish, onS
           {filtered.map((p) => {
             const r = draft.reports[p.id];
             const on = p.id === focus?.id;
-            return (
+            const row = (
               <Pressable
                 key={p.id}
                 accessibilityRole="button"
+                aria-expanded={on}
                 onPress={() => setFocusId(p.id)}
                 className="flex-row items-center active:opacity-75"
-                style={{ height: 46, gap: 10, borderBottomWidth: 1, borderBottomColor: COLORS.lineSoft, backgroundColor: on ? COLORS.surface : 'transparent' }}
+                style={{ minHeight: 50, gap: 10, borderBottomWidth: 1, borderBottomColor: COLORS.lineSoft, backgroundColor: on ? COLORS.surface : 'transparent' }}
               >
                 <Text style={{ width: 20, textAlign: 'right', fontFamily: FONT.cond800, fontSize: 14, color: COLORS.dim }}>
                   {available.findIndex((x) => x.id === p.id) + 1}
                 </Text>
-                <View style={{ width: desktop ? 220 : 110, minWidth: 0, gap: 1 }}>
-                  <Name size={14.5}>{p.name}</Name>
-                  <Text style={{ fontFamily: FONT.body500, fontSize: 11.5, color: COLORS.dim }}>{formatPositions(p)} · {p.age}a</Text>
+                <View style={{ width: desktop ? 220 : 128, minWidth: 0, gap: 1 }}>
+                  <Name size={15.5}>{p.name}</Name>
+                  <Text style={{ fontFamily: FONT.body500, fontSize: 12, color: COLORS.dim }}>{formatPositions(p)} · {p.age}a</Text>
                 </View>
                 <MiniRail report={r} />
                 <Text style={{ width: 46, textAlign: 'right', fontFamily: FONT.cond700, fontSize: 14, color: COLORS.textSoft }}>{r ? bandText(r) : '—'}</Text>
               </Pressable>
             );
+            // Phone: the prospect opens inside the board, under his own row,
+            // so the board starts above the fold instead of under a big card.
+            return !desktop && on ? <View key={p.id} style={{ gap: SPACE.xs, paddingBottom: SPACE.xs }}>{row}{focusCard}</View> : row;
           })}
         </View>
       </View>
@@ -365,27 +369,26 @@ const Draft: React.FC<DraftProps> = ({ season, onPick, onAutoPick, onFinish, onS
         </Dock>
       }
     >
-      <ScreenTitle
-        title={`Draft de ${seasonStartYearOf(season)}`}
-        right={
-          !draft.complete ? (
-            <View className="items-end">
-              <Text style={{ fontFamily: FONT.cond800, fontSize: 30, lineHeight: 30, color: draft.scoutBudget > 0 ? COLORS.text : COLORS.bad }}>{draft.scoutBudget}</Text>
-              <Text style={{ fontFamily: FONT.cond700, fontSize: 10.5, letterSpacing: 1.5, color: COLORS.muted }}>RELATÓRIOS</Text>
-            </View>
-          ) : undefined
-        }
-      />
-      <BodyText size={14} style={{ paddingHorizontal: 20, marginTop: -10 }}>{subtitle}</BodyText>
+      {/* The tab says "Draft": one line of context instead of a 34px title. */}
+      <View className="flex-row items-center justify-between" style={{ paddingHorizontal: LAYOUT.gutter, paddingTop: SPACE.sm, gap: SPACE.sm }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text numberOfLines={1} style={[TYPE.label, { color: COLORS.muted }]}>Draft de {seasonStartYearOf(season)}</Text>
+          <Text numberOfLines={1} style={[TYPE.headline, { color: userOnClock ? COLORS.good : COLORS.text }]}>{subtitle}</Text>
+        </View>
+        {!draft.complete ? (
+          <View className="items-end">
+            <Text style={{ fontFamily: FONT.cond800, fontSize: 22, lineHeight: 24, color: draft.scoutBudget > 0 ? COLORS.text : COLORS.bad }}>{draft.scoutBudget}</Text>
+            <Text style={[TYPE.label, { color: COLORS.muted }]}>Relatórios</Text>
+          </View>
+        ) : null}
+      </View>
 
-      <Body top={14} gap={14}>
+      <Body top={SPACE.sm}>
         {!draft.complete ? (
           <>
             {queueChips}
 
             <FilterRow items={POSITION_FILTERS} value={posFilter} onChange={setPosFilter} />
-
-            {focusCard}
 
             {boardList}
           </>

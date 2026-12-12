@@ -6,12 +6,12 @@ import { Team, Player } from '../types';
 import { getTeamNickname, getTeamAccent, getTeamCity, TEAM_TITLES } from '../constants';
 import { teamRating } from '../services/formService';
 import { COLORS, FONT, withAlpha, onAccent } from '../src/theme/tokens';
-import { Eyebrow, HeroTitle, TeamBadge, TeamLogo, CtaButton, BodyText, StatStrip } from '../components/ui/kit';
+import { Eyebrow, HeroTitle, TeamBadge, TeamLogo, CtaButton, BodyText, StatStrip, ContextBar } from '../components/ui/kit';
 import { useDesktop } from '../components/desktop/useDesktop';
 import { BackLink } from '../components/desktop/kit';
 
 // Design 1a ("Transmissão"). The two conferences side by side — West red, East
-// blue, the colors they carry through the whole app — fifteen 36px rows each,
+// blue, the colors they carry through the whole app — fifteen 40px rows each,
 // ordered by roster strength. Tapping a row selects it; the CTA confirms.
 
 interface TeamSelectProps {
@@ -24,7 +24,7 @@ interface TeamSelectProps {
   seasonLabel?: string;
 }
 
-const ROW = 36;
+const ROW = 40;
 
 const Column: React.FC<{
   label: string;
@@ -61,8 +61,9 @@ const Column: React.FC<{
             }}
           >
             {on ? <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 3, backgroundColor: '#fff' }} /> : null}
+            {/* The badge alone: badge + logo said the same thing twice and cut
+                "Timberwolves" and "Trail Blazers" on a phone. */}
             <TeamBadge teamId={t.id} width={32} height={22} />
-            <TeamLogo teamId={t.id} size={22} />
             <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontFamily: FONT.cond600, fontSize: 15, color: COLORS.text }}>
               {getTeamNickname(t)}
             </Text>
@@ -104,10 +105,10 @@ const TeamSelect: React.FC<TeamSelectProps> = ({ teams, players, onSelect, onBac
         </View>
         <View style={{ flex: 1, minHeight: 0, flexDirection: 'row', gap: 12, paddingHorizontal: 64, paddingBottom: 40 }}>
           <ScrollView style={{ flex: 1, minWidth: 0 }}>
-            <Column label="Oeste" color={COLORS.west} teams={west} players={players} selected={selected} onPick={setSelected} rowHeight={40} />
+            <Column label="Oeste" color={COLORS.west} teams={west} players={players} selected={selected} onPick={setSelected} rowHeight={44} />
           </ScrollView>
           <ScrollView style={{ flex: 1, minWidth: 0 }}>
-            <Column label="Leste" color={COLORS.east} teams={east} players={players} selected={selected} onPick={setSelected} rowHeight={40} />
+            <Column label="Leste" color={COLORS.east} teams={east} players={players} selected={selected} onPick={setSelected} rowHeight={44} />
           </ScrollView>
           <View style={{ width: 400, backgroundColor: COLORS.surface, borderRadius: 20, overflow: 'hidden' }}>
             {team ? (
@@ -141,12 +142,11 @@ const TeamSelect: React.FC<TeamSelectProps> = ({ teams, players, onSelect, onBac
 
   return (
     <View className="flex-1" style={{ backgroundColor: COLORS.bg }}>
-      <View style={{ paddingTop: insets.top + 6, paddingHorizontal: 20, paddingBottom: 14, gap: 6 }}>
-        <Eyebrow>Passo 2 de 2</Eyebrow>
-        <HeroTitle size={34}>Escolha sua franquia</HeroTitle>
+      <View style={{ paddingTop: insets.top }}>
+        <ContextBar title="Escolha sua franquia" eyebrow={`Nova carreira · passo 2 de 2${seasonLabel ? ` · ${seasonLabel}` : ''}`} onBack={onBack} backA11y="Voltar à era" />
       </View>
 
-      <ScrollView className="flex-1" contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 12 }} showsVerticalScrollIndicator={false}>
+      <ScrollView className="flex-1" contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 12, paddingBottom: 12 }} showsVerticalScrollIndicator={false}>
         <View className="flex-row" style={{ gap: 8 }}>
           <Column label="Oeste" color={COLORS.west} teams={west} players={players} selected={selected} onPick={setSelected} />
           <Column label="Leste" color={COLORS.east} teams={east} players={players} selected={selected} onPick={setSelected} />

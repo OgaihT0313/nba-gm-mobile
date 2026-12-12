@@ -4,8 +4,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SALARY_CAP } from '../constants';
 import type { GmSlot, SaveSummary } from '../services/saveService';
-import { COLORS, FONT, type ThemeMode } from '../src/theme/tokens';
-import { CtaButton, GhostButton, BodyText } from '../components/ui/kit';
+import { COLORS, FONT, LAYOUT, SPACE, TYPE, type ThemeMode } from '../src/theme/tokens';
+import { CtaButton, BodyText, Dock } from '../components/ui/kit';
 import BrandLogo from '../components/BrandLogo';
 import { useDesktop } from '../components/desktop/useDesktop';
 
@@ -38,24 +38,12 @@ const Home: React.FC<HomeProps> = ({ slots, activeSlot, onOpen, onNew, onDelete,
 
   const slotCards = anySave ? (
     <View style={{ gap: 8 }}>
-      <Text style={{ fontFamily: FONT.cond700, fontSize: 11, letterSpacing: 1.5, color: COLORS.muted }}>CARREIRAS SALVAS</Text>
+      <Text style={[TYPE.label, { color: COLORS.muted }]}>Carreiras salvas</Text>
       {([1, 2, 3] as GmSlot[]).map((n) => {
         const s = slots[n - 1];
-        if (!s) {
-          return (
-            <Pressable
-              key={n}
-              accessibilityRole="button"
-              accessibilityLabel={`Nova carreira no espaço ${n}`}
-              onPress={() => onNew(n)}
-              className="active:opacity-80"
-              style={{ borderRadius: 16, borderWidth: 1, borderStyle: 'dashed', borderColor: COLORS.lineStrong, paddingHorizontal: 16, paddingVertical: 14, flexDirection: 'row', alignItems: 'center' }}
-            >
-              <Text style={{ flex: 1, fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.5, color: COLORS.dim }}>ESPAÇO {n} · VAZIO</Text>
-              <Text style={{ fontFamily: FONT.cond800, fontSize: 14, letterSpacing: 1, color: COLORS.textSoft }}>NOVA CARREIRA +</Text>
-            </Pressable>
-          );
-        }
+        // Empty slots stay out of the list: "+ Nova carreira" under it is
+        // the one way to start (it takes the first free slot).
+        if (!s) return null;
         const isActive = n === activeSlot;
         const sure = confirming === n;
         const line = s.rank
@@ -66,7 +54,7 @@ const Home: React.FC<HomeProps> = ({ slots, activeSlot, onOpen, onNew, onDelete,
         return (
           <View
             key={n}
-            style={{ backgroundColor: COLORS.surface, borderRadius: 16, borderWidth: 1, borderColor: isActive ? COLORS.lineStrong : 'transparent', paddingRight: 14, flexDirection: 'row', alignItems: 'center' }}
+            style={{ backgroundColor: COLORS.surface, borderRadius: 16, borderWidth: 1, borderColor: isActive ? COLORS.lineStrong : 'transparent', paddingRight: 12, flexDirection: 'row', alignItems: 'center', gap: 4 }}
           >
             <Pressable
               accessibilityRole="button"
@@ -94,32 +82,39 @@ const Home: React.FC<HomeProps> = ({ slots, activeSlot, onOpen, onNew, onDelete,
               onPress={() => {
                 if (sure) { setConfirming(null); onDelete(n); } else setConfirming(n);
               }}
-              hitSlop={8}
-              style={{ paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, backgroundColor: sure ? COLORS.bad : 'transparent' }}
+              className="active:opacity-75"
+              style={{ minHeight: 40, paddingHorizontal: 12, borderRadius: 10, justifyContent: 'center', borderWidth: 1, borderColor: sure ? COLORS.bad : COLORS.line, backgroundColor: sure ? COLORS.bad : 'transparent' }}
             >
-              <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1, color: sure ? '#ffffff' : COLORS.dim }}>{sure ? 'APAGAR?' : 'APAGAR'}</Text>
+              <Text style={[TYPE.label, { color: sure ? '#ffffff' : COLORS.muted }]}>{sure ? 'Apagar?' : 'Apagar'}</Text>
             </Pressable>
           </View>
         );
       })}
+      {firstEmpty ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Nova carreira no espaço ${firstEmpty}`}
+          onPress={() => onNew(firstEmpty)}
+          className="active:opacity-80"
+          style={{ minHeight: 52, borderRadius: 16, borderWidth: 1, borderStyle: 'dashed', borderColor: COLORS.lineStrong, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center' }}
+        >
+          <Text style={[TYPE.headline, { flex: 1, color: COLORS.text, textTransform: 'uppercase' }]}>+ Nova carreira</Text>
+          <Text style={[TYPE.label, { color: COLORS.dim }]}>Espaço {firstEmpty}</Text>
+        </Pressable>
+      ) : (
+        <BodyText size={13} color={COLORS.dim}>Os 3 espaços estão ocupados: apague um para começar outra carreira.</BodyText>
+      )}
     </View>
   ) : null;
 
   const big = desktop ? { minHeight: 58 } : undefined;
+  // One light button: Continuar when there is a save, Nova carreira when
+  // there is none (with saves, starting another lives in the list).
   const actions = active ? (
-    <>
-      <CtaButton label="Continuar" sub={active.nickname} onPress={() => onOpen(activeSlot)} size={desktop ? 21 : 20} style={big} />
-      {firstEmpty ? (
-        <GhostButton label="Nova carreira" onPress={() => onNew(firstEmpty)} style={desktop ? { minHeight: 48 } : undefined} />
-      ) : (
-        <Text style={{ textAlign: 'center', fontFamily: FONT.body500, fontSize: desktop ? 12 : 11.5, color: COLORS.dim }}>Os 3 espaços estão ocupados: apague um para começar outra carreira</Text>
-      )}
-    </>
-  ) : firstEmpty ? (
+    <CtaButton label="Continuar" sub={active.nickname} onPress={() => onOpen(activeSlot)} size={desktop ? 21 : 20} style={big} />
+  ) : !anySave && firstEmpty ? (
     <CtaButton label="Nova carreira" onPress={() => onNew(firstEmpty)} size={desktop ? 21 : 20} style={big} />
-  ) : (
-    <Text style={{ textAlign: 'center', fontFamily: FONT.body500, fontSize: 12, color: COLORS.dim }}>Toque numa carreira para continuar</Text>
-  );
+  ) : null;
 
   // The other mode: a player, not a GM. Its own save, its own screens.
   const careerCard = onCareer ? (
@@ -166,7 +161,7 @@ const Home: React.FC<HomeProps> = ({ slots, activeSlot, onOpen, onNew, onDelete,
         </View>
         <View style={{ width: 520, backgroundColor: COLORS.navBg, borderLeftWidth: 1, borderLeftColor: COLORS.line, paddingTop: 96, paddingHorizontal: 48, paddingBottom: 72, justifyContent: 'space-between' }}>
           {slotCards ?? <View />}
-          <View style={{ gap: 8 }}>{actions}</View>
+          {actions ? <View style={{ gap: 8 }}>{actions}</View> : <View />}
         </View>
       </View>
     );
@@ -176,12 +171,13 @@ const Home: React.FC<HomeProps> = ({ slots, activeSlot, onOpen, onNew, onDelete,
     <View className="flex-1" style={{ backgroundColor: COLORS.bg }}>
       <ScrollView
         className="flex-1"
-        contentContainerStyle={{ paddingTop: insets.top + 28, paddingHorizontal: 20, paddingBottom: 12, gap: 26 }}
+        contentContainerStyle={{ paddingTop: insets.top + SPACE.lg, paddingHorizontal: LAYOUT.gutter, paddingBottom: SPACE.sm, gap: SPACE.lg }}
         showsVerticalScrollIndicator={false}
       >
-        <View>
-          <BrandLogo size={96} />
-          <BodyText size={15} style={{ marginTop: 14 }}>Monte a franquia. Aguente o dono. Ganhe o anel.</BodyText>
+        {/* 64, not 96: the saves are what this screen is for. */}
+        <View className="flex-row items-center" style={{ gap: SPACE.md }}>
+          <BrandLogo size={64} />
+          <BodyText size={14} style={{ flex: 1 }}>Monte a franquia. Aguente o dono. Ganhe o anel.</BodyText>
         </View>
 
         {slotCards}
@@ -189,9 +185,7 @@ const Home: React.FC<HomeProps> = ({ slots, activeSlot, onOpen, onNew, onDelete,
         {leagueData}
       </ScrollView>
 
-      <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 20, gap: 8 }}>
-        {actions}
-      </View>
+      {actions ? <Dock>{actions}</Dock> : null}
     </View>
   );
 };

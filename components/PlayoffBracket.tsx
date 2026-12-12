@@ -4,7 +4,7 @@ import { View, Text, Dimensions, Pressable } from 'react-native';
 import { PlayoffState, PlayoffSeries, PlayInBracket, Team } from '../types';
 import { getTeamAccent, tricodeOf, getTeamNickname } from '../constants';
 import { COLORS, FONT, withAlpha } from '../src/theme/tokens';
-import { SectionLabel } from './ui/kit';
+import { SectionLabel, FilterRow, TeamBadge, Name, BodyText } from './ui/kit';
 import Trophy from './Trophy';
 import { useDesktop } from './desktop/useDesktop';
 import { useLeague } from './LeagueContext';
@@ -184,6 +184,129 @@ const PlayInColumn: React.FC<{
   );
 };
 
+
+/**
+ * Phone: the 366px graphic shrank tricodes to 11px and seeds to 8.5px. On a
+ * phone the bracket reads as lists instead — one conference (or the Finals)
+ * at a time, a round per section, each series a card with full names.
+ */
+const SeriesCard: React.FC<{ series: PlayoffSeries; seed: (id: string) => number | string; color: string; userTeamId?: string; live?: boolean }> = ({
+  series, seed, color, userTeamId, live,
+}) => {
+  const league = useLeague();
+  const [wa, wb] = seriesWins(series);
+  const decided = !!series.w;
+  const mine = !!userTeamId && series.m.some((t) => t?.id === userTeamId);
+  const outline = live ? COLORS.bad : mine ? getTeamAccent(userTeamId!).primary : COLORS.line;
+  return (
+    <View style={{ backgroundColor: COLORS.surface, borderRadius: 12, borderWidth: 1, borderColor: outline, overflow: 'hidden' }}>
+      {series.m.map((team, i) => {
+        if (!team) {
+          return (
+            <View key={i} style={{ height: 44, justifyContent: 'center', paddingHorizontal: 12, borderTopWidth: i ? 1 : 0, borderTopColor: COLORS.lineSoft }}>
+              <BodyText size={13} color={COLORS.dim}>{series.bye ? 'Folga' : 'A definir'}</BodyText>
+            </View>
+          );
+        }
+        const won = decided && series.w!.id === team.id;
+        const lost = decided && !won;
+        const wins = i === 0 ? wa : wb;
+        return (
+          <Pressable
+            key={team.id}
+            accessibilityRole="button"
+            accessibilityLabel={`${getTeamNickname(team)}, ${wins} vitórias`}
+            onPress={league?.openTeam ? () => league.openTeam!(team.id) : undefined}
+            disabled={!league?.openTeam}
+            className="flex-row items-center active:opacity-70"
+            style={{
+              height: 44, gap: 10, paddingHorizontal: 12, opacity: lost ? 0.45 : 1,
+              backgroundColor: team.id === userTeamId ? withAlpha(getTeamAccent(team.id).primary, 0.22) : 'transparent',
+              borderTopWidth: i ? 1 : 0, borderTopColor: COLORS.lineSoft,
+            }}
+          >
+            <Text style={{ width: 16, textAlign: 'right', fontFamily: FONT.cond700, fontSize: 13, color: COLORS.dim }}>{seed(team.id)}</Text>
+            <TeamBadge teamId={team.id} width={30} height={20} />
+            <Name size={15} style={{ flex: 1 }}>{getTeamNickname(team)}</Name>
+            <Text style={{ fontFamily: FONT.cond800, fontSize: 20, color: won ? color : COLORS.textSoft, fontVariant: ['tabular-nums'] }}>
+              {series.m[0] && series.m[1] ? wins : ''}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+};
+
+const PHONE_ROUNDS = [
+  ['round1', '1ª rodada'],
+  ['round2', 'Semifinal'],
+  ['round3', 'Final da conferência'],
+] as const;
+
+const PhoneBracket: React.FC<{ playoffState: PlayoffState; userTeamId?: string }> = ({ playoffState, userTeamId }) => {
+  const { east, west, finals, champion, pendingDecider: pending } = playoffState;
+  const userConf = userTeamId && seedWithinConference(east, userTeamId) !== -1 ? 'east' : 'west';
+  const finalsLive = !!finals && !!finals.m[0] && !!finals.m[1];
+  const [view, setView] = useState<'west' | 'east' | 'finals'>(finalsLive ? 'finals' : userConf);
+  const finalsSeed = (id: string) => {
+    const e = seedWithinConference(east, id);
+    return e !== -1 ? e : seedWithinConference(west, id);
+  };
+
+  return (
+    <View style={{ gap: 12 }}>
+      <FilterRow
+        items={[{ id: 'west', label: 'Oeste' }, { id: 'east', label: 'Leste' }, { id: 'finals', label: 'Finais' }]}
+        value={view}
+        onChange={(id) => setView(id as typeof view)}
+      />
+      {view === 'finals' ? (
+        <View style={{ gap: 8 }}>
+          <SectionLabel color={COLORS.gold}>Finais da NBA</SectionLabel>
+          {finals && (finals.m[0] || finals.m[1]) ? (
+            <SeriesCard series={finals} seed={finalsSeed} color={COLORS.gold} userTeamId={userTeamId} live={pending?.scope === 'finals'} />
+          ) : (
+            <BodyText size={13} color={COLORS.dim}>Os campeões de conferência ainda não saíram.</BodyText>
+          )}
+          {champion ? (
+            <Text style={{ fontFamily: FONT.cond800, fontSize: 15, letterSpacing: 1, color: COLORS.gold, textTransform: 'uppercase' }}>
+              {getTeamNickname(champion)} campeão
+            </Text>
+          ) : null}
+        </View>
+      ) : (
+        (() => {
+          const conf = view === 'east' ? east : west;
+          const color = view === 'east' ? COLORS.east : COLORS.west;
+          const seed = (id: string) => {
+            const n = seedWithinConference(conf, id);
+            return n !== -1 ? n : '';
+          };
+          return PHONE_ROUNDS.map(([round, label]) => {
+            const list = conf.bracket[round].filter((x) => x.m[0] || x.m[1]);
+            return (
+              <View key={round} style={{ gap: 8 }}>
+                <SectionLabel color={color}>{label}</SectionLabel>
+                {list.length ? list.map((series, i) => (
+                  <SeriesCard
+                    key={i}
+                    series={series}
+                    seed={seed}
+                    color={color}
+                    userTeamId={userTeamId}
+                    live={pending?.scope === 'conference' && pending.conf === view && pending.round === round && pending.index === conf.bracket[round].indexOf(series)}
+                  />
+                )) : <BodyText size={13} color={COLORS.dim}>Sai quando a rodada anterior acabar.</BodyText>}
+              </View>
+            );
+          });
+        })()
+      )}
+    </View>
+  );
+};
+
 const PlayoffBracket: React.FC<{ playoffState: PlayoffState | null; userTeamId?: string }> = ({
   playoffState,
   userTeamId,
@@ -230,12 +353,15 @@ const PlayoffBracket: React.FC<{ playoffState: PlayoffState | null; userTeamId?:
         if (w > 0 && Math.round(w) !== Math.round(width)) setWidth(w);
       }}>
         <View className="flex-row" style={{ gap: 12 }}>
-          {west.playIn ? <PlayInColumn label="Oeste · Play-in" color={COLORS.west} playIn={west.playIn} conf={west} userTeamId={userTeamId} width={colW} big={big} /> : null}
-          {east.playIn ? <PlayInColumn label="Leste · Play-in" color={COLORS.east} playIn={east.playIn} conf={east} userTeamId={userTeamId} width={colW} big={big} /> : null}
+          {/* Always the big rows: a column is ~170px wide even on a phone, room for seed, tricode, name and wins. */}
+          {west.playIn ? <PlayInColumn label="Oeste · Play-in" color={COLORS.west} playIn={west.playIn} conf={west} userTeamId={userTeamId} width={colW} big /> : null}
+          {east.playIn ? <PlayInColumn label="Leste · Play-in" color={COLORS.east} playIn={east.playIn} conf={east} userTeamId={userTeamId} width={colW} big /> : null}
         </View>
       </View>
     );
   }
+
+  if (!big) return <PhoneBracket playoffState={playoffState} userTeamId={userTeamId} />;
 
   const LABELS: [number, number, string][] = [
     [COL_X.wR1, BOX_W, '1ª rod.'], [COL_X.wR2, BOX_W, 'Semi'], [COL_X.wR3, BOX_W, 'Final'],

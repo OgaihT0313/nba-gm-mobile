@@ -2,9 +2,9 @@ import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 
 import { AllStarResult, Player, Team } from '../types';
-import { COLORS, FONT } from '../src/theme/tokens';
+import { COLORS, FONT, SPACE } from '../src/theme/tokens';
 import Screen, { Body } from '../components/ui/Screen';
-import { Panel, ScreenTitle, SectionLabel, BodyText, Name, TeamBadge } from '../components/ui/kit';
+import { Panel, TabHeader, SectionLabel, BodyText, Name, TeamBadge } from '../components/ui/kit';
 import { useDesktop } from '../components/desktop/useDesktop';
 import { DPage, DTitle, Cols, Col, Hover } from '../components/desktop/kit';
 import { useLeague } from '../components/LeagueContext';
@@ -46,8 +46,8 @@ const AllStarWeekend: React.FC<AllStarWeekendProps> = ({ allStar, players, teams
     }
     return (
       <Screen heroHeight={100}>
-        <ScreenTitle label="Meio da temporada" title="All-Star Weekend" />
-        <Body top={0}>
+        <TabHeader eyebrow="Meio da temporada" title="All-Star Weekend" />
+        <Body top={SPACE.sm}>
           <Panel>
             <BodyText>O All-Star Weekend acontece no jogo {allStarGame} da temporada regular.</BodyText>
           </Panel>
@@ -149,9 +149,9 @@ const AllStarWeekend: React.FC<AllStarWeekendProps> = ({ allStar, players, teams
 
   return (
     <Screen heroHeight={100}>
-      <ScreenTitle label="Meio da temporada" title="All-Star Weekend" />
+      <TabHeader eyebrow="Meio da temporada" title="All-Star Weekend" />
 
-      <Body top={0} gap={14}>
+      <Body top={SPACE.sm}>
         <View style={{ borderRadius: 20, overflow: 'hidden', flexDirection: 'row', backgroundColor: COLORS.surface }}>
           <View style={{ flex: 1, backgroundColor: COLORS.west, paddingHorizontal: 14, paddingTop: 14, paddingBottom: 12, gap: 2 }}>
             <Text style={{ fontFamily: FONT.cond700, fontSize: 11, letterSpacing: 1.5, color: 'rgba(255,255,255,0.85)' }}>OESTE</Text>

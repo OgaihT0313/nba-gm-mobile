@@ -4,8 +4,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Player, Team } from '../types';
 import { getPlayerPositions, formatPositions, tricodeOf } from '../constants';
-import { COLORS, FONT, ovrColor } from '../src/theme/tokens';
-import { ScreenTitle, BodyText, Name, PlayerFace } from '../components/ui/kit';
+import { COLORS, FONT, LAYOUT, SPACE, TYPE, ovrColor } from '../src/theme/tokens';
+import { TabHeader, BodyText, Name, PlayerFace } from '../components/ui/kit';
 import { useInHub } from '../components/ui/HubTabs';
 import PlayerDetailModal from '../components/PlayerDetailModal';
 import ScoutAdvisor from '../components/ScoutAdvisor';
@@ -69,6 +69,10 @@ const Scout: React.FC<ScoutProps> = ({ players, teams, userTeamId, autoFocusSear
   const [ageFilter, setAgeFilter] = useState('TODOS');
   const [ovrFilter, setOvrFilter] = useState('TODOS');
   const [selected, setSelected] = useState<Player | null>(null);
+  // Phone: the four filter lines fold behind one button, so the list starts
+  // above the fold. They open on their own while any of them is set.
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const activeFilters = [listFilter, posFilter, ageFilter, ovrFilter].filter((f) => f !== 'TODOS').length;
 
   const userTeam = teams.find((t) => t.id === userTeamId);
 
@@ -184,27 +188,43 @@ const Scout: React.FC<ScoutProps> = ({ players, teams, userTeamId, autoFocusSear
   }
 
   const header = (
-    <View style={{ paddingTop: topInset + 4 }}>
-      <ScreenTitle title="Scout" />
-      <BodyText size={14} style={{ paddingHorizontal: 20, marginTop: -10 }}>Olho na liga · {activeCount} jogadores</BodyText>
+    <View style={{ paddingTop: topInset }}>
+      <TabHeader eyebrow={`Olho na liga · ${activeCount} jogadores`} title="Busque qualquer jogador" />
 
-      <View style={{ paddingHorizontal: 14, marginTop: 12, gap: 10 }}>
-        {userTeam ? <ScoutAdvisor userTeam={userTeam} teams={teams} players={players} onSelectPlayer={setSelected} /> : null}
-
-        {searchBox}
-
-        <View style={{ gap: 7 }}>
-          <FilterLine label="Lista" items={LIST_FILTERS} value={listFilter} onChange={setListFilter} />
-          <FilterLine label="Posição" items={POSITION_FILTERS} value={posFilter} onChange={setPosFilter} />
-          <FilterLine label="Idade" items={AGE_FILTERS} value={ageFilter} onChange={setAgeFilter} />
-          <FilterLine label="Overall" items={OVR_FILTERS} value={ovrFilter} onChange={setOvrFilter} />
+      <View style={{ paddingHorizontal: LAYOUT.gutter, marginTop: SPACE.sm, gap: SPACE.xs }}>
+        <View className="flex-row" style={{ gap: SPACE.xs }}>
+          <View style={{ flex: 1 }}>{searchBox}</View>
+          <Pressable
+            accessibilityRole="button"
+            aria-expanded={filtersOpen}
+            accessibilityLabel={activeFilters ? `Filtros, ${activeFilters} ativos` : 'Filtros'}
+            onPress={() => setFiltersOpen((o) => !o)}
+            className="flex-row items-center active:opacity-75"
+            style={{ gap: 6, paddingHorizontal: 14, minHeight: LAYOUT.touch, borderRadius: 12, backgroundColor: activeFilters ? COLORS.ctaFill : COLORS.surface2 }}
+          >
+            <Text style={[TYPE.label, { color: activeFilters ? COLORS.ctaInk : COLORS.text }]}>
+              Filtros{activeFilters ? ` · ${activeFilters}` : ''}
+            </Text>
+            <Text style={{ fontSize: 10, color: activeFilters ? COLORS.ctaInk : COLORS.muted }}>{filtersOpen ? '▲' : '▼'}</Text>
+          </Pressable>
         </View>
 
-        <View className="flex-row justify-between" style={{ paddingTop: 4, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: COLORS.line }}>
-          <Text style={{ fontFamily: FONT.cond700, fontSize: 10.5, letterSpacing: 1.5, color: COLORS.faint }}>
-            {results.length} {results.length === 1 ? 'JOGADOR' : 'JOGADORES'}
+        {filtersOpen ? (
+          <View style={{ gap: 7 }}>
+            <FilterLine label="Lista" items={LIST_FILTERS} value={listFilter} onChange={setListFilter} />
+            <FilterLine label="Posição" items={POSITION_FILTERS} value={posFilter} onChange={setPosFilter} />
+            <FilterLine label="Idade" items={AGE_FILTERS} value={ageFilter} onChange={setAgeFilter} />
+            <FilterLine label="Overall" items={OVR_FILTERS} value={ovrFilter} onChange={setOvrFilter} />
+          </View>
+        ) : null}
+
+        {userTeam ? <ScoutAdvisor userTeam={userTeam} teams={teams} players={players} onSelectPlayer={setSelected} /> : null}
+
+        <View className="flex-row justify-between" style={{ paddingTop: SPACE.xxs, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: COLORS.line }}>
+          <Text style={[TYPE.label, { color: COLORS.muted }]}>
+            {results.length} {results.length === 1 ? 'jogador' : 'jogadores'}
           </Text>
-          <Text style={{ fontFamily: FONT.cond700, fontSize: 10.5, letterSpacing: 1.5, color: COLORS.faint }}>IDADE · SALÁRIO · OVR</Text>
+          <Text style={[TYPE.label, { color: COLORS.muted }]}>Idade · salário · OVR</Text>
         </View>
       </View>
     </View>
@@ -225,12 +245,12 @@ const Scout: React.FC<ScoutProps> = ({ players, teams, userTeamId, autoFocusSear
             accessibilityRole="button"
             onPress={() => setSelected(item)}
             className="flex-row items-center active:opacity-75"
-            style={{ height: 54, gap: 10, marginHorizontal: 14, borderBottomWidth: 1, borderBottomColor: COLORS.lineSoft }}
+            style={{ minHeight: 56, gap: 10, marginHorizontal: LAYOUT.gutter, borderBottomWidth: 1, borderBottomColor: COLORS.lineSoft }}
           >
             <PlayerFace player={item} teamId={item.team?.id} size={36} />
             <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-              <Name size={15}>{item.name}</Name>
-              <Text style={{ fontFamily: FONT.body500, fontSize: 11.5, color: COLORS.dim }}>
+              <Name size={15.5}>{item.name}</Name>
+              <Text style={{ fontFamily: FONT.body500, fontSize: 12.5, color: COLORS.dim }}>
                 {formatPositions(item)} ·{' '}
                 {item.team
                   ? <Text style={{ fontFamily: FONT.cond700, color: COLORS.textSoft }}>{tricodeOf(item.team.id)}</Text>
@@ -239,7 +259,7 @@ const Scout: React.FC<ScoutProps> = ({ players, teams, userTeamId, autoFocusSear
                     : <Text style={{ fontFamily: FONT.cond700, color: COLORS.good }}>LIVRE</Text>}
               </Text>
             </View>
-            <Text style={{ fontFamily: FONT.cond600, fontSize: 12.5, color: COLORS.muted }}>{item.age}a · {money(item.salary)}</Text>
+            <Text style={{ fontFamily: FONT.cond600, fontSize: 13.5, color: COLORS.muted }}>{item.age}a · {money(item.salary)}</Text>
             <Text style={{ width: 28, textAlign: 'right', fontFamily: FONT.cond800, fontSize: 20, color: ovrColor(item.ovr) }}>{item.ovr}</Text>
           </Pressable>
         )}

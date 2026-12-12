@@ -3,9 +3,9 @@ import { View, Text, Pressable } from 'react-native';
 
 import { Player, Team, PlayerSeasonStats } from '../types';
 import { getTeamAccent } from '../constants';
-import { COLORS, FONT, withAlpha, ovrColor } from '../src/theme/tokens';
+import { COLORS, FONT, SPACE, withAlpha, ovrColor } from '../src/theme/tokens';
 import Screen, { Body } from '../components/ui/Screen';
-import { ScreenTitle, TeamBadge, Panel, BodyText, Name, PlayerFace } from '../components/ui/kit';
+import { TeamBadge, Panel, BodyText, Name, PlayerFace, TabHeader, FilterRow } from '../components/ui/kit';
 import { useDesktop } from '../components/desktop/useDesktop';
 import { DPage, DTitle, Hover, Cols, Col } from '../components/desktop/kit';
 import PlayerPhoto from '../components/ui/PlayerPhoto';
@@ -85,9 +85,8 @@ const LeagueLeaders: React.FC<{ players: { [key: string]: Player }; teams: Team[
     }
     return (
       <Screen heroHeight={100}>
-        <ScreenTitle title="Líderes da liga" />
-        <BodyText style={{ paddingHorizontal: 20, marginTop: -8 }}>Sem jogos ainda · os melhores pela nota</BodyText>
-        <Body top={14} gap={0}>
+        <TabHeader eyebrow="Sem jogos ainda" title="Os melhores pela nota" />
+        <Body top={SPACE.sm} gap={0}>
           {topByOvr.map((p, i) => (
             <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={p.name} onPress={() => openPlayer(p.id)} className="flex-row items-center active:opacity-70" style={{ height: 44, gap: 10, borderBottomWidth: 1, borderBottomColor: COLORS.lineSoft }}>
               <Text style={{ width: 20, textAlign: 'right', fontFamily: FONT.cond800, fontSize: 15, color: COLORS.dim }}>{i + 1}</Text>
@@ -189,27 +188,10 @@ const LeagueLeaders: React.FC<{ players: { [key: string]: Player }; teams: Team[
 
   return (
     <Screen heroHeight={100}>
-      <ScreenTitle title="Líderes da liga" />
-      <BodyText style={{ paddingHorizontal: 20, marginTop: -10 }}>Após {gamesIn} {gamesIn === 1 ? 'jogo' : 'jogos'} · média por partida</BodyText>
+      <TabHeader eyebrow={`Após ${gamesIn} ${gamesIn === 1 ? 'jogo' : 'jogos'} · média por partida`} title={CATEGORIES.find((c) => c.key === cat)?.label ?? ''} />
 
-      <Body top={14} gap={14}>
-        <View className="flex-row" style={{ gap: 6 }}>
-          {CATEGORIES.map((c) => {
-            const on = c.key === cat;
-            return (
-              <Pressable
-                key={c.key}
-                accessibilityRole="tab"
-                aria-selected={on}
-                onPress={() => setCat(c.key)}
-                className="active:opacity-75"
-                style={{ flex: 1, height: 44, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? COLORS.ctaFill : COLORS.surface2 }}
-              >
-                <Text style={{ fontFamily: FONT.cond800, fontSize: 14, letterSpacing: 1.1, color: on ? COLORS.ctaInk : COLORS.muted }}>{c.abbr}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
+      <Body top={SPACE.sm}>
+        <FilterRow items={CATEGORIES.map((c) => ({ id: c.key, label: c.abbr }))} value={cat} onChange={(id) => setCat(id as StatKey)} />
 
         {top && topTeam ? (
           <Pressable accessibilityRole="button" accessibilityLabel={top.name} onPress={() => openPlayer(top.id)} className="active:opacity-80">

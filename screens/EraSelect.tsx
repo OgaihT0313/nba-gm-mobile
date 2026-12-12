@@ -3,8 +3,8 @@ import { View, Text, Pressable, ScrollView } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ERA_GROUPS, eraById, type EraGroup } from '../data/eras';
-import { COLORS, FONT, withAlpha } from '../src/theme/tokens';
-import { Eyebrow, HeroTitle, BodyText } from '../components/ui/kit';
+import { COLORS, FONT, LAYOUT, SPACE, TYPE, withAlpha } from '../src/theme/tokens';
+import { Eyebrow, HeroTitle, BodyText, ContextBar } from '../components/ui/kit';
 import { useDesktop } from '../components/desktop/useDesktop';
 import { Hover, BackLink } from '../components/desktop/kit';
 
@@ -54,9 +54,12 @@ const Row: React.FC<{ big: string; title: string; sub: string; onPress: () => vo
         onPress={onMore}
         hitSlop={6}
         className="active:opacity-60"
-        style={{ width: 48, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' }}
+        // A second target on the card, so it reads as one: its own column,
+        // split by a rule, saying what it opens.
+        style={{ width: 60, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderLeftColor: COLORS.line }}
       >
-        <Text style={{ fontFamily: FONT.cond700, fontSize: 22, color: '#4A4950' }}>›</Text>
+        <Text style={{ fontFamily: FONT.cond700, fontSize: 22, lineHeight: 22, color: COLORS.textSoft }}>›</Text>
+        <Text style={[TYPE.label, { fontSize: 10, color: COLORS.muted }]}>Anos</Text>
       </Pressable>
     ) : <View style={{ width: 14 }} />}
   </View>
@@ -149,14 +152,10 @@ const EraSelect: React.FC<EraSelectProps> = ({ onSelect, onBack }) => {
   if (expandedGroup) {
     return (
       <View className="flex-1" style={{ backgroundColor: COLORS.bg }}>
-        <View style={{ paddingTop: insets.top + 6, paddingHorizontal: 20, paddingBottom: 16, gap: 6 }}>
-          <Pressable accessibilityRole="button" onPress={() => setExpandedGroup(null)} className="active:opacity-60" hitSlop={8}>
-            <Text style={{ fontFamily: FONT.cond700, fontSize: 14, letterSpacing: 1.4, color: COLORS.text }}>‹ VOLTAR</Text>
-          </Pressable>
-          <Eyebrow>Temporada inicial · {expandedGroup.spanLabel}</Eyebrow>
-          <HeroTitle size={34}>{expandedGroup.label}</HeroTitle>
+        <View style={{ paddingTop: insets.top }}>
+          <ContextBar title={expandedGroup.label} eyebrow={`Temporada inicial · ${expandedGroup.spanLabel}`} onBack={() => setExpandedGroup(null)} backA11y="Voltar às eras" />
         </View>
-        <ScrollView className="flex-1" contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 24, gap: 8 }} showsVerticalScrollIndicator={false}>
+        <ScrollView className="flex-1" contentContainerStyle={{ paddingHorizontal: LAYOUT.gutter, paddingTop: SPACE.md, paddingBottom: 24, gap: 8 }} showsVerticalScrollIndicator={false}>
           {expandedGroup.seasonIds.map((eraId) => {
             const era = eraById(eraId);
             if (!era) return null;
@@ -169,12 +168,12 @@ const EraSelect: React.FC<EraSelectProps> = ({ onSelect, onBack }) => {
 
   return (
     <View className="flex-1" style={{ backgroundColor: COLORS.bg }}>
-      <View style={{ paddingTop: insets.top + 6, paddingHorizontal: 20, paddingBottom: 16, gap: 6 }}>
-        <Eyebrow>Passo 1 de 2</Eyebrow>
-        <HeroTitle size={34}>Escolha sua era</HeroTitle>
+      {/* The era had no way back to the saves on a phone. */}
+      <View style={{ paddingTop: insets.top }}>
+        <ContextBar title="Escolha sua era" eyebrow="Nova carreira · passo 1 de 2" onBack={onBack} backA11y="Início e saves" />
       </View>
 
-      <ScrollView className="flex-1" contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 24, gap: 8 }} showsVerticalScrollIndicator={false}>
+      <ScrollView className="flex-1" contentContainerStyle={{ paddingHorizontal: LAYOUT.gutter, paddingTop: SPACE.md, paddingBottom: 24, gap: 8 }} showsVerticalScrollIndicator={false}>
         {/* The live league: the default, so the one inverted card. */}
         <Pressable accessibilityRole="button" accessibilityLabel="2026-27" onPress={() => onSelect(null)} className="active:opacity-80">
           <View style={{ backgroundColor: COLORS.ctaFill, borderRadius: 18, padding: 16, gap: 4 }}>
@@ -199,7 +198,7 @@ const EraSelect: React.FC<EraSelectProps> = ({ onSelect, onBack }) => {
         ))}
 
         <BodyText size={12} color={COLORS.dim} style={{ marginTop: 6, paddingHorizontal: 4 }}>
-          Toque numa era para começar na primeira temporada dela, ou no › para escolher a temporada inicial. Fotos e títulos de franquia mostram o dado mais recente, mesmo numa era antiga.
+          Toque numa era para começar na primeira temporada dela, ou em Anos para escolher a temporada. Fotos e títulos de franquia mostram o dado mais recente, mesmo numa era antiga.
         </BodyText>
       </ScrollView>
     </View>

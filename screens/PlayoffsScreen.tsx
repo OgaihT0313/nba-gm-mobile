@@ -3,10 +3,10 @@ import { View, Text, ScrollView } from 'react-native';
 
 import { SeasonState, PlayoffSeries, PlayoffStage } from '../types';
 import { getTeamNickname } from '../constants';
-import { COLORS, FONT } from '../src/theme/tokens';
+import { COLORS, FONT, LAYOUT, SPACE } from '../src/theme/tokens';
 import { useTheme } from '../src/theme/ThemeProvider';
 import Screen, { Body } from '../components/ui/Screen';
-import { Panel, CtaButton, ScreenTitle, SectionLabel, BodyText, TeamBadge, Name, Dock } from '../components/ui/kit';
+import { Panel, CtaButton, TabHeader, SectionLabel, BodyText, TeamBadge, Name, Dock } from '../components/ui/kit';
 import PlayoffBracket, { seriesWins } from '../components/PlayoffBracket';
 import { simulationEngine } from '../services/simulationService';
 import { useDesktop } from '../components/desktop/useDesktop';
@@ -231,12 +231,12 @@ const PlayoffsScreen: React.FC<PlayoffsScreenProps> = ({ season, onAdvanceRound,
         ) : undefined
       }
     >
-      <ScreenTitle label={`Temporada ${season.gmLegacy.seasons + 1} · ${STAGE_LABEL[stage] ?? ''}`} title="Playoffs" />
-      <View style={{ paddingHorizontal: 20, marginTop: -4 }}>{stageChips}</View>
+      <TabHeader eyebrow={`Temporada ${season.gmLegacy.seasons + 1}`} title={STAGE_LABEL[stage] ?? 'Playoffs'} />
+      <View style={{ paddingHorizontal: LAYOUT.gutter, marginTop: SPACE.xs }}>{stageChips}</View>
 
-      <Body top={16} gap={16}>
-        {bracket}
+      <Body top={SPACE.md}>
         {seriesCard}
+        {bracket}
         {pathCard}
       </Body>
     </Screen>

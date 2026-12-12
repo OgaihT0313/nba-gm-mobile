@@ -1,12 +1,11 @@
 import React, { useState } from 'react';
-import { View, Text, Pressable } from 'react-native';
 
 import { SeasonState } from '../types';
 import { teamGamesPlayed, seasonGamesOf } from '../services/scheduleService';
 import { isRival } from '../services/rivalryService';
-import { COLORS, FONT, onAccent } from '../src/theme/tokens';
+import { COLORS, SPACE } from '../src/theme/tokens';
 import Screen, { Body } from '../components/ui/Screen';
-import { ScreenTitle, BodyText, Panel } from '../components/ui/kit';
+import { BodyText, Panel, TabHeader, FilterRow } from '../components/ui/kit';
 import { useDesktop } from '../components/desktop/useDesktop';
 import { DPage, DTitle, DLabel, Cols, Col } from '../components/desktop/kit';
 import StandingsTable from '../components/StandingsTable';
@@ -55,26 +54,10 @@ const StandingsScreen: React.FC<{ season: SeasonState }> = ({ season }) => {
 
   return (
     <Screen heroHeight={100}>
-      <ScreenTitle title="Classificação" label={`Jogo ${teamGamesPlayed(userTeam)} de ${seasonGamesOf(season.schedule)}`} />
+      <TabHeader eyebrow={`Jogo ${teamGamesPlayed(userTeam)} de ${seasonGamesOf(season.schedule)}`} title="Classificação por conferência" />
 
-      <Body top={0} gap={12}>
-        <View className="flex-row" style={{ gap: 4, backgroundColor: COLORS.surface, borderRadius: 12, padding: 4 }}>
-          {confTabs().map((t) => {
-            const on = t.id === conf;
-            return (
-              <Pressable
-                key={t.id}
-                accessibilityRole="tab"
-                aria-selected={on}
-                onPress={() => setConf(t.id)}
-                className="active:opacity-75"
-                style={{ flex: 1, height: 38, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? t.color : 'transparent' }}
-              >
-                <Text style={{ fontFamily: FONT.cond800, fontSize: 14, letterSpacing: 1.4, color: on ? onAccent(t.color) : COLORS.dim, textTransform: 'uppercase' }}>{t.label}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
+      <Body top={SPACE.sm}>
+        <FilterRow items={confTabs().map((t) => ({ id: t.id, label: t.label }))} value={conf} onChange={(id) => setConf(id as 'West' | 'East')} />
 
         <StandingsTable
           teams={season.teams}
