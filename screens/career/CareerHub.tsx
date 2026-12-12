@@ -12,12 +12,14 @@ import { getTeamAccent, getTeamNickname, getTeamTricode, tricodeOf } from '../..
 import type { PlayerAttributes } from '../../types';
 import { personalityOf } from '../../services/personalityService';
 import { sortStandings } from '../../services/scheduleService';
-import { TeamBadge } from '../../components/ui/kit';
+import { TeamBadge, ContextBar, SplitCta } from '../../components/ui/kit';
+import { useDesktop } from '../../components/desktop/useDesktop';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { CareerState, WeeklyTraining } from '../../services/career/careerTypes';
 import { me, myTeam, nextGame, seasonLabel } from '../../services/career/careerLeague';
 import { roleOf, TRAINING_META, canSpend, pointCost, getRotationWeightsFor } from '../../services/career/careerTrust';
 import { styleById } from '../../services/career/careerCreate';
-import { Page, Label, Title, Body, Box, Option, Bar, Tabs, Cta, Ghost } from './careerUi';
+import { Page, Label, Title, Body, Box, Option, Bar, Tabs, Cta, CareerChrome } from './careerUi';
 import { LifeTab, PressCard, ExtensionCard, OffersCard, type LifeActions } from './CareerLife';
 import { contractEnding, lockerHome } from '../../services/career/careerLife';
 import { LegacyBoxes } from './CareerLegacy';
@@ -57,19 +59,73 @@ const trustColor = (t: number) => (t >= 58 ? COLORS.good : t >= 42 ? COLORS.text
 
 const CareerHub: React.FC<{ career: CareerState; busy: string | null; actions: HubActions }> = ({ career, busy, actions }) => {
   const [tab, setTab] = useState<Tab>('hoje');
+  const insets = useSafeAreaInsets();
+  const desktop = useDesktop();
   const team = myTeam(career);
+  const p = me(career);
   const accent = getTeamAccent(team?.id);
-  return (
-    <View style={{ flex: 1, backgroundColor: COLORS.bg }}>
-      <View style={{ flex: 1 }}>
-        {tab === 'hoje' ? <Today career={career} busy={busy} actions={actions} /> : null}
-        {tab === 'treino' ? <Training career={career} actions={actions} /> : null}
-        {tab === 'time' ? <TeamTab career={career} /> : null}
-        {tab === 'vida' ? <LifeTab career={career} actions={actions} /> : null}
-        {tab === 'carreira' ? <CareerTab career={career} actions={actions} /> : null}
-      </View>
-      <Tabs tabs={TABS} active={tab} onChange={setTab} accent={accent.primary} />
+  const body = (
+    <View style={{ flex: 1 }}>
+      {tab === 'hoje' ? <Today career={career} busy={busy} actions={actions} /> : null}
+      {tab === 'treino' ? <Training career={career} actions={actions} /> : null}
+      {tab === 'time' ? <TeamTab career={career} /> : null}
+      {tab === 'vida' ? <LifeTab career={career} actions={actions} /> : null}
+      {tab === 'carreira' ? <CareerTab career={career} actions={actions} /> : null}
     </View>
+  );
+  const meta = `${team ? getTeamNickname(team) : 'Sem time'} · ${seasonLabel(career)}`;
+
+  // PC: a side rail like the GM's, instead of the phone's bottom tabs
+  // stretched across the screen.
+  if (desktop) {
+    return (
+      <CareerChrome.Provider value={{ framed: true }}>
+        <View style={{ flex: 1, flexDirection: 'row', backgroundColor: COLORS.bg }}>
+          <View style={{ width: 232, backgroundColor: COLORS.navBg, borderRightWidth: 1, borderRightColor: COLORS.line, paddingTop: 28, paddingBottom: 20, paddingHorizontal: 14, justifyContent: 'space-between' }}>
+            <View style={{ gap: 4 }}>
+              <View style={{ paddingHorizontal: 10, paddingBottom: 18, gap: 2 }}>
+                <Label>Minha carreira</Label>
+                <Text numberOfLines={2} style={{ fontFamily: FONT.cond800, fontSize: 22, lineHeight: 23, color: COLORS.text, textTransform: 'uppercase' }}>{p?.name}</Text>
+                <Body size={12.5}>{meta}</Body>
+              </View>
+              {TABS.map((t) => {
+                const on = t.id === tab;
+                return (
+                  <Pressable
+                    key={t.id}
+                    accessibilityRole="tab"
+                    aria-selected={on}
+                    onPress={() => setTab(t.id)}
+                    className="active:opacity-75"
+                    style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 10, backgroundColor: on ? COLORS.surface : 'transparent' }}
+                  >
+                    {on ? <View style={{ position: 'absolute', left: 0, top: 10, bottom: 10, width: 3, borderRadius: 2, backgroundColor: accent.primary }} /> : null}
+                    <Text style={{ fontFamily: FONT.cond700, fontSize: 15, letterSpacing: 1.2, color: on ? COLORS.text : COLORS.muted, textTransform: 'uppercase' }}>{t.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel="Início e saves" onPress={actions.exit} className="active:opacity-70" style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 10 }}>
+              <Label color={COLORS.textSoft}>‹ Início / saves</Label>
+            </Pressable>
+          </View>
+          {body}
+        </View>
+      </CareerChrome.Provider>
+    );
+  }
+
+  return (
+    <CareerChrome.Provider value={{ framed: true }}>
+      <View style={{ flex: 1, backgroundColor: COLORS.bg }}>
+        {/* The way out, where the GM has it: a chevron on the top left. */}
+        <View style={{ paddingTop: insets.top, backgroundColor: COLORS.bg }}>
+          <ContextBar title="Minha carreira" meta={meta} onBack={actions.exit} backA11y="Início e saves" />
+        </View>
+        {body}
+        <Tabs tabs={TABS} active={tab} onChange={setTab} accent={accent.primary} />
+      </View>
+    </CareerChrome.Provider>
   );
 };
 
@@ -87,9 +143,6 @@ const Hero: React.FC<{ career: CareerState }> = ({ career }) => {
   return (
     <View style={{ gap: 10 }}>
       <View className="flex-row items-center justify-between">
-        <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.5, color: withAlpha(ink, 0.75), textTransform: 'uppercase' }}>
-          {seasonLabel(career)} · {team ? getTeamNickname(team) : 'Sem time'}
-        </Text>
         <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.5, color: withAlpha(ink, 0.75), textTransform: 'uppercase' }}>
           {p.age} anos · {personalityOf(p).label}
         </Text>
@@ -176,18 +229,16 @@ const Today: React.FC<{ career: CareerState; busy: string | null; actions: HubAc
   if (busy) dock = <Cta label={busy} onPress={() => {}} disabled />;
   else if (lg.status === 'active') {
     const injured = roleOf(career).label === 'Lesionado';
-    dock = (
-      <View style={{ gap: 8 }}>
-        {injured
-          ? <Cta label="Simular jogo" sub="Você está lesionado ›" onPress={actions.simGame} />
-          : <Cta label="Jogar" sub={ng ? `Dia ${ng.day} · você decide os seus lances ›` : undefined} onPress={actions.playGame} />}
-        <View className="flex-row" style={{ gap: 8 }}>
-          {injured ? null : <Ghost label="Simular" onPress={actions.simGame} style={{ flex: 1 }} />}
-          <Ghost label="+7 dias" onPress={() => actions.simDays(7)} style={{ flex: 1 }} />
-          <Ghost label="Até o fim" onPress={actions.simToEnd} style={{ flex: 1 }} />
-        </View>
-      </View>
-    );
+    // One row, like the GM's dock: the game, and the ways to skip ahead
+    // behind the "▾".
+    const skip = [
+      ...(injured ? [] : [{ label: 'Simular o jogo', sub: 'sem jogar', onPress: actions.simGame }]),
+      { label: '+7 dias', onPress: () => actions.simDays(7) },
+      { label: 'Até o fim', sub: 'temporada regular', onPress: actions.simToEnd },
+    ];
+    dock = injured
+      ? <SplitCta label="Simular jogo" sub="Lesionado" onPress={actions.simGame} options={skip} menuLabel="Pular dias" />
+      : <SplitCta label="Jogar" sub={ng ? `Dia ${ng.day}` : undefined} onPress={actions.playGame} options={skip} menuLabel="Simular em vez de jogar" />;
   }
   else if (inPlayoffs) dock = <Cta label="Simular rodada" sub="Playoffs ›" onPress={actions.simPlayoffRound} />;
   // At the end of a deal the summer waits for your signature (OffersCard).
@@ -250,7 +301,6 @@ const Today: React.FC<{ career: CareerState; busy: string | null; actions: HubAc
           {career.feed.slice(0, 5).map((f, i) => <Body key={i} color={i === 0 ? COLORS.text : COLORS.muted}>{f.text}</Body>)}
         </Box>
       ) : null}
-      <Ghost label="Sair para o início" onPress={actions.exit} />
     </Page>
   );
 };

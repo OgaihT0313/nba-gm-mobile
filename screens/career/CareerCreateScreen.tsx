@@ -11,7 +11,7 @@ import {
   CAREER_STYLES, HEIGHT_RANGE, SKIN_CHOICES, STARTING_OVR, attributesFor, defaultWeight, styleById,
 } from '../../services/career/careerCreate';
 import type { CareerCreation } from '../../services/career/careerTypes';
-import { Page, Label, Title, Body, Box, Option, Stepper, Bar, Cta, Ghost, heightLabel } from './careerUi';
+import { Page, Label, Body, Box, Option, Stepper, Bar, Cta, heightLabel } from './careerUi';
 
 const POSITIONS: CareerCreation['position'][] = ['PG', 'SG', 'SF', 'PF', 'C'];
 const POS_LABEL: Record<CareerCreation['position'], string> = { PG: 'Armador', SG: 'Ala-armador', SF: 'Ala', PF: 'Ala-pivô', C: 'Pivô' };
@@ -67,14 +67,10 @@ const CareerCreateScreen: React.FC<{ onDone: (c: CareerCreation) => void; onBack
   const ready = creation.firstName.length > 0 && creation.lastName.length > 0;
 
   return (
-    <Page dock={<Cta label="Ir para o combine" sub="Pré-draft ›" onPress={() => onDone(creation)} disabled={!ready} />}>
-      <View className="flex-row items-center justify-between">
-        <Label>Minha carreira · criação</Label>
-        <Pressable accessibilityRole="button" accessibilityLabel="Voltar" onPress={onBack} className="active:opacity-70">
-          <Label color={COLORS.textSoft}>‹ Voltar</Label>
-        </Pressable>
-      </View>
-      <Title>Quem é você?</Title>
+    <Page
+      header={{ title: 'Quem é você?', eyebrow: 'Minha carreira · passo 1 de 3', onBack, backA11y: 'Voltar' }}
+      dock={<Cta label="Ir para o combine" sub="Pré-draft ›" onPress={() => onDone(creation)} disabled={!ready} />}
+    >
       <Body>Você tem 19 anos e vai para o draft. Escolha como joga: o estilo define onde você começa forte e onde vai ter que trabalhar.</Body>
 
       <Box>
@@ -91,7 +87,8 @@ const CareerCreateScreen: React.FC<{ onDone: (c: CareerCreation) => void; onBack
         <Label>Posição</Label>
         <View className="flex-row flex-wrap" style={{ gap: 6 }}>
           {POSITIONS.map((p) => (
-            <Option key={p} label={p} sub={POS_LABEL[p]} active={position === p} onPress={() => pickPosition(p)} style={{ flexGrow: 1, minWidth: 96 }} />
+            // Equal widths, three to a row: flexGrow made the last two wider than the first three.
+            <Option key={p} label={p} sub={POS_LABEL[p]} active={position === p} onPress={() => pickPosition(p)} style={{ width: '31.8%' }} />
           ))}
         </View>
       </Box>
@@ -141,7 +138,6 @@ const CareerCreateScreen: React.FC<{ onDone: (c: CareerCreation) => void; onBack
         </View>
         <Body size={12.5}>O seu potencial verdadeiro ninguém sabe ainda: nem você. Ele aparece com o tempo.</Body>
       </Box>
-      <Ghost label="Cancelar" onPress={onBack} />
     </Page>
   );
 };

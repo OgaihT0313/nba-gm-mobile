@@ -43,9 +43,19 @@ const CareerPreDraftScreen: React.FC<Props> = ({ prospect, progress, combine, on
   const doInterview = (t: InterviewTone) => onCombine(finishCombine(shooting!, athletic!, interviewScore(t)));
 
   const ready = progress.done && !!combine;
+  // Where you are in the week, on top: the tests unfold one by one below.
+  const step = shooting === null ? 1 : athletic === null ? 2 : !combine ? 3 : 0;
   return (
     <Page dock={<Cta label="Noite do draft" sub={ready ? 'Começar ›' : progress.done ? 'Termine o combine' : 'A temporada ainda rola'} onPress={onDraft} disabled={!ready} />}>
-      <Label>Pré-draft · {prospect.name}</Label>
+      <View className="flex-row items-center justify-between">
+        <Label>Pré-draft · {prospect.name}</Label>
+        <Label color={step ? COLORS.text : COLORS.good}>{step ? `Teste ${step} de 3` : 'Combine feito'}</Label>
+      </View>
+      <View className="flex-row" style={{ gap: 4 }}>
+        {[1, 2, 3].map((n) => (
+          <View key={n} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: !step || n < step ? COLORS.good : n === step ? COLORS.text : COLORS.sunken }} />
+        ))}
+      </View>
       <Title>Combine</Title>
       <Box>
         <View className="flex-row justify-between">

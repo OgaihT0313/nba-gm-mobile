@@ -3,9 +3,9 @@ import { View, Text } from 'react-native';
 
 import { Player, SeasonState } from '../types';
 import { getTeamNickname, teamsData } from '../constants';
-import { COLORS, FONT } from '../src/theme/tokens';
+import { COLORS, SPACE, FONT } from '../src/theme/tokens';
 import Screen, { Body } from '../components/ui/Screen';
-import { Panel, ScreenTitle, SectionLabel, BodyText, FilterRow, TeamLogo, Tag, GhostButton, MonoLabel } from '../components/ui/kit';
+import { Panel, TabHeader, SectionLabel, BodyText, FilterRow, TeamLogo, Tag, GhostButton, MonoLabel } from '../components/ui/kit';
 import { useDesktop } from '../components/desktop/useDesktop';
 import { DPage, DTitle, DTabs, Cols, Col } from '../components/desktop/kit';
 import { realSeason } from '../data/realHistory';
@@ -64,11 +64,8 @@ const LegacyScreen: React.FC<Props> = ({ season, onRetireJersey, controlledTab }
 
   /* ---------------------------------------------------------------- tabs */
 
-  const achievementList = (
-    <View style={{ gap: 8 }}>
-      <SectionLabel right={<MonoLabel>{unlocked}/{achievements.length}</MonoLabel>}>Conquistas do GM</SectionLabel>
-      {/* Earned first, in earning order; the rest keep the list's order. */}
-      {[...achievements].sort((x, y) => Number(y.unlocked) - Number(x.unlocked) || (x.season ?? 0) - (y.season ?? 0)).map((a) => (
+  // Earned first, in earning order; the rest keep the list's order.
+  const achievementItems = [...achievements].sort((x, y) => Number(y.unlocked) - Number(x.unlocked) || (x.season ?? 0) - (y.season ?? 0)).map((a) => (
         <Panel key={a.id} padding={13} bar={a.unlocked ? COLORS.gold : undefined}>
           <View className="flex-row items-center" style={{ gap: 10 }}>
             <View style={{ flex: 1, gap: 2 }}>
@@ -80,7 +77,16 @@ const LegacyScreen: React.FC<Props> = ({ season, onRetireJersey, controlledTab }
               : a.progress ? <Tag>{a.progress}</Tag> : null}
           </View>
         </Panel>
-      ))}
+      ));
+  const achievementList = (
+    <View style={{ gap: 8 }}>
+      <SectionLabel right={<MonoLabel>{unlocked}/{achievements.length}</MonoLabel>}>Conquistas do GM</SectionLabel>
+      {/* PC: two columns, so 1440px is not one stretched phone list. */}
+      {desktop ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {achievementItems.map((el) => <View key={el.key} style={{ width: '49.5%' }}>{el}</View>)}
+        </View>
+      ) : achievementItems}
     </View>
   );
 
@@ -291,7 +297,7 @@ const LegacyScreen: React.FC<Props> = ({ season, onRetireJersey, controlledTab }
       <DPage>
         <DTitle eyebrow={`${unlocked} de ${achievements.length} conquistas`} title={controlledTab ? tabTitle : 'Legado'} />
         {!controlledTab ? <DTabs items={TABS} value={tab} onChange={(id) => setInnerTab(id as LegacyTab)} style={{ marginTop: 18 }} /> : null}
-        <View style={{ marginTop: 20, maxWidth: 900 }}>
+        <View style={{ marginTop: 20, maxWidth: 1200 }}>
           {tab === 'records' ? (
             <Cols>
               <Col gap={16}>{franchisePanel}{singleSeasonPanel}</Col>
@@ -305,8 +311,8 @@ const LegacyScreen: React.FC<Props> = ({ season, onRetireJersey, controlledTab }
 
   return (
     <Screen>
-      <ScreenTitle label={`${unlocked} de ${achievements.length} conquistas`} title={controlledTab ? tabTitle : 'Legado'} />
-      <Body top={0}>
+      <TabHeader eyebrow={`${unlocked} de ${achievements.length} conquistas`} title={controlledTab ? tabTitle : 'Legado'} />
+      <Body top={SPACE.sm}>
         {!controlledTab ? <FilterRow items={TABS} value={tab} onChange={(id) => setInnerTab(id as LegacyTab)} /> : null}
         {content}
       </Body>

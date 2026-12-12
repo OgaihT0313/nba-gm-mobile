@@ -5,44 +5,82 @@ import React from 'react';
 import { View, Text, Pressable, ScrollView, StyleProp, ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { COLORS, FONT, RADIUS, withAlpha, onAccent } from '../../src/theme/tokens';
+import { COLORS, FONT, LAYOUT, SPACE, TYPE } from '../../src/theme/tokens';
+import { Panel, HeroTitle, BodyText, CtaButton, GhostButton, ContextBar, Dock } from '../../components/ui/kit';
+import { useDesktop } from '../../components/desktop/useDesktop';
 
-/** A scrolling page with the status bar's inset on top and room for a docked CTA. */
-export const Page: React.FC<{ children: React.ReactNode; dock?: React.ReactNode; band?: { color: string; height: number } }> = ({ children, dock, band }) => {
+/**
+ * Set by CareerHub when it draws the bar on top (phone) or the side rail (PC):
+ * pages under it then skip the status-bar inset and widen on a PC.
+ */
+export const CareerChrome = React.createContext<{ framed: boolean }>({ framed: false });
+
+/**
+ * A scrolling page: the context bar on top (back on the left, as in the GM),
+ * content in a column, the main action docked at the bottom.
+ */
+export const Page: React.FC<{
+  children: React.ReactNode;
+  dock?: React.ReactNode;
+  band?: { color: string; height: number };
+  /** The page's own context bar, for screens outside the hub. */
+  header?: { title: string; eyebrow?: string; onBack?: () => void; backA11y?: string };
+}> = ({ children, dock, band, header }) => {
   const insets = useSafeAreaInsets();
+  const desktop = useDesktop();
+  const { framed } = React.useContext(CareerChrome);
+  const top = framed || header ? 0 : insets.top;
   return (
     <View style={{ flex: 1, backgroundColor: COLORS.bg }}>
-      {band ? <View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: band.height + insets.top, backgroundColor: band.color }} /> : null}
-      {/* A column on a wide screen (the site on a PC), full width on a phone. */}
-      <ScrollView contentContainerStyle={{ paddingTop: insets.top + 14, paddingHorizontal: 16, paddingBottom: dock ? 120 : 40, gap: 12, width: '100%', maxWidth: 640, alignSelf: 'center' }} showsVerticalScrollIndicator={false}>
-        {children}
-      </ScrollView>
-      {dock ? (
-        <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 12, backgroundColor: COLORS.dockBg, borderTopWidth: 1, borderTopColor: COLORS.line }}>
-          <View style={{ width: '100%', maxWidth: 608, alignSelf: 'center' }}>{dock}</View>
+      {header ? (
+        <View style={{ paddingTop: insets.top, backgroundColor: COLORS.bg }}>
+          <ContextBar title={header.title} eyebrow={header.eyebrow} onBack={header.onBack} backA11y={header.backA11y} />
         </View>
+      ) : null}
+      <View style={{ flex: 1 }}>
+        {band ? <View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: band.height + top, backgroundColor: band.color }} /> : null}
+        <ScrollView
+          contentContainerStyle={{
+            paddingTop: top + SPACE.md, paddingHorizontal: LAYOUT.gutter, paddingBottom: SPACE.xl, gap: LAYOUT.cardGap,
+            width: '100%', maxWidth: desktop && framed ? 880 : 640, alignSelf: 'center',
+          }}
+          showsVerticalScrollIndicator={false}
+        >
+          {children}
+        </ScrollView>
+      </View>
+      {dock ? (
+        <Dock>
+          <View style={{ width: '100%', maxWidth: desktop && framed ? 848 : 608, alignSelf: 'center' }}>{dock}</View>
+        </Dock>
       ) : null}
     </View>
   );
 };
 
+// Label, Title, Body, Box, Cta and Ghost are the GM kit's pieces under the
+// names the career screens already use (layout pass, 2026-12): one kit, so a
+// fix to a button or a card lands in both modes at once.
 export const Label: React.FC<{ children: React.ReactNode; color?: string; style?: StyleProp<any> }> = ({ children, color = COLORS.muted, style }) => (
-  <Text style={[{ fontFamily: FONT.cond700, fontSize: 11.5, letterSpacing: 1.5, color, textTransform: 'uppercase' }, style]}>{children}</Text>
+  <Text style={[TYPE.label, { color }, style]}>{children}</Text>
 );
 
 export const Title: React.FC<{ children: React.ReactNode; size?: number; color?: string }> = ({ children, size = 30, color = COLORS.text }) => (
-  <Text style={{ fontFamily: FONT.cond800, fontSize: size, lineHeight: size * 1.02, color, textTransform: 'uppercase' }}>{children}</Text>
+  <HeroTitle size={size} color={color}>{children}</HeroTitle>
 );
 
 export const Body: React.FC<{ children: React.ReactNode; color?: string; size?: number }> = ({ children, color = COLORS.muted, size = 13.5 }) => (
-  <Text style={{ fontFamily: FONT.body500, fontSize: size, lineHeight: size * 1.4, color }}>{children}</Text>
+  <BodyText size={size} color={color}>{children}</BodyText>
 );
 
 export const Box: React.FC<{ children: React.ReactNode; style?: StyleProp<ViewStyle>; highlight?: string }> = ({ children, style, highlight }) => (
-  <View style={[{ backgroundColor: COLORS.surface, borderRadius: RADIUS.card, padding: 14, gap: 8, borderWidth: highlight ? 1 : 0, borderColor: highlight }, style]}>{children}</View>
+  <Panel highlight={highlight} style={[{ gap: SPACE.xs }, style]}>{children}</Panel>
 );
 
-/** A choice among several: filled when picked. */
+/**
+ * A choice among several. Picked = outlined with a check, never the light
+ * fill: that is the main button's look, and a picked option read as one.
+ */
 export const Option: React.FC<{
   label: string;
   sub?: string;
@@ -58,12 +96,17 @@ export const Option: React.FC<{
     onPress={disabled ? undefined : onPress}
     className="active:opacity-75"
     style={[{
-      paddingVertical: sub ? 10 : 9, paddingHorizontal: 12, borderRadius: 12,
-      backgroundColor: active ? COLORS.text : COLORS.sunken, opacity: disabled ? 0.45 : 1,
+      minHeight: LAYOUT.touch, flexDirection: 'row', alignItems: 'center', gap: SPACE.sm,
+      paddingVertical: sub ? 10 : 9, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1.5,
+      borderColor: active ? COLORS.text : 'transparent',
+      backgroundColor: active ? COLORS.surface2 : COLORS.sunken, opacity: disabled ? 0.45 : 1,
     }, style]}
   >
-    <Text style={{ fontFamily: FONT.cond800, fontSize: 15.5, letterSpacing: 0.4, color: active ? COLORS.bg : COLORS.text, textTransform: 'uppercase' }}>{label}</Text>
-    {sub ? <Text style={{ fontFamily: FONT.body500, fontSize: 12.5, lineHeight: 17, marginTop: 2, color: active ? withAlpha(COLORS.bg, 0.72) : COLORS.muted }}>{sub}</Text> : null}
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <Text style={{ fontFamily: FONT.cond800, fontSize: 15.5, letterSpacing: 0.4, color: COLORS.text, textTransform: 'uppercase' }}>{label}</Text>
+      {sub ? <Text style={{ fontFamily: FONT.body500, fontSize: 12.5, lineHeight: 17, marginTop: 2, color: COLORS.muted }}>{sub}</Text> : null}
+    </View>
+    {active ? <Text style={{ fontFamily: FONT.cond800, fontSize: 16, color: COLORS.text }}>✓</Text> : null}
   </Pressable>
 );
 
@@ -103,13 +146,13 @@ export const Tabs = <T extends string>({ tabs, active, onChange, accent }: {
 }) => {
   const insets = useSafeAreaInsets();
   return (
-    <View className="flex-row" style={{ backgroundColor: COLORS.navBg, borderTopWidth: 1, borderTopColor: COLORS.navLine, paddingTop: 8, paddingBottom: 8 + Math.max(0, insets.bottom - 8) }}>
+    <View className="flex-row" style={{ minHeight: LAYOUT.nav, backgroundColor: COLORS.navBg, borderTopWidth: 1, borderTopColor: COLORS.navLine, paddingTop: 6, paddingBottom: 6 + Math.max(0, insets.bottom - 8) }}>
       {tabs.map((t) => {
         const on = t.id === active;
         return (
           <Pressable key={t.id} accessibilityRole="tab" accessibilityLabel={t.label} aria-selected={on} onPress={() => onChange(t.id)} className="flex-1 items-center active:opacity-70" style={{ gap: 7, paddingVertical: 4 }}>
             <View style={{ width: 20, height: 3, borderRadius: 2, backgroundColor: on ? accent : 'transparent' }} />
-            <Text style={{ fontFamily: FONT.cond700, fontSize: 13, letterSpacing: 1, color: on ? COLORS.text : COLORS.dim, textTransform: 'uppercase' }}>{t.label}</Text>
+            <Text style={[TYPE.label, { color: on ? COLORS.text : COLORS.dim }]}>{t.label}</Text>
           </Pressable>
         );
       })}
@@ -117,25 +160,14 @@ export const Tabs = <T extends string>({ tabs, active, onChange, accent }: {
   );
 };
 
-/** A light, full-width button. */
-export const Cta: React.FC<{ label: string; sub?: string; onPress: () => void; disabled?: boolean; tint?: string }> = ({ label, sub, onPress, disabled, tint }) => {
-  const fill = tint ?? COLORS.ctaFill;
-  const ink = tint ? onAccent(tint) : COLORS.ctaInk;
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={disabled ? undefined : onPress} className="active:opacity-80"
-      style={{ minHeight: 54, borderRadius: 14, backgroundColor: fill, opacity: disabled ? 0.4 : 1, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-      <Text style={{ fontFamily: FONT.cond800, fontSize: 20, letterSpacing: 0.6, color: ink, textTransform: 'uppercase' }}>{label}</Text>
-      {sub ? <Text style={{ fontFamily: FONT.cond700, fontSize: 13, letterSpacing: 0.8, color: withAlpha(ink, 0.65), textTransform: 'uppercase' }}>{sub}</Text> : null}
-    </Pressable>
-  );
-};
+/** A light, full-width button. The kit's CtaButton adds the "›" itself. */
+export const Cta: React.FC<{ label: string; sub?: string; onPress: () => void; disabled?: boolean; tint?: string }> = ({ label, sub, onPress, disabled, tint }) => (
+  <CtaButton label={label} sub={sub?.replace(/\s*›$/, '')} onPress={onPress} disabled={disabled} tint={tint} />
+);
 
 /** An outlined secondary button. */
 export const Ghost: React.FC<{ label: string; onPress: () => void; disabled?: boolean; style?: StyleProp<ViewStyle> }> = ({ label, onPress, disabled, style }) => (
-  <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={disabled ? undefined : onPress} className="active:opacity-70"
-    style={[{ minHeight: 46, borderRadius: 12, borderWidth: 1, borderColor: COLORS.lineStrong, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.4 : 1, paddingHorizontal: 12 }, style]}>
-    <Text style={{ fontFamily: FONT.cond800, fontSize: 15, letterSpacing: 0.8, color: COLORS.text, textTransform: 'uppercase' }}>{label}</Text>
-  </Pressable>
+  <GhostButton label={label} onPress={onPress} disabled={disabled} style={style} />
 );
 
 /** Feet-inches for a height in cm (the NBA's own unit), with the cm. */

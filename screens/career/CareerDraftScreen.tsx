@@ -4,7 +4,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text } from 'react-native';
 
-import { COLORS, FONT } from '../../src/theme/tokens';
+import { COLORS, FONT, TYPE, withAlpha, onAccent } from '../../src/theme/tokens';
 import { getTeamAccent, getTeamNickname, getTeamTricode } from '../../constants';
 import type { Team } from '../../types';
 import type { CareerState } from '../../services/career/careerTypes';
@@ -33,19 +33,21 @@ const CareerDraftScreen: React.FC<{ career: CareerState; onStart: () => void }> 
 
   return (
     <Page dock={<Cta label={done ? 'Começar a carreira' : 'Pular para o fim'} sub={done ? `${career.draft?.label ?? ''} ›` : undefined} onPress={done ? onStart : () => setShown(stopAt)} tint={done && accent ? accent.primary : undefined} />}>
-      <Label>Noite do draft · 1ª rodada</Label>
-      <Title>{done ? (mine >= 0 ? 'Seu nome foi chamado' : 'Não foi dessa vez') : 'Com a escolha…'}</Title>
+      <Label color={done && mine >= 0 ? COLORS.good : COLORS.muted}>Noite do draft · 1ª rodada · passo 3 de 3</Label>
+      <Title size={done ? 38 : 30}>{done ? (mine >= 0 ? 'Seu nome foi chamado' : 'Não foi dessa vez') : 'Com a escolha…'}</Title>
       {done ? (
         mine >= 0 && myTeam ? (
-          <Box highlight={accent?.primary}>
-            <View className="flex-row items-center" style={{ gap: 12 }}>
-              <TeamBadge teamId={myTeam.id} width={52} height={52} />
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontFamily: FONT.cond800, fontSize: 24, color: COLORS.text, textTransform: 'uppercase' }}>{getTeamNickname(myTeam)}</Text>
-                <Body>{career.draft?.label} · contrato de calouro de 3 anos</Body>
+          // The moment of the career: the team's color, full width, big.
+          <View style={{ borderRadius: 20, overflow: 'hidden', backgroundColor: accent?.primary ?? COLORS.surface, padding: 20, gap: 10 }}>
+            <View className="flex-row items-center" style={{ gap: 14 }}>
+              <TeamBadge teamId={myTeam.id} width={72} height={72} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={[TYPE.label, { color: withAlpha(onAccent(accent?.primary ?? COLORS.surface), 0.75) }]}>{career.draft?.label}</Text>
+                <Text numberOfLines={2} style={{ fontFamily: FONT.cond800, fontSize: 34, lineHeight: 34, color: onAccent(accent?.primary ?? COLORS.surface), textTransform: 'uppercase' }}>{getTeamNickname(myTeam)}</Text>
               </View>
             </View>
-          </Box>
+            <Text style={{ fontFamily: FONT.body500, fontSize: 14, color: withAlpha(onAccent(accent?.primary ?? COLORS.surface), 0.85) }}>Contrato de calouro de 3 anos. A partir daqui, é com você.</Text>
+          </View>
         ) : (
           <Box>
             <Body color={COLORS.text}>Trinta nomes chamados e nenhum foi o seu. Um time te oferece um contrato mínimo para disputar uma vaga no fim do banco.</Body>

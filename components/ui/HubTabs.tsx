@@ -1,8 +1,9 @@
-import React, { createContext, useContext } from 'react';
+import React, { createContext, useContext, useState } from 'react';
+import { LinearGradient } from 'expo-linear-gradient';
 import { View, Text, ScrollView, Pressable } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { COLORS, FONT } from '../../src/theme/tokens';
+import { COLORS, FONT, withAlpha } from '../../src/theme/tokens';
 import { useTheme } from '../../src/theme/ThemeProvider';
 import { useDesktop } from '../desktop/useDesktop';
 import { Hover, PAGE_X } from '../desktop/kit';
@@ -40,6 +41,11 @@ const HubShell: React.FC<HubShellProps> = ({ tabs, value, onChange, gold = false
   const { accent } = useTheme();
   const activeColor = gold ? COLORS.gold : accent.primary;
   const barBg = gold ? COLORS.goldBg : desktop ? COLORS.bg : COLORS.navBg;
+  // Phone: when the tabs run past the edge (História has five), the cut side
+  // fades out, so it reads as "there is more" instead of a missing tab.
+  const [bar, setBar] = useState({ view: 0, content: 0, x: 0 });
+  const moreRight = bar.content - bar.view - bar.x > 4;
+  const moreLeft = bar.x > 4;
   const borderColor = gold ? COLORS.goldLine : desktop ? COLORS.line : COLORS.navLine;
 
   return (
@@ -128,6 +134,10 @@ const HubShell: React.FC<HubShellProps> = ({ tabs, value, onChange, gold = false
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={{ paddingHorizontal: 10, gap: 2, minWidth: '100%' }}
+            onLayout={(e) => { const w = e.nativeEvent.layout.width; setBar((b) => (b.view === w ? b : { ...b, view: w })); }}
+            onContentSizeChange={(w) => setBar((b) => (b.content === w ? b : { ...b, content: w }))}
+            onScroll={(e) => { const x = e.nativeEvent.contentOffset.x; setBar((b) => ({ ...b, x })); }}
+            scrollEventThrottle={32}
           >
             {tabs.map((it) => {
               const on = it.id === value;
@@ -195,6 +205,12 @@ const HubShell: React.FC<HubShellProps> = ({ tabs, value, onChange, gold = false
               );
             })}
           </ScrollView>
+          {moreLeft ? (
+            <LinearGradient pointerEvents="none" colors={[barBg, withAlpha(barBg, 0)]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ position: 'absolute', left: 0, bottom: 0, height: 44, width: 36 }} />
+          ) : null}
+          {moreRight ? (
+            <LinearGradient pointerEvents="none" colors={[withAlpha(barBg, 0), barBg]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ position: 'absolute', right: 0, bottom: 0, height: 44, width: 48 }} />
+          ) : null}
         </View>
       )}
 

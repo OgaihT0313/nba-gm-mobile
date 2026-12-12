@@ -5,12 +5,12 @@ import { SeasonState, Player } from '../types';
 import { formatPositions } from '../constants';
 import { getFreeAgents } from '../services/freeAgencyService';
 import { tradeDeadlineGame } from '../services/tradeService';
-import { COLORS, FONT, ovrColor } from '../src/theme/tokens';
+import { COLORS, SPACE, FONT, ovrColor } from '../src/theme/tokens';
 import HubShell, { type HubTabItem } from '../components/ui/HubTabs';
 import Screen, { Body } from '../components/ui/Screen';
-import { Panel, ScreenTitle, SectionLabel, BodyText, Name, PlayerFace, GhostButton, Tag } from '../components/ui/kit';
+import { Panel, TabHeader, SectionLabel, BodyText, Name, PlayerFace, GhostButton, Tag } from '../components/ui/kit';
 import { useDesktop } from '../components/desktop/useDesktop';
-import { DPage, DTitle, Hover } from '../components/desktop/kit';
+import { DPage, DTitle, Hover, Cols, Col } from '../components/desktop/kit';
 import { useLeague } from '../components/LeagueContext';
 import PickAssets from '../components/PickAssets';
 import TradeCenter from './TradeCenter';
@@ -92,8 +92,8 @@ const MarketHub: React.FC<MarketHubProps> = ({
   );
 
   const renderClosedFreeAgency = () => {
-    const list = (
-      <View style={{ gap: 10 }}>
+    const intro = (
+      <>
         <Panel bar={COLORS.east}>
           <SectionLabel color={COLORS.east}>Janela fechada</SectionLabel>
           <BodyText style={{ marginTop: 6 }}>
@@ -105,6 +105,10 @@ const MarketHub: React.FC<MarketHubProps> = ({
           </View>
         </Panel>
 
+      </>
+    );
+    const faList = (
+      <>
         <Panel padding={14}>
           <SectionLabel right={<Tag>{freeAgentsPreview.length}</Tag>}>Principais agentes livres agora</SectionLabel>
           <View style={{ marginTop: 8 }}>
@@ -137,6 +141,12 @@ const MarketHub: React.FC<MarketHubProps> = ({
             })}
           </View>
         </Panel>
+      </>
+    );
+    const list = (
+      <View style={{ gap: 10 }}>
+        {intro}
+        {faList}
       </View>
     );
 
@@ -144,21 +154,25 @@ const MarketHub: React.FC<MarketHubProps> = ({
       return (
         <DPage>
           <DTitle eyebrow="Offseason · Contratações" title="Agência livre" />
-          <View style={{ marginTop: 20, maxWidth: 820 }}>{list}</View>
+          {/* 8/4: the market on the left, why it is closed on the right. */}
+          <Cols style={{ marginTop: 20, maxWidth: 1200 }}>
+            <Col>{faList}</Col>
+            <Col width={380}>{intro}</Col>
+          </Cols>
         </DPage>
       );
     }
     return (
       <Screen>
-        <ScreenTitle label="Offseason · Contratações" title="Agência livre" />
-        <Body top={0}>{list}</Body>
+        <TabHeader eyebrow="Agência livre" title="Abre na offseason" />
+        <Body top={SPACE.sm}>{list}</Body>
       </Screen>
     );
   };
 
   const renderClosedDraft = () => {
-    const content = (
-      <View style={{ gap: 12 }}>
+    const nextDraft = (
+      <>
         <Panel bar={COLORS.gold}>
           <SectionLabel color={COLORS.gold}>Próximo Draft</SectionLabel>
           <BodyText style={{ marginTop: 6 }}>
@@ -169,9 +183,19 @@ const MarketHub: React.FC<MarketHubProps> = ({
           </View>
         </Panel>
 
+      </>
+    );
+    const picks = (
+      <>
         {userTeam ? (
           <PickAssets team={userTeam} teams={season.teams} currentDraft={currentDraft} />
         ) : null}
+      </>
+    );
+    const content = (
+      <View style={{ gap: 12 }}>
+        {nextDraft}
+        {picks}
       </View>
     );
 
@@ -179,14 +203,17 @@ const MarketHub: React.FC<MarketHubProps> = ({
       return (
         <DPage>
           <DTitle eyebrow="Offseason · Recrutamento" title="Draft" />
-          <View style={{ marginTop: 20, maxWidth: 820 }}>{content}</View>
+          <Cols style={{ marginTop: 20, maxWidth: 1200 }}>
+            <Col>{picks}</Col>
+            <Col width={380}>{nextDraft}</Col>
+          </Cols>
         </DPage>
       );
     }
     return (
       <Screen>
-        <ScreenTitle label="Offseason · Recrutamento" title="Draft" />
-        <Body top={0}>{content}</Body>
+        <TabHeader eyebrow="Draft" title="Abre na offseason" />
+        <Body top={SPACE.sm}>{content}</Body>
       </Screen>
     );
   };

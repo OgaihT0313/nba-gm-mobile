@@ -46,6 +46,8 @@ interface SimulationScreenProps {
   onHome?: () => void;
   /** Opens the full standings (Liga). */
   onOpenStandings?: () => void;
+  /** The full calendar (screens/CalendarScreen). */
+  onOpenCalendar?: () => void;
 }
 
 type PhaseView = 'playoffs' | 'awards' | 'draft' | 'free-agency';
@@ -88,7 +90,7 @@ const surname = (name: string) =>
   name.split(' ').filter((w) => !/^(Jr\.?|Sr\.?|II|III|IV)$/.test(w)).slice(-1)[0] ?? name;
 
 const SimulationScreen: React.FC<SimulationScreenProps> = ({
-  season, isSimulating, onAdvance, onWatchGame, onGoToPhase, onOpen, onHome, onOpenStandings,
+  season, isSimulating, onAdvance, onWatchGame, onGoToPhase, onOpen, onHome, onOpenStandings, onOpenCalendar,
 }) => {
   const desktop = useDesktop();
   const league = useLeague();
@@ -360,7 +362,14 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
           <View style={{ gap: 8 }}>
             <View className="flex-row justify-between">
               <DLabel>Jogo {played} de {GAMES_PER_SEASON}</DLabel>
-              <DLabel>{remaining} restantes</DLabel>
+              <View className="flex-row items-center" style={{ gap: 16 }}>
+                <DLabel>{remaining} restantes</DLabel>
+                {onOpenCalendar ? (
+                  <Hover onPress={onOpenCalendar} accessibilityLabel="Ver o calendário completo" hoverStyle={{ opacity: 0.7 }}>
+                    <Text style={[TYPE.label, { color: COLORS.text }]}>Calendário ›</Text>
+                  </Hover>
+                ) : null}
+              </View>
             </View>
             <View className="flex-row" style={{ gap: 3 }}>
               {strip.map((r, i) => (
@@ -670,7 +679,14 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
             82 slivers that said "you lost some" and nothing about whom. */}
         {recent.length > 0 || upcoming.length > 0 ? (
           <Panel padding={SPACE.md} style={{ gap: SPACE.sm }}>
-            <Text style={[TYPE.label, { color: COLORS.muted }]}>Calendário</Text>
+            <View className="flex-row items-center justify-between">
+              <Text style={[TYPE.label, { color: COLORS.muted }]}>Calendário</Text>
+              {onOpenCalendar ? (
+                <Pressable accessibilityRole="button" accessibilityLabel="Ver o calendário completo" onPress={onOpenCalendar} hitSlop={{ top: 12, bottom: 12, left: 8 }} className="active:opacity-70">
+                  <Text style={[TYPE.label, { color: COLORS.text }]}>Ver tudo ›</Text>
+                </Pressable>
+              ) : null}
+            </View>
             {recent.length > 0 ? (
               <View style={{ gap: 6 }}>
                 <Text style={[TYPE.label, { color: COLORS.dim }]}>Últimos</Text>

@@ -49,6 +49,7 @@ import MyTeamHub from './screens/MyTeamHub';
 import MarketHub, { type MarketTab } from './screens/MarketHub';
 import LeagueHub, { type LeagueTab } from './screens/LeagueHub';
 import HistoryHub, { type HistoryTab } from './screens/HistoryHub';
+import CalendarScreen from './screens/CalendarScreen';
 import TeamDetail from './screens/TeamDetail';
 import PlayerDetailModal from './components/PlayerDetailModal';
 import NotificationContainer from './components/NotificationContainer';
@@ -66,7 +67,7 @@ import { attentionItems } from './services/attentionService';
 type AppView =
   | 'era-select' | 'team-select' | 'team-confirm' | 'home' | 'career'
   | 'simulation' | 'my-team' | 'market' | 'league' | 'history'
-  | 'team-detail' | 'watch-game';
+  | 'team-detail' | 'watch-game' | 'calendar';
 
 const SIM_SAVE_INTERVAL = 5000;
 
@@ -178,6 +179,7 @@ export default function App() {
       case 'simulation':
       case 'my-team':
       case 'watch-game':
+      case 'calendar':
         setView(target);
         return;
       case 'market':
@@ -229,6 +231,8 @@ export default function App() {
         return;
       case 'history':
         if (season?.playoff?.champion) setHistoryTab('awards');
+        // Season 1, nothing handed out yet: Prêmios would open on "ainda não".
+        else if (historyTab === 'awards' && !season?.awards && !season?.awardHistory?.length) setHistoryTab('achievements');
         setView('history');
         return;
       case 'awards':
@@ -242,7 +246,7 @@ export default function App() {
       default:
         setView('simulation');
     }
-  }, [season?.status, season?.playoff?.champion]);
+  }, [season?.status, season?.playoff?.champion, season?.awards, season?.awardHistory?.length, historyTab]);
 
   const applyEffect = (effect: SimEffect) => {
     if (effect.kind === 'view') navigateTo(effect.view);
@@ -256,6 +260,7 @@ export default function App() {
       if (view === 'watch-game') return true;
       if (view === 'career') { setView('home'); return true; }
       if (view === 'team-detail') { setView(returnPillar); return true; }
+      if (view === 'calendar') { setView('simulation'); return true; }
       if (view === 'team-select') { setView('era-select'); return true; }
       if (view === 'team-confirm') { setView('team-select'); return true; }
       if (view === 'era-select') { setView('home'); return true; }
@@ -601,7 +606,7 @@ export default function App() {
   const activePillar: NavPillar =
     view === 'simulation' || view === 'my-team' || view === 'market' || view === 'league' || view === 'history'
       ? view
-      : returnPillar;
+      : view === 'calendar' ? 'simulation' : returnPillar;
 
   // Cross-screen league bridge: any screen can open a team, a player sheet, or
   // pre-filled trade talks without prop-drilling.
@@ -827,12 +832,16 @@ export default function App() {
           onGoToPhase={(v) => navigateTo(v)}
           onHome={() => setView('home')}
           onOpenStandings={() => navigateTo('standings')}
+          onOpenCalendar={() => navigateTo('calendar')}
           onOpen={(target) => {
             if (target.view === 'my-team') setMyTeamTab(target.tab);
             navigateTo(target.view === 'scout' ? 'search' : target.view);
           }}
         />
       );
+    }
+    if (view === 'calendar') {
+      return <CalendarScreen season={season} onBack={() => setView('simulation')} />;
     }
     if (view === 'watch-game' && watchGame) {
       const watchEraId = season?.era ? ERAS[season.eraChainIndex ?? -1]?.id : undefined;

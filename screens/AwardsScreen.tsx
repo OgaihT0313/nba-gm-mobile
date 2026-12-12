@@ -3,9 +3,9 @@ import { View, Text } from 'react-native';
 
 import { SeasonState, Player } from '../types';
 import { getTeamAccent, getTeamNickname } from '../constants';
-import { COLORS, INK, FONT } from '../src/theme/tokens';
+import { COLORS, SPACE, INK, FONT } from '../src/theme/tokens';
 import Screen, { Body } from '../components/ui/Screen';
-import { Panel, MonoLabel, CtaButton, SectionLabel, ScreenTitle, BodyText, Name, TeamBadge, Dock } from '../components/ui/kit';
+import { Panel, MonoLabel, CtaButton, SectionLabel, TabHeader, BodyText, Name, TeamBadge, Dock } from '../components/ui/kit';
 import { AwardCard, FinalsAwardCard } from '../components/AwardCards';
 import AllNbaTeams from '../components/AllNbaTeams';
 import AwardHistory from '../components/AwardHistory';
@@ -201,10 +201,10 @@ const AwardsScreen: React.FC<AwardsScreenProps> = ({ season, onGoToPlayoffs, onS
           ) : null}
         </View>
       ) : (
-        <ScreenTitle label={`Temporada ${seasonNumber}`} title="Prêmios" />
+        <TabHeader eyebrow={`Temporada ${seasonNumber}`} title="Prêmios da temporada" />
       )}
 
-      <Body top={isChampionScreen ? 26 : 18}>
+      <Body top={isChampionScreen ? 26 : SPACE.sm}>
         {/* Finals MVP leads on the champion screen — the hero-radius card. */}
 
         {/* The regular-season honors, as a three-up strip on the champion

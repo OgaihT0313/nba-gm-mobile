@@ -26,7 +26,7 @@ import CareerCreateScreen from './CareerCreateScreen';
 import CareerPreDraftScreen from './CareerPreDraftScreen';
 import CareerDraftScreen from './CareerDraftScreen';
 import CareerHub from './CareerHub';
-import { Page, Label, Title, Body, Box, Option, Cta, Ghost } from './careerUi';
+import { Page, Label, Body, Box, Option, Cta, Ghost } from './careerUi';
 import { showSeason } from '../../src/seasonOnScreen';
 
 
@@ -205,14 +205,7 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
 
   if (view === 'eras') {
     return (
-      <Page>
-        <View className="flex-row items-center justify-between">
-          <Label>Minha carreira · eras</Label>
-          <Pressable accessibilityRole="button" accessibilityLabel="Voltar" onPress={() => setView('start')} className="active:opacity-70">
-            <Label color={COLORS.textSoft}>‹ Voltar</Label>
-          </Pressable>
-        </View>
-        <Title size={34}>Escolha a temporada</Title>
+      <Page header={{ title: 'Escolha a temporada', eyebrow: 'Minha carreira · eras', onBack: () => setView('start'), backA11y: 'Voltar' }}>
         <Body>Você joga a temporada escolhida como prospecto e entra no draft seguinte, na classe real daquele ano. A liga segue a história real até você mudá-la.</Body>
         {ERA_GROUPS.map((g) => (
           <Box key={g.id}>
@@ -242,21 +235,23 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
     const p = career ? me(career) : undefined;
     const team = career ? myTeam(career) : undefined;
     return (
-      <Page>
-        <View className="flex-row items-center justify-between">
-          <Label>Modo</Label>
-          <Pressable accessibilityRole="button" accessibilityLabel="Voltar ao início" onPress={onExit} className="active:opacity-70">
-            <Label color={COLORS.textSoft}>‹ Início</Label>
-          </Pressable>
-        </View>
-        <Title size={40}>Minha carreira</Title>
+      <Page
+        header={{ title: 'Minha carreira', eyebrow: 'Outro modo · jogador', onBack: onExit, backA11y: 'Início e saves' }}
+        // The main action in the dock, as on every other screen (it sat in
+        // the middle of the page here).
+        dock={
+          career && p && !pendingEra ? <Cta label="Continuar" sub={p.name} onPress={() => setView('play')} />
+            : !career ? <Cta label="Criar jogador" sub={pendingEra ? eraById(pendingEra)?.seasonLabel : 'Liga atual'} onPress={() => setView('create')} />
+              : <Cta label="Criar jogador nesta era" sub={eraById(pendingEra!)?.seasonLabel} onPress={() => setConfirmNew(true)} />
+        }
+      >
         <Body>Você cria um jogador, vai para o draft e vive a carreira dele: ganhar a confiança do técnico, treinar, conquistar espaço. A liga inteira joga ao seu redor.</Body>
         {career && p ? (
           <Box>
             <Label>Carreira salva</Label>
             <Text style={{ fontFamily: FONT.cond800, fontSize: 26, color: COLORS.text, textTransform: 'uppercase' }}>{p.name}</Text>
             <Body>{team ? `${getTeamNickname(team)} · ` : ''}{p.ovr} de geral · {career.seasons.length + 1}ª temporada</Body>
-            <Cta label="Continuar" onPress={() => setView('play')} />
+            {pendingEra ? <Ghost label="Continuar esta carreira" onPress={() => setView('play')} /> : null}
             {confirmNew ? (
               <View style={{ gap: 8 }}>
                 <Body color={COLORS.warn}>Começar outra apaga esta carreira. Tem certeza?</Body>
@@ -273,8 +268,6 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
           <Option label="Liga atual" sub="O draft de 2027, com os elencos de 2026-27." active={!pendingEra} onPress={() => { setPendingEra(undefined); if (career) setConfirmNew(true); else setView('create'); }} />
           <Option label="Eras" sub={pendingEra ? `${eraById(pendingEra)?.seasonLabel}: ${eraById(pendingEra)?.label}` : 'Entrar numa temporada da história, na classe de draft real.'} active={!!pendingEra} onPress={() => setView('eras')} />
         </Box>
-        {!career ? <Cta label="Criar jogador" sub={pendingEra ? `${eraById(pendingEra)?.seasonLabel} ›` : 'Liga atual ›'} onPress={() => setView('create')} /> : null}
-        {career && pendingEra ? <Cta label="Criar jogador nesta era" sub={`${eraById(pendingEra)?.seasonLabel} ›`} onPress={() => setConfirmNew(true)} /> : null}
       </Page>
     );
   }
