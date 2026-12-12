@@ -22,6 +22,10 @@ Também avalia se vale usar um modelo de IA que gere modelos 3D.
 3. **Sem gasto extra.** O usuário assina o Claude e o Google AI Pro (Gemini, com o
    Antigravity). O plano usa essas assinaturas e os planos grátis; nenhuma ferramenta
    paga nova.
+4. **Um perfil só (2026-12-12):** o botão `3D · …` saiu do jogo assistido. O 3D roda
+   sempre no perfil do meio (Alto), no celular e na web. Os perfis Ultra e Leve
+   continuam no código, só para teste. Onde este plano fala em "Leve como rede de
+   segurança", isso agora é uma decisão de código, não uma opção do jogador.
 
 ---
 
@@ -462,7 +466,7 @@ com a sonda `__court3d`.
 **Roteiro no Galaxy:**
 1. Instalar o APK da página Releases por cima do atual (mesma assinatura; o save fica).
 2. Abrir um jogo em "Assistir ao jogo".
-3. Para cada perfil (botão `3D · …`: Alto, que é o padrão, Leve e Ultra), em cada câmera
+3. Para cada perfil (botão `3D · …`, removido em 2026-12-12: Alto, que é o padrão, Leve e Ultra), em cada câmera
    (Livre, TV, Perto, Aérea, Cesta): esperar ~5 s e anotar o medidor com `BONECOS`.
    Depois tocar o botão, esperar ~5 s e anotar com `ESQUELETO ✓`.
 4. Anotar se apareceu "GLB … ms" (carregou) ou "erro: …".
@@ -509,7 +513,8 @@ continua só em modo dev (`SPIKE_ENABLED = __DEV__`).
   - **Os acessórios atuais** (faixa, manga, joelheira) presos aos ossos.
   - **Primeiro passo de animação:** os 13 ângulos atuais aplicados aos ossos. O
     movimento fica igual ao de hoje e só o corpo melhora; isso isola o risco.
-  - Os perfis **Alto e Ultra** usam o corpo novo; o **Leve** fica com o boneco atual.
+  - O perfil **Alto**, o único do jogo desde 2026-12-12, usa o corpo novo; o boneco atual
+    fica no código como reserva enquanto o corpo novo não estiver pronto.
 - **Esforço:** G. **Risco:** médio (UV da camisa, pesos nos ombros, carga no Android).
 - **Como medir o ganho:**
   - draw calls dos jogadores de ~300 para ≤ 30;
