@@ -446,6 +446,8 @@ movimentação, física e jogadas):
   (shader de vértice sobre o `InstancedMesh`, `cheer`/`CrowdHype` em `Arena.tsx`).
 - **Locutor** pt-BR pelo TTS do aparelho (`expo-speech`, `sound/announcer.ts`): bola ao
   alto, três, enterrada, virada no 4º Q, tempo, fim de quarto/jogo; botão "Locutor".
+  **Removido em 2026-12-12** a pedido do usuário (não agregava valor): sem `expo-speech`,
+  sem `announcer.ts`, sem o botão. Os sons da quadra e da torcida continuam.
 - **Acessórios por jogador** (fixos pelo id): faixa, manga curta/longa, munhequeira,
   manga de perna ou joelheira, meia preta/branca, tênis próprio.
 - **Jogadas** roteirizadas por etapa (`playSteps` no `watchDirector`): corta-luz com

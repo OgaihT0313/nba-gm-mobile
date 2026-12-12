@@ -43,7 +43,6 @@ import { eraYear } from '../src/eraIdentity';
 import { cheer, newCrowdHype } from '../components/court3d/Arena';
 import type { RigPlayer } from '../components/court3d/PlayerRig';
 import { createSoundEngine, type SoundEngine } from '../components/court3d/sound/soundEngine';
-import { createAnnouncer, LINES, spokenName } from '../components/court3d/sound/announcer';
 
 const CAMERA_VIEWS: { id: CameraView; label: string }[] = [
   { id: 'iso', label: 'Livre' },
@@ -99,9 +98,13 @@ type Phase = 'huddle' | 'live' | 'final';
 // reset to the overview every time (phone playthrough, 2026-10-11).
 let lastCameraView: CameraView = 'iso';
 let lastQuality3D: Quality3D = defaultQuality3D();
-// Same for the announcer's voice: switched off once, it stays off.
-let lastVoiceOn = true;
 type HuddleTab = 'play' | 'lineup';
+
+/** "Shai Gilgeous-Alexander" -> "Gilgeous-Alexander"; suffixes dropped. For the on-screen moment captions. */
+const spokenName = (name: string) => {
+  const parts = name.split(' ').filter((w) => !/^(Jr\.?|Sr\.?|II|III|IV)$/.test(w));
+  return parts.length > 1 ? parts.slice(1).join(' ') : parts[0] ?? '';
+};
 
 /** Below this the live panel calls a player out as spent. */
 const EXHAUSTED = 35;
@@ -307,29 +310,20 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
   // Live-synthesized sound (components/court3d/sound): one engine for the
   // screen, opened on mount and closed on the way out.
   const sound = useRef<SoundEngine | null>(null);
-  // The announcer (sound/announcer.ts) and the crowd's mood (Arena's cheer).
-  const voice = useRef(createAnnouncer());
+  // The crowd's mood (Arena's cheer).
   const crowd = useRef(newCrowdHype());
-  const [voiceOn, setVoiceOn] = useState(lastVoiceOn);
   useEffect(() => {
     const engine = createSoundEngine();
     sound.current = engine;
     engine.whistle(); // tip-off
-    const v = voice.current;
-    v.setEnabled(lastVoiceOn);
     // Leaving the app (home button, screen off) silences the arena; coming
     // back brings it back. Without this the crowd kept roaring in the pocket.
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') engine.resume();
-      else { engine.pause(); v.stop(); }
+      else engine.pause();
     });
-    return () => { sub.remove(); sound.current = null; engine.close(); v.stop(); };
+    return () => { sub.remove(); sound.current = null; engine.close(); };
   }, []);
-  const toggleVoice = () => {
-    lastVoiceOn = !voiceOn;
-    voice.current.setEnabled(lastVoiceOn);
-    setVoiceOn(lastVoiceOn);
-  };
 
   // The floor's own sounds come from the 3D: the ball hitting the hardwood on
   // each dribble (in time with the bounce you see) and a sneaker squeaking
@@ -339,8 +333,6 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
     if (phaseRef.current !== 'live' || replayRef.current) return;
     if (kind === 'bounce') sound.current?.dribble(); else sound.current?.squeak();
   }, []);
-  // Who led after the last basket, for the announcer's "virada".
-  const leaderRef = useRef<CourtSide | null>(null);
 
   /* ---------------------------------------------------------------- */
   /* Score bookkeeping — always the sum of baskets that have actually  */
@@ -421,10 +413,6 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
   };
 
   const startQuarter = (nextPlay: WatchPlay, spendTimeout: boolean) => {
-    if (!spendTimeout) {
-      if (quarterRef.current === 1) voice.current.say(LINES.tipOff(), true);
-      else if (quarterRef.current > REGULATION_QUARTERS) voice.current.say(LINES.overtime(), true);
-    }
     playRef.current = nextPlay;
     setPlay(nextPlay);
     openPlan(nextPlay, spendTimeout);
@@ -464,13 +452,10 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
         sound.current?.crowd(1, 4.5);
         cheer(crowd.current, 'home', 1, 6);
       }
-      const homeWon = end.home > end.away;
-      voice.current.say(LINES.final(getTeamNickname(homeWon ? home : away), Math.max(end.home, end.away), Math.min(end.home, end.away)), true);
       phaseRef.current = 'final';
       setPhase('final');
       return;
     }
-    voice.current.say(q >= REGULATION_QUARTERS ? LINES.toOvertime() : LINES.quarterEnd(q), true);
     quarterRef.current = q + 1;
     clockRef.current = 0;
     setQuarter(q + 1);
@@ -530,18 +515,6 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
         // The visitors' corner of the stands celebrates its own.
         cheer(crowd.current, 'away', big ? 1 : 0.5, big ? 2.6 : 1.4);
       }
-      // A lead change late is the line that matters most; otherwise the
-      // dunks and the threes get called, and now and then a basket of yours.
-      const now = withMoments(scoreAt(p.shotAt));
-      const leader: CourtSide | null = now.home > now.away ? 'home' : now.away > now.home ? 'away' : null;
-      const flipped = leader !== null && leaderRef.current !== null && leader !== leaderRef.current;
-      if (leader !== null) leaderRef.current = leader;
-      const who = spokenName(p.scorerName);
-      if (flipped && quarterRef.current >= REGULATION_QUARTERS) {
-        voice.current.say(LINES.leadChange(getTeamNickname(p.side === 'home' ? home : away)), true);
-      } else if (dunk) voice.current.say(LINES.dunk(who));
-      else if (pts === 3) voice.current.say(LINES.three(who));
-      else if (p.side === userSide && pts === 2 && Math.random() < 0.3) voice.current.say(LINES.two(who));
     }
   };
 
@@ -668,7 +641,6 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
     endReplay();
     pendingReplay.current = null;
     sound.current?.whistle();
-    voice.current.say(LINES.timeout(getTeamNickname(userSide === 'home' ? home : away)), true);
     // The huddle edits the five that is actually out there, with the legs it
     // has right now. Minutes up to the whistle are banked; the rest of the
     // quarter is replanned from here.
@@ -757,7 +729,6 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
     setQuarter(q);
     setPhase('final');
     sound.current?.buzzer();
-    voice.current.say(LINES.final(getTeamNickname(end.home > end.away ? home : away), Math.max(end.home, end.away), Math.min(end.home, end.away)), true);
   };
 
   /* ---------------------------------------------------------------- */
@@ -1149,16 +1120,6 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
       })}
       <View style={{ height: 1, marginHorizontal: 6, backgroundColor: COLORS.lineStrong }} />
       <Pressable
-        accessibilityRole="switch"
-        accessibilityLabel="Locutor"
-        aria-checked={voiceOn}
-        onPress={toggleVoice}
-        className="active:opacity-75"
-        style={{ height: 36, paddingHorizontal: 12, borderRadius: 9, justifyContent: 'center' }}
-      >
-        <Text style={{ fontFamily: FONT.cond800, fontSize: 12.5, letterSpacing: 1, color: voiceOn ? COLORS.textSoft : COLORS.dim, textTransform: 'uppercase', textDecorationLine: voiceOn ? 'none' : 'line-through' }}>Locutor</Text>
-      </Pressable>
-      <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Qualidade 3D ${QUALITY_PROFILES[quality3D].label}`}
         onPress={cycleQuality3D}
@@ -1233,7 +1194,7 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
 
       {/* Score bar: color blocks at the ends, the clock and possession in the middle.
           Above the bottom controls (zIndex): on a phone it carries the camera
-          column, whose last button (Locutor) the huddle sheet used to cover. */}
+          column, whose last buttons the huddle sheet used to cover. */}
       <View
         onLayout={(e) => { const l = e.nativeEvent.layout; setHudTop(l.y + l.height); }}
         style={{ pointerEvents: 'box-none', zIndex: 2, position: 'absolute', top: insets.top + (desktop ? 20 : 10), ...(desktop ? { left: '50%', width: 640, marginLeft: -320 } : { left: 14, right: 14 }) }}
