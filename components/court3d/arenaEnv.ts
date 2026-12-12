@@ -7,12 +7,16 @@ import * as THREE from 'three';
  * glass backboards, chrome hydraulic pistons, brushed aluminum frames, orange
  * rims, and glass railings — authentic overhead spotlight & LED fascia
  * reflections without shipping external HDRI files.
+ *
+ * Returns the render target, not just its texture: the caller frees it with
+ * `rt.dispose()`. Disposing only `rt.texture` leaves the GPU texture alive
+ * (one 768x1024 leaked per rebuild).
  */
 export function buildArenaEnvMap(
   gl: THREE.WebGLRenderer,
   primary: string,
   secondary: string,
-): THREE.Texture | null {
+): THREE.WebGLRenderTarget | null {
   try {
     const pmrem = new THREE.PMREMGenerator(gl);
     pmrem.compileEquirectangularShader();
@@ -101,7 +105,7 @@ export function buildArenaEnvMap(
       }
     });
     pmrem.dispose();
-    return rt.texture;
+    return rt;
   } catch {
     return null;
   }

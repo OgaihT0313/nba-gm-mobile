@@ -565,6 +565,9 @@ export interface Rig {
   update: (input: PoseInput) => boolean;
   hands: (right: THREE.Vector3, left: THREE.Vector3) => void;
   yaw: () => number;
+  /** Frees what this body made for itself (jersey textures, its own materials,
+   * the marker ring). Shared geometry and the cached fabrics stay. */
+  dispose: () => void;
 }
 
 export interface PoseInput {
@@ -640,7 +643,9 @@ export const createRig = (
 
   let shirt: { number: number | null; name?: string } = { number: null };
   let waitingForFont = false;
+  let disposed = false;
   const paintShirt = () => {
+    if (disposed) return;
     if (painterReady() && paintRichJersey(richTex, team.primary, team.secondary, shirt.number, shirt.name)) {
       if (jersey.map !== richTex) { jersey.map = richTex; jersey.needsUpdate = true; }
       return;
@@ -1159,5 +1164,13 @@ export const createRig = (
     left.copy(elbowL.localToWorld(hand.set(...HAND_AT)));
   };
 
-  return { root, setPlayer, update, hands, yaw: () => yaw };
+  const dispose = () => {
+    disposed = true;
+    [jerseyTex, richTex].forEach((t) => t.dispose());
+    [jersey, shortsMat, shortsLegMat, shoeUpperMat, skin].forEach((m) => m.dispose());
+    ring.geometry.dispose();
+    (ring.material as THREE.Material).dispose();
+  };
+
+  return { root, setPlayer, update, hands, yaw: () => yaw, dispose };
 };
