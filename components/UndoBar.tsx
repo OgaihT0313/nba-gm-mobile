@@ -4,11 +4,10 @@ import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { COLORS, FONT } from '../src/theme/tokens';
 
-const UndoBar: React.FC<{ label: string; onUndo: () => void; onDismiss: () => void; desktop?: boolean }> = ({ label, onUndo, onDismiss, desktop }) => (
-  <View
-    pointerEvents="box-none"
-    style={desktop ? { position: 'absolute', right: 24, bottom: 24, width: 420 } : { position: 'absolute', left: 12, right: 12, bottom: 12 }}
-  >
+// Rendered inside NotificationContainer's bottom stack, which places it above
+// the screen's dock (it used to sit on top of the dock's main button).
+const UndoBar: React.FC<{ label: string; onUndo: () => void; onDismiss: () => void }> = ({ label, onUndo, onDismiss }) => (
+  <View>
     <View
       className="flex-row items-center"
       style={{
@@ -22,11 +21,11 @@ const UndoBar: React.FC<{ label: string; onUndo: () => void; onDismiss: () => vo
         <Text style={{ fontFamily: FONT.body500, fontSize: 11.5, color: COLORS.dim }}>Dá para desfazer até o próximo dia.</Text>
       </View>
       <Pressable accessibilityRole="button" onPress={onUndo} className="active:opacity-70"
-        style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10, backgroundColor: COLORS.ctaFill }}>
+        style={{ minHeight: 40, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, backgroundColor: COLORS.ctaFill }}>
         <Text style={{ fontFamily: FONT.cond800, fontSize: 14, color: COLORS.ctaInk, textTransform: 'uppercase' }}>Desfazer</Text>
       </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel="Fechar" onPress={onDismiss} className="active:opacity-70" style={{ paddingHorizontal: 8, paddingVertical: 8 }}>
-        <Text style={{ fontFamily: FONT.cond800, fontSize: 16, color: COLORS.muted }}>×</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel="Fechar" onPress={onDismiss} className="active:opacity-70" style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+        <Text style={{ fontFamily: FONT.cond800, fontSize: 20, color: COLORS.muted }}>×</Text>
       </Pressable>
     </View>
   </View>

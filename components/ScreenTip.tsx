@@ -3,7 +3,7 @@
 // era save drops the user in a league whose rules he may not know.
 import React, { useState } from 'react';
 import { View, Text, Pressable } from 'react-native';
-import { COLORS, FONT } from '../src/theme/tokens';
+import { COLORS, FONT, LAYOUT, SPACE, TYPE } from '../src/theme/tokens';
 import { hasSeenTip, markTipSeen } from '../services/prefsService';
 
 export interface Tip { id: string; title: string; body: string }
@@ -72,9 +72,14 @@ export const tipFor = (view: string, eraSave: boolean): Tip | null => {
   }
 };
 
-const ScreenTip: React.FC<{ tip: Tip | null; desktop?: boolean }> = ({ tip, desktop }) => {
+// Layout pass (2026-12): the tip opens folded, one line above the dock, and
+// unfolds on a tap. Open, it covered the dock's button and half the screen the
+// first time the player saw each one. It lives in NotificationContainer's
+// bottom stack, under any toast.
+const ScreenTip: React.FC<{ tip: Tip | null }> = ({ tip }) => {
   // Read once per tip: the prefs file is small and read synchronously.
   const [dismissed, setDismissed] = useState<Record<string, boolean>>({});
+  const [open, setOpen] = useState(false);
   if (!tip || dismissed[tip.id] || hasSeenTip(tip.id)) return null;
   const close = () => {
     markTipSeen(tip.id);
@@ -82,30 +87,47 @@ const ScreenTip: React.FC<{ tip: Tip | null; desktop?: boolean }> = ({ tip, desk
   };
   return (
     <View
-      pointerEvents="box-none"
-      style={desktop
-        ? { position: 'absolute', right: 24, bottom: 24, width: 380 }
-        : { position: 'absolute', left: 12, right: 12, bottom: 12 }}
+      style={{
+        backgroundColor: COLORS.panel, borderRadius: 14, borderWidth: 1, borderColor: COLORS.lineStrong, overflow: 'hidden',
+        shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 6,
+      }}
     >
-      <View
-        accessibilityRole="alert"
-        style={{
-          backgroundColor: COLORS.panel, borderRadius: 16, borderWidth: 1, borderColor: COLORS.lineStrong,
-          padding: 16, gap: 8, shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 16, shadowOffset: { width: 0, height: 6 }, elevation: 8,
-        }}
-      >
-        <Text style={{ fontFamily: FONT.cond700, fontSize: 11, letterSpacing: 1.5, color: COLORS.muted, textTransform: 'uppercase' }}>Dica</Text>
-        <Text style={{ fontFamily: FONT.cond800, fontSize: 19, color: COLORS.text }}>{tip.title}</Text>
-        <Text style={{ fontFamily: FONT.body500, fontSize: 13, lineHeight: 19, color: COLORS.textSoft }}>{tip.body}</Text>
+      <View className="flex-row items-center">
         <Pressable
           accessibilityRole="button"
+          accessibilityLabel={`Dica: ${tip.title}`}
+          aria-expanded={open}
+          onPress={() => setOpen((o) => !o)}
+          className="flex-1 flex-row items-center active:opacity-70"
+          style={{ minHeight: LAYOUT.touch, paddingLeft: SPACE.md, gap: SPACE.xs }}
+        >
+          <Text style={[TYPE.label, { color: COLORS.warn }]}>Dica</Text>
+          <Text numberOfLines={1} style={{ flex: 1, fontFamily: FONT.cond700, fontSize: 16, color: COLORS.text }}>{tip.title}</Text>
+          <Text style={[TYPE.label, { color: COLORS.muted }]}>{open ? 'Fechar' : 'Ler'}</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Dispensar a dica"
           onPress={close}
           className="active:opacity-70"
-          style={{ alignSelf: 'flex-end', paddingHorizontal: 16, paddingVertical: 8, borderRadius: 10, backgroundColor: COLORS.ctaFill, marginTop: 4 }}
+          style={{ width: LAYOUT.touch, height: LAYOUT.touch, alignItems: 'center', justifyContent: 'center' }}
         >
-          <Text style={{ fontFamily: FONT.cond800, fontSize: 14, color: COLORS.ctaInk, textTransform: 'uppercase' }}>Entendi</Text>
+          <Text style={{ fontFamily: FONT.cond800, fontSize: 20, color: COLORS.muted }}>×</Text>
         </Pressable>
       </View>
+      {open ? (
+        <View style={{ paddingHorizontal: SPACE.md, paddingBottom: SPACE.md, gap: SPACE.sm }}>
+          <Text style={{ fontFamily: FONT.body500, fontSize: 14, lineHeight: 20, color: COLORS.textSoft }}>{tip.body}</Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={close}
+            className="active:opacity-70"
+            style={{ alignSelf: 'flex-end', minHeight: 40, justifyContent: 'center', paddingHorizontal: SPACE.md, borderRadius: 10, backgroundColor: COLORS.ctaFill }}
+          >
+            <Text style={{ fontFamily: FONT.cond800, fontSize: 14, color: COLORS.ctaInk, textTransform: 'uppercase' }}>Entendi</Text>
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   );
 };

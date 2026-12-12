@@ -1,3 +1,5 @@
+import type { TextStyle } from 'react-native';
+
 // "Transmissão" design tokens — the redesign handed off from Claude Design
 // (design_handoff_redesign_transmissao, 2026-10-05), replacing "Console MyGM".
 //
@@ -201,6 +203,55 @@ export const confColor = (conference: string | undefined): string => (conference
 
 /** Radii, mirroring the tailwind rounded-control/card/hero tokens. */
 export const RADIUS = { control: 12, card: 16, hero: 20, tile: 14, chip: 10, tag: 6, pill: 99 } as const;
+
+/**
+ * Spacing scale (layout pass, 2026-12): every padding, margin and gap comes
+ * from these six steps. 4 is for hairline gaps inside a row, 32 for the PC page.
+ */
+export const SPACE = { xxs: 4, xs: 8, sm: 12, md: 16, lg: 24, xl: 32 } as const;
+
+/** The fixed measures of the layout, built on SPACE. */
+export const LAYOUT = {
+  /** Side margin of a phone screen. */
+  gutter: SPACE.md,
+  /** Side margin of a PC page (PAGE_X). */
+  gutterWide: SPACE.xl,
+  /** Inside a card. */
+  cardPad: SPACE.md,
+  /** Between cards in a column. */
+  cardGap: SPACE.sm,
+  /** Smallest thing a finger can hit, and the minimum list row. */
+  touch: 44,
+  /** Height of the fixed context bar on top of a screen. */
+  contextBar: 54,
+  /** Height of the bottom tab bar. */
+  nav: 58,
+  /** Widest a PC page's content runs. */
+  maxContent: 1200,
+} as const;
+
+/**
+ * The type ramp: six steps instead of the ~45 sizes that had piled up, plus a
+ * small body for metadata under a name. Colors are left out on purpose -- COLORS
+ * is live (light/dark), so the caller adds `color` at render time. Spread one
+ * into a style: `style={[TYPE.label, { color: COLORS.muted }]}`.
+ */
+export const TYPE = {
+  /** Screen and hero titles. */
+  display: { fontFamily: FONT.cond800, fontSize: 32, lineHeight: 32, textTransform: 'uppercase' },
+  /** Card and section titles. */
+  title: { fontFamily: FONT.cond800, fontSize: 22, lineHeight: 24, textTransform: 'uppercase' },
+  /** A name in a list, the main line of a row. */
+  headline: { fontFamily: FONT.cond700, fontSize: 17, lineHeight: 20 },
+  /** Running text. */
+  body: { fontFamily: FONT.body500, fontSize: 15, lineHeight: 21 },
+  /** Metadata under a name ("24 anos · $2.9M · 2 anos"). */
+  bodySm: { fontFamily: FONT.body500, fontSize: 13, lineHeight: 18 },
+  /** Field and section labels: condensed caps, never below 12. */
+  label: { fontFamily: FONT.cond700, fontSize: 12, lineHeight: 14, letterSpacing: 1.2, textTransform: 'uppercase' },
+  /** Figures: records, OVR, money. */
+  num: { fontFamily: FONT.cond800, fontSize: 28, lineHeight: 30, fontVariant: ['tabular-nums'] },
+} as const satisfies Record<string, TextStyle>;
 
 /**
  * Letter-spacing, converted from the design's `em` values — RN's letterSpacing

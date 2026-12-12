@@ -27,9 +27,9 @@ const TeamAnalytics: React.FC<TeamAnalyticsProps> = ({ team }) => {
   if (history.length <= 1) {
     return (
       <View className="gap-4">
-        <Text className="text-lg font-bold text-fg">Análise técnica</Text>
+        <Text className="text-lg font-cond text-fg">Análise técnica</Text>
         <View className="bg-sunken p-8 rounded-hero border border-line items-center justify-center min-h-[200px]">
-          <Text className="text-fg-dim font-bold uppercase tracking-widest text-[10px] text-center italic">
+          <Text className="text-fg-dim font-cond uppercase tracking-widest text-[10px] text-center italic">
             Aguardando dados da temporada...
           </Text>
         </View>
@@ -48,9 +48,9 @@ const TeamAnalytics: React.FC<TeamAnalyticsProps> = ({ team }) => {
 
   return (
     <View className="gap-4">
-      <Text className="text-lg font-bold text-fg">Análise técnica</Text>
+      <Text className="text-lg font-cond text-fg">Análise técnica</Text>
       <View className="bg-sunken p-4 rounded-hero border border-line">
-        <Text className="text-[10px] font-black text-fg-dim uppercase tracking-[0.3em] mb-3 text-center">
+        <Text className="text-[10px] font-cond-black text-fg-dim uppercase tracking-[0.3em] mb-3 text-center">
           Evolução de Vitórias
         </Text>
         <Svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H}>

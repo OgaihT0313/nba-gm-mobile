@@ -42,13 +42,13 @@ export const PickChip: React.FC<{
     >
       <View className="items-center w-11">
         <Text className="text-[11px] font-mono-bold text-fg">#{slot + 1}</Text>
-        <Text className="text-[7px] font-black uppercase tracking-widest" style={{ color: tint.color }}>proj.</Text>
+        <Text className="text-[7px] font-cond-black uppercase tracking-widest" style={{ color: tint.color }}>proj.</Text>
       </View>
       <View className="flex-1 min-w-0">
-        <Text className="text-[11px] font-bold text-fg" numberOfLines={1}>
+        <Text className="text-[11px] font-cond text-fg" numberOfLines={1}>
           {own ? 'Sua 1ª rodada' : `1ª rodada do ${origin?.name ?? pick.originalTeamId}`}
         </Text>
-        <Text className="text-[9px] font-bold text-fg-dim" numberOfLines={1}>
+        <Text className="text-[9px] font-cond text-fg-dim" numberOfLines={1}>
           {yearsOut <= 0 ? 'este draft' : yearsOut === 1 ? 'próximo draft' : `em ${yearsOut} drafts`}
           {' · '}{tint.label}
           {pick.protection ? ` · top ${pick.protection} protegido` : ''}
@@ -70,7 +70,7 @@ const PickAssets: React.FC<{
   return (
     <View className="gap-2">
       <View className="flex-row items-center justify-between">
-        <Text className="text-xs font-black text-fg-dim uppercase tracking-[0.3em]">{title}</Text>
+        <Text className="text-xs font-cond-black text-fg-dim uppercase tracking-[0.3em]">{title}</Text>
         <Text className="text-[10px] font-mono-bold text-fg-dim">{picks.length}</Text>
       </View>
       {picks.length === 0 ? (

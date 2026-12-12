@@ -174,7 +174,7 @@ const StartersCourt: React.FC<StartersCourtProps> = ({ team, players, onSetStart
   return (
     <View className="bg-panel rounded-card border border-line p-5 gap-5">
       <View className="flex-row items-center justify-between gap-2">
-        <Text className="text-lg font-bold text-fg">{editable ? 'Titulares' : 'Quinteto titular'}</Text>
+        <Text className="text-lg font-cond text-fg">{editable ? 'Titulares' : 'Quinteto titular'}</Text>
         {differsFromBest ? (
           <Pressable
             accessibilityRole="button"
@@ -186,7 +186,7 @@ const StartersCourt: React.FC<StartersCourtProps> = ({ team, players, onSetStart
             <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1, color: COLORS.text, textTransform: 'uppercase' }}>Melhor cinco</Text>
           </Pressable>
         ) : (
-          <Text className="text-[10px] font-bold text-fg-dim uppercase tracking-widest">
+          <Text className="text-[10px] font-cond text-fg-dim uppercase tracking-widest">
             {editable ? 'Toque para trocar' : 'Toque para ver o jogador'}
           </Text>
         )}
@@ -218,12 +218,12 @@ const StartersCourt: React.FC<StartersCourtProps> = ({ team, players, onSetStart
                   <PlayerPhoto player={player} style={{ width: '100%', height: '100%' }} contentFit="cover" />
                 ) : (
                   <View className="w-full h-full items-center justify-center">
-                    <Text className="text-fg-dim text-[10px] font-black">?</Text>
+                    <Text className="text-fg-dim text-[10px] font-cond-black">?</Text>
                   </View>
                 )}
               </View>
               <View className="bg-ink border border-line rounded-full px-1.5" style={{ marginTop: -8 }}>
-                <Text className="font-black text-fg" style={{ fontSize: desktop ? 12 : 9 }}>{player ? player.ovr : '-'}</Text>
+                <Text className="font-cond-black text-fg" style={{ fontSize: desktop ? 12 : 9 }}>{player ? player.ovr : '-'}</Text>
               </View>
               <View style={{ marginTop: 3, paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6, backgroundColor: 'rgba(11,11,13,0.82)', alignItems: 'center' }}>
                 <Text style={{ fontFamily: FONT.cond700, fontSize: desktop ? 10 : 9, letterSpacing: 1, color: '#C9C6C0' }}>{slot?.bucket ?? ''}</Text>
@@ -241,7 +241,7 @@ const StartersCourt: React.FC<StartersCourtProps> = ({ team, players, onSetStart
       {substitutes.length > 0 ? (
         <View className="gap-1 bg-amber-500/5 border border-amber-500/20 rounded-2xl p-3">
           {substitutes.map((s) => (
-            <Text key={s.pos} className="text-[10px] font-bold uppercase tracking-wide" style={{ color: COLORS.warn }}>
+            <Text key={s.pos} className="text-[10px] font-cond uppercase tracking-wide" style={{ color: COLORS.warn }}>
               {s.bucket}: {players[s.designatedId!]?.name} {substituteReason(team, s)} — {players[s.playerId!]?.name} entra no lugar
             </Text>
           ))}
@@ -250,7 +250,7 @@ const StartersCourt: React.FC<StartersCourtProps> = ({ team, players, onSetStart
 
       {editable && activePos ? (
         <View className="bg-sunken rounded-2xl border border-line p-4 gap-2">
-          <Text className="text-[10px] font-black text-fg-dim uppercase tracking-widest">
+          <Text className="text-[10px] font-cond-black text-fg-dim uppercase tracking-widest">
             Escolher titular — {(activeBucket && POSITIONS[activeBucket]) || activeBucket}
           </Text>
           {candidatesFor(activeBucket || '').map((p) => {
@@ -264,7 +264,7 @@ const StartersCourt: React.FC<StartersCourtProps> = ({ team, players, onSetStart
               >
                 <View className="flex-row items-center gap-2 flex-1 min-w-0">
                   <PlayerPhoto player={p} style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: '#1e293b' }} contentFit="cover" />
-                  <Text className="font-bold text-xs text-fg flex-1" numberOfLines={1}>{p.name}</Text>
+                  <Text className="font-cond text-xs text-fg flex-1" numberOfLines={1}>{p.name}</Text>
                 </View>
                 <Text className="font-mono-bold text-xs text-accent">{p.ovr}</Text>
               </Pressable>

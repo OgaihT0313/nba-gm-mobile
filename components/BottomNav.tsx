@@ -2,11 +2,13 @@ import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 
 import { useTheme } from '../src/theme/ThemeProvider';
-import { COLORS, FONT } from '../src/theme/tokens';
+import { COLORS, FONT, LAYOUT, TYPE } from '../src/theme/tokens';
+import Icon, { type IconName } from './Icon';
 
 // "Transmissão" nav: five cohesive pillars (no "Mais" drawer).
-// Active tab is marked by a 20x3 stroke in the team's primary above its label,
-// with subtle live badges when trades, offseason phases, or alerts are active.
+// Each tab is an icon over its label (layout pass, 2026-12: text alone made five
+// look-alike words). The active one is lit and carries the team's 20x3 stroke on
+// the bar's top edge; live badges sit on the icon's corner.
 
 export type NavPillar = 'simulation' | 'my-team' | 'market' | 'league' | 'history';
 
@@ -29,12 +31,12 @@ interface BottomNavProps {
   badges?: NavBadges;
 }
 
-const PILLARS: { id: NavPillar; label: string }[] = [
-  { id: 'simulation', label: 'Temporada' },
-  { id: 'my-team', label: 'Meu time' },
-  { id: 'market', label: 'Mercado' },
-  { id: 'league', label: 'Liga' },
-  { id: 'history', label: 'História' },
+const PILLARS: { id: NavPillar; label: string; icon: IconName }[] = [
+  { id: 'simulation', label: 'Temporada', icon: 'calendar' },
+  { id: 'my-team', label: 'Meu time', icon: 'my-team' },
+  { id: 'market', label: 'Mercado', icon: 'trade' },
+  { id: 'league', label: 'Liga', icon: 'standings' },
+  { id: 'history', label: 'História', icon: 'legacy' },
 ];
 
 const BottomNav: React.FC<BottomNavProps> = ({ activePillar, onNavigate, badges }) => {
@@ -52,57 +54,48 @@ const BottomNav: React.FC<BottomNavProps> = ({ activePillar, onNavigate, badges 
   return (
     <View
       className="flex-row"
-      style={{ backgroundColor: COLORS.navBg, borderTopWidth: 1, borderTopColor: COLORS.navLine, height: 64 }}
+      style={{ backgroundColor: COLORS.navBg, borderTopWidth: 1, borderTopColor: COLORS.navLine, height: LAYOUT.nav }}
     >
       {PILLARS.map((item) => {
         const active = activePillar === item.id;
         const { count, dot } = badgeOf(item.id);
+        const ink = active ? COLORS.text : COLORS.dim;
         return (
           <Pressable
             key={item.id}
             onPress={() => onNavigate(item.id)}
             accessibilityRole="tab"
-            accessibilityLabel={item.label}
+            accessibilityLabel={count ? `${item.label}, ${count} pendente${count === 1 ? '' : 's'}` : item.label}
             aria-selected={active}
             className="flex-1 items-center justify-center active:opacity-75"
-            style={{ paddingHorizontal: 2 }}
+            style={{ paddingHorizontal: 2, gap: 3 }}
           >
-            <View className="items-center" style={{ gap: 7 }}>
-              <View style={{ width: 20, height: 3, borderRadius: 2, backgroundColor: active ? accent.primary : 'transparent' }} />
-              <View className="flex-row items-center" style={{ gap: 4 }}>
-                <Text
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.78}
+            <View style={{ position: 'absolute', top: -1, width: 20, height: 3, borderRadius: 2, backgroundColor: active ? accent.primary : 'transparent' }} />
+            <View>
+              <Icon name={item.icon} size={21} color={ink} strokeWidth={active ? 2.1 : 1.8} />
+              {count && count > 0 ? (
+                <View
                   style={{
-                    fontFamily: FONT.cond700,
-                    fontSize: 12.5,
-                    letterSpacing: 0.85,
-                    color: active ? COLORS.text : COLORS.dim,
-                    textTransform: 'uppercase',
+                    position: 'absolute', top: -5, right: -10,
+                    minWidth: 16, height: 16, borderRadius: 8, paddingHorizontal: 4,
+                    alignItems: 'center', justifyContent: 'center',
+                    backgroundColor: accent.primary, borderWidth: 2, borderColor: COLORS.navBg,
                   }}
                 >
-                  {item.label}
-                </Text>
-                {count && count > 0 ? (
-                  <View
-                    style={{
-                      minWidth: 15,
-                      height: 15,
-                      borderRadius: 8,
-                      paddingHorizontal: 3.5,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      backgroundColor: accent.primary,
-                    }}
-                  >
-                    <Text style={{ fontFamily: FONT.cond800, fontSize: 9.5, color: '#ffffff' }}>{count}</Text>
-                  </View>
-                ) : dot ? (
-                  <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: dot }} />
-                ) : null}
-              </View>
+                  <Text style={{ fontFamily: FONT.cond800, fontSize: 10, lineHeight: 11, color: '#ffffff' }}>{count}</Text>
+                </View>
+              ) : dot ? (
+                <View style={{ position: 'absolute', top: -2, right: -4, width: 8, height: 8, borderRadius: 4, backgroundColor: dot, borderWidth: 1.5, borderColor: COLORS.navBg }} />
+              ) : null}
             </View>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.85}
+              style={[TYPE.label, { letterSpacing: 0.6, color: ink }]}
+            >
+              {item.label}
+            </Text>
           </Pressable>
         );
       })}

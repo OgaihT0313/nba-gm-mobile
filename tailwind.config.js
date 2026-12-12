@@ -61,6 +61,8 @@ module.exports = {
         cond: ['BarlowCondensed_700Bold'],
         'cond-black': ['BarlowCondensed_800ExtraBold'],
         body: ['Barlow_500Medium'],
+        // A bold word inside running text (a name in a sentence).
+        'body-bold': ['Barlow_600SemiBold'],
       },
     },
   },

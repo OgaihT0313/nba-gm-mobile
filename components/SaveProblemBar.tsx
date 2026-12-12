@@ -21,7 +21,7 @@ const SaveProblemBar: React.FC = () => {
       accessibilityRole="alert"
       className="flex-row items-start"
       style={{
-        backgroundColor: 'rgba(20,20,23,0.96)', borderRadius: 12, borderWidth: 1, borderColor: COLORS.bad,
+        backgroundColor: COLORS.panel, borderRadius: 12, borderWidth: 1, borderColor: COLORS.bad,
         paddingVertical: 9, paddingLeft: 15, paddingRight: 4, overflow: 'hidden', gap: 8,
       }}
     >

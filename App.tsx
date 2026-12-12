@@ -1019,12 +1019,13 @@ export default function App() {
               <FadeInView key={view} className="flex-1">
                 {renderScreen()}
               </FadeInView>
-              <NotificationContainer notifications={notifications} onRemove={(id) => setNotifications((p) => p.filter((n) => n.id !== id))} />
-              {undoOpen && view !== 'watch-game' && !picking ? (
-                <UndoBar label={undo!.label} onUndo={handleUndo} onDismiss={() => setUndo(null)} desktop={desktop} />
-              ) : season && !season.decisions?.length && !picking ? (
-                <ScreenTip key={`tip:${view}`} tip={tipFor(view, !!season.era)} desktop={desktop} />
-              ) : null}
+              <NotificationContainer notifications={notifications} onRemove={(id) => setNotifications((p) => p.filter((n) => n.id !== id))}>
+                {undoOpen && view !== 'watch-game' && !picking ? (
+                  <UndoBar label={undo!.label} onUndo={handleUndo} onDismiss={() => setUndo(null)} />
+                ) : season && !season.decisions?.length && !picking ? (
+                  <ScreenTip key={`tip:${view}`} tip={tipFor(view, !!season.era)} />
+                ) : null}
+              </NotificationContainer>
             </View>
           </View>
 

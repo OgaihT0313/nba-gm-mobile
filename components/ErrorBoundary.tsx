@@ -54,7 +54,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
           style={{ backgroundColor: COLORS.bad }}
           onPress={() => this.setState({ error: null })}
         >
-          <Text className="font-bold" style={{ color: '#ffffff' }}>TENTAR NOVAMENTE</Text>
+          <Text className="font-cond" style={{ color: '#ffffff' }}>TENTAR NOVAMENTE</Text>
         </Pressable>
         {/* The way out when a saved game itself is what breaks the screen:
             retrying would just load it again. Either mode can be the one that

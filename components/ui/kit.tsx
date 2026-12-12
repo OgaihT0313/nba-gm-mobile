@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, Pressable, ViewStyle, TextStyle, StyleProp } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { COLORS, INK, RADIUS, FONT, tracking, withAlpha, onAccent, themeMode } from '../../src/theme/tokens';
+import { COLORS, INK, RADIUS, FONT, tracking, withAlpha, onAccent, themeMode, TYPE, SPACE, LAYOUT } from '../../src/theme/tokens';
 import { Image } from 'expo-image';
 import type { Player } from '../../types';
 import { getTeamAccent, teamsData, tricodeOf } from '../../constants';
@@ -58,9 +58,9 @@ export const MonoLabel: React.FC<{
 export const Eyebrow: React.FC<{ children: React.ReactNode; color?: string; size?: number }> = ({
   children,
   color = COLORS.muted,
-  size = 11,
+  size = TYPE.label.fontSize,
 }) => (
-  <Text style={{ fontFamily: FONT.cond700, fontSize: Math.max(MIN_LABEL_SIZE, size), letterSpacing: tracking(size, 0.14), color, textTransform: 'uppercase' }}>
+  <Text style={[TYPE.label, { fontSize: Math.max(TYPE.label.fontSize, size), lineHeight: undefined, color }]}>
     {children}
   </Text>
 );
@@ -610,9 +610,7 @@ export const GhostButton: React.FC<{
 /** Section heading between card groups. */
 export const SectionLabel: React.FC<{ children: React.ReactNode; color?: string; right?: React.ReactNode }> = ({ children, color, right }) => (
   <View className="flex-row items-center justify-between" style={{ paddingHorizontal: 2, marginTop: 4 }}>
-    <Text style={{ fontFamily: FONT.cond700, fontSize: 11, letterSpacing: 1.5, color: color ?? COLORS.muted, textTransform: 'uppercase' }}>
-      {children}
-    </Text>
+    <Text style={[TYPE.label, { color: color ?? COLORS.muted }]}>{children}</Text>
     {right}
   </View>
 );
@@ -624,8 +622,189 @@ export const SectionLabel: React.FC<{ children: React.ReactNode; color?: string;
 export const Dock: React.FC<{ children: React.ReactNode; style?: StyleProp<ViewStyle> }> = ({ children, style }) => {
   const insets = useSafeAreaInsets();
   return (
-    <View style={[{ backgroundColor: COLORS.dockBg, borderTopWidth: 1, borderTopColor: COLORS.line, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 12 + Math.max(0, insets.bottom * 0), gap: 8 }, style]}>
+    <View style={[{ backgroundColor: COLORS.dockBg, borderTopWidth: 1, borderTopColor: COLORS.line, paddingHorizontal: LAYOUT.gutter, paddingTop: SPACE.sm, paddingBottom: SPACE.sm + Math.max(0, insets.bottom * 0), gap: SPACE.xs }, style]}>
       {children}
     </View>
   );
 };
+
+/* -------------------------------------------------------------------------- */
+/* Layout pass (2026-12): the frame pieces every screen shares                 */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The fixed bar on top of a screen: 54 tall, back link on the left, an
+ * eyebrow over a short title, and one slot on the right (record, status). It
+ * replaces the five back-link styles and the headers that each screen drew
+ * its own way.
+ */
+export const ContextBar: React.FC<{
+  title: string;
+  /** Small caps above the title. */
+  eyebrow?: string;
+  /** One line under the title (record, rank, game number). */
+  meta?: string;
+  /** A badge or crest before the title. */
+  lead?: React.ReactNode;
+  onBack?: () => void;
+  /** Text after the "‹"; without it the back control is the chevron alone. */
+  backLabel?: string;
+  /** What a screen reader says for a chevron-only back control. */
+  backA11y?: string;
+  right?: React.ReactNode;
+  style?: StyleProp<ViewStyle>;
+}> = ({ title, eyebrow, meta, lead, onBack, backLabel, backA11y = 'Voltar', right, style }) => (
+  <View
+    style={[{
+      height: LAYOUT.contextBar, flexDirection: 'row', alignItems: 'center', gap: SPACE.sm,
+      paddingLeft: onBack && !backLabel ? SPACE.xxs : LAYOUT.gutter, paddingRight: LAYOUT.gutter,
+      backgroundColor: COLORS.bg, borderBottomWidth: 1, borderBottomColor: COLORS.line,
+    }, style]}
+  >
+    {onBack ? (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={backLabel ?? backA11y}
+        onPress={onBack}
+        className="active:opacity-70"
+        style={{ minWidth: LAYOUT.touch, height: LAYOUT.touch, alignItems: backLabel ? 'flex-start' : 'center', justifyContent: 'center', marginRight: backLabel ? 0 : -SPACE.xxs }}
+      >
+        {backLabel
+          ? <Text style={[TYPE.label, { fontSize: 13, color: COLORS.text }]}>‹ {backLabel}</Text>
+          : <Text style={{ fontFamily: FONT.cond700, fontSize: 30, lineHeight: 32, color: COLORS.text }}>‹</Text>}
+      </Pressable>
+    ) : null}
+    {lead}
+    <View style={{ flex: 1, minWidth: 0 }}>
+      {eyebrow ? <Text numberOfLines={1} style={[TYPE.label, { color: COLORS.muted }]}>{eyebrow}</Text> : null}
+      <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 18, lineHeight: 20, color: COLORS.text, textTransform: 'uppercase' }}>{title}</Text>
+      {meta ? <Text numberOfLines={1} style={[TYPE.bodySm, { color: COLORS.muted }]}>{meta}</Text> : null}
+    </View>
+    {right}
+  </View>
+);
+
+/**
+ * A row in a list: 52 tall (44 compact), lead (face, badge), a name over its
+ * metadata, a trailing value. `mine` puts the 3px inset in the team color:
+ * the only rows that get one are yours and the ones that need attention.
+ */
+export const ListRow: React.FC<{
+  title: React.ReactNode;
+  meta?: React.ReactNode;
+  lead?: React.ReactNode;
+  trail?: React.ReactNode;
+  onPress?: () => void;
+  selected?: boolean;
+  mine?: string;
+  compact?: boolean;
+  accessibilityLabel?: string;
+  style?: StyleProp<ViewStyle>;
+}> = ({ title, meta, lead, trail, onPress, selected, mine, compact, accessibilityLabel, style }) => {
+  const body = (
+    <>
+      {mine ? <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 3, backgroundColor: mine }} /> : null}
+      {lead}
+      <View style={{ flex: 1, minWidth: 0 }}>
+        {typeof title === 'string' ? <Text numberOfLines={1} style={[TYPE.headline, { color: COLORS.text }]}>{title}</Text> : title}
+        {meta ? (typeof meta === 'string'
+          ? <Text numberOfLines={1} style={[TYPE.bodySm, { color: COLORS.muted }]}>{meta}</Text>
+          : meta) : null}
+      </View>
+      {trail}
+    </>
+  );
+  const box: ViewStyle = {
+    minHeight: compact ? LAYOUT.touch : 52, flexDirection: 'row', alignItems: 'center', gap: SPACE.sm,
+    paddingVertical: SPACE.xs, paddingHorizontal: SPACE.sm, borderRadius: RADIUS.control, overflow: 'hidden',
+    backgroundColor: selected ? COLORS.surface2 : COLORS.surface,
+    borderWidth: 1, borderColor: selected ? COLORS.lineStrong : 'transparent',
+  };
+  return onPress ? (
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} aria-selected={selected} onPress={onPress} className="active:opacity-75" style={[box, style]}>
+      {body}
+    </Pressable>
+  ) : (
+    <View style={[box, style]}>{body}</View>
+  );
+};
+
+/**
+ * The dock's main action with its variants behind a "▾": "SIMULAR 7 DIAS ▾"
+ * opens "+1 dia / Até o fim / Temporada inteira" just above it. One row
+ * instead of a big button plus a row of small ones that each screen laid out
+ * differently. The menu unfolds inside the dock: no portal, no overlay.
+ */
+export const SplitCta: React.FC<{
+  label: string;
+  sub?: string;
+  onPress: () => void;
+  options: { label: string; sub?: string; onPress: () => void; disabled?: boolean }[];
+  disabled?: boolean;
+  /** What the "▾" says to a screen reader. */
+  menuLabel?: string;
+  style?: StyleProp<ViewStyle>;
+}> = ({ label, sub, onPress, options, disabled, menuLabel = 'Mais opções', style }) => {
+  const [open, setOpen] = React.useState(false);
+  if (disabled || options.length === 0) return <CtaButton label={label} sub={sub} onPress={onPress} disabled={disabled} style={style} />;
+  return (
+    <View style={[{ gap: SPACE.xs }, style]}>
+      {open ? (
+        <View style={{ gap: SPACE.xxs, padding: SPACE.xxs, borderRadius: 14, backgroundColor: COLORS.surface2 }}>
+          {options.map((o) => (
+            <Pressable
+              key={o.label}
+              accessibilityRole="button"
+              accessibilityLabel={o.sub ? `${o.label}. ${o.sub}` : o.label}
+              aria-disabled={!!o.disabled}
+              onPress={o.disabled ? undefined : () => { setOpen(false); o.onPress(); }}
+              className="active:opacity-75"
+              style={{
+                minHeight: LAYOUT.touch, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: SPACE.sm,
+                paddingHorizontal: SPACE.md, borderRadius: 10, backgroundColor: COLORS.surface, opacity: o.disabled ? 0.4 : 1,
+              }}
+            >
+              <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 16, letterSpacing: 0.8, color: COLORS.text, textTransform: 'uppercase' }}>{o.label}</Text>
+              {o.sub ? <Text numberOfLines={1} style={[TYPE.label, { flexShrink: 1, color: COLORS.muted }]}>{o.sub}</Text> : null}
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+      <View style={{ flexDirection: 'row', minHeight: 54, borderRadius: 14, overflow: 'hidden', backgroundColor: COLORS.ctaFill }}>
+        <CtaButton label={label} sub={sub} onPress={onPress} style={{ flex: 1, borderRadius: 0 }} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={open ? 'Fechar opções' : menuLabel}
+          aria-expanded={open}
+          onPress={() => setOpen((o) => !o)}
+          className="active:opacity-75"
+          style={{ width: 54, alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderLeftColor: withAlpha(COLORS.ctaInk, 0.18) }}
+        >
+          <Text style={{ fontFamily: FONT.cond800, fontSize: 18, color: COLORS.ctaInk }}>{open ? '▴' : '▾'}</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+};
+
+/**
+ * The line on top of a screen that lives under a hub's section tabs (Mercado,
+ * Liga, História): the tab already names the screen, so instead of repeating
+ * it in 34px this says where things stand ("Prazo final em 47 dias",
+ * "Jogo 8 de 82") with one value on the right.
+ */
+export const TabHeader: React.FC<{
+  eyebrow?: string;
+  title: React.ReactNode;
+  titleColor?: string;
+  right?: React.ReactNode;
+  style?: StyleProp<ViewStyle>;
+}> = ({ eyebrow, title, titleColor = COLORS.text, right, style }) => (
+  <View style={[{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: SPACE.sm, paddingHorizontal: LAYOUT.gutter, paddingTop: SPACE.sm }, style]}>
+    <View style={{ flex: 1, minWidth: 0 }}>
+      {eyebrow ? <Text numberOfLines={1} style={[TYPE.label, { color: COLORS.muted }]}>{eyebrow}</Text> : null}
+      {typeof title === 'string' ? <Text numberOfLines={2} style={[TYPE.headline, { color: titleColor }]}>{title}</Text> : title}
+    </View>
+    {right}
+  </View>
+);

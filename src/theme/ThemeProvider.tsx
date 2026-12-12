@@ -1,5 +1,5 @@
-import React, { createContext, useContext } from 'react';
-import { View } from 'react-native';
+import React, { createContext, useContext, useLayoutEffect } from 'react';
+import { Platform, View } from 'react-native';
 import { vars } from 'nativewind';
 import { getTeamAccent, darkenHex } from '../../constants';
 import { COLORS } from './tokens';
@@ -29,7 +29,7 @@ export const ThemeProvider: React.FC<{ teamId: string | null; children: React.Re
   const a = getTeamAccent(teamId);
   const accent = { primary: a.primary, secondary: a.secondary, dark: darkenHex(a.primary) };
 
-  const themeVars = vars({
+  const varMap: Record<string, string> = {
     '--accent': accent.primary,
     '--accent-dark': accent.dark,
     '--accent-secondary': accent.secondary,
@@ -44,7 +44,22 @@ export const ThemeProvider: React.FC<{ teamId: string | null; children: React.Re
     '--c-text': COLORS.text,
     '--c-text-soft': COLORS.textSoft,
     '--c-dim': COLORS.dim,
-  });
+  };
+  const themeVars = vars(varMap);
+
+  // On the web a <Modal> renders in a portal at the end of <body>, outside the
+  // <View> below, so every class color inside it (text-fg, bg-panel...) read an
+  // unset variable: names came out black on the dark sheet. Mirroring the same
+  // values on <html> gives portals something to inherit. Native needs nothing:
+  // NativeWind passes vars() through React context, which a Modal keeps.
+  const varKey = JSON.stringify(varMap);
+  useLayoutEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const root = document.documentElement.style;
+    for (const [name, value] of Object.entries(JSON.parse(varKey) as Record<string, string>)) {
+      root.setProperty(name, value);
+    }
+  }, [varKey]);
 
   return (
     <ThemeContext.Provider value={{ teamId, accent }}>
