@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber/native';
 import * as THREE from 'three';
 
 import type { CourtState } from '../../services/watchDirector';
+import { useDisposeOnChange } from './dispose';
 import Hoop3D, { RIM_X } from './Hoop3D';
 import { QUALITY_PROFILES, type QualityProfile } from './quality';
 import { buildBannerTexture, createJumboTexture, paintJumbo, JUMBO_W, JUMBO_H, type JumboFace } from './richTextures';
@@ -500,6 +501,7 @@ function Bowl({ primary, secondary, awayPrimary, hype, quality, upperLedMat }: A
       maxRow,
     };
   }, [primary, secondary, awayPrimary, upperBowl, pbr]);
+  useDisposeOnChange(built);
 
   const level = useRef({ home: 0, away: 0 });
   useFrame(({ clock, camera }, dt) => {
@@ -590,6 +592,7 @@ function Flashes({ spots }: { spots: THREE.Vector3[] }) {
     im.frustumCulled = false;
     return im;
   }, [spots]);
+  useDisposeOnChange(mesh);
   const until = useMemo(() => new Float32Array(spots.length), [spots]);
   const tmp = useMemo(() => ({ m: new THREE.Matrix4(), q: new THREE.Quaternion(), s: new THREE.Vector3() }), []);
 
@@ -769,6 +772,7 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
       chairs, seatedBodies, seatedHeads,
     };
   }, [primary, secondary, awayPrimary, pbr, shadows, courtsideDetail]);
+  useDisposeOnChange(furniture);
 
   const sideLedZ = -(HALF_W + 5.6);
   const endLedX = HALF_L + 11.4;
@@ -964,6 +968,7 @@ const BANNERS_PER_ROW = 14;
 function Banners({ years, primary, secondary }: { years: number[]; primary: string; secondary: string }) {
   const tex = useMemo(() => buildBannerTexture(years, primary, secondary), [years, primary, secondary]);
   const mat = useMemo(() => (tex ? new THREE.MeshBasicMaterial({ map: tex, color: '#d0d0d0' }) : null), [tex]);
+  useDisposeOnChange(mat);
   const quads = useMemo(() => years.map((_, i) => {
     const g = new THREE.PlaneGeometry(BANNER_W_FT, BANNER_H_FT);
     const uv = g.getAttribute('uv');
@@ -1076,6 +1081,7 @@ function ArenaRoof({ showTrusses }: { showTrusses: boolean }) {
 
     return { housings, lamps, trussMesh };
   }, [showTrusses]);
+  useDisposeOnChange(built);
 
   return (
     <>

@@ -7,9 +7,11 @@ import type { CourtState } from '../../services/watchDirector';
 import EraTVPass from './EraTVFilter';
 import Arena, { RIM_X, type CrowdHype, type JumboData, type ScoreboardData } from './Arena';
 import { buildArenaEnvMap } from './arenaEnv';
+import { useDisposeOnChange } from './dispose';
 import { onPacedFrame } from './framePacer';
 import { createRig, dribblePhase, type Rig, type RigPlayer } from './PlayerRig';
 import { loadPainterFont, painterReady } from './painter';
+import SkinnedSpike, { SPIKE_ENABLED, SpikeOverlay } from './SkinnedSpike';
 import { defaultQuality3D, QUALITY_PROFILES, type Quality3D, type QualityProfile } from './quality';
 import { buildApronDecal, buildCenterDecal } from './richTextures';
 import { buildBallTexture, buildFloorPbrMaps, buildFloorTexture, buildShadowTexture, hexToRgb, FLOOR_L, FLOOR_W } from './textures';
@@ -409,11 +411,12 @@ function ArenaEnvironment({ primary, secondary, profile }: { primary: string; se
       scene.environment = null;
       return;
     }
-    const env = buildArenaEnvMap(gl, primary, secondary);
+    const rt = buildArenaEnvMap(gl, primary, secondary);
+    const env = rt?.texture ?? null;
     scene.environment = env;
     return () => {
-      if (scene.environment === env) scene.environment = null;
-      env?.dispose();
+      if (env && scene.environment === env) scene.environment = null;
+      rt?.dispose();
     };
   }, [gl, scene, primary, secondary, profile.envMap]);
 
@@ -451,6 +454,7 @@ function Floor({ wood, primary, secondary, label, pixelText, profile }: {
       envMapIntensity: 0.60,
     });
   }, [wood, primary, secondary, label, pixelText, gl, profile.pbr, profile.floorMaps]);
+  useDisposeOnChange(material);
 
   return (
     <mesh rotation={[-Math.PI / 2, 0, 0]} material={material} receiveShadow={profile.shadows}>
@@ -495,6 +499,7 @@ function CourtDecals({ primary, secondary, nickname, city, profile }: {
     if (city) add(buildApronDecal(city, primary, secondary, 2048, 160), 52, 4.06, 0, -28.1, 0);
     return out;
   }, [primary, secondary, nickname, city, gl, profile.pbr]);
+  useDisposeOnChange(decals);
   return (
     <>
       {decals.map((d, i) => (
@@ -548,6 +553,7 @@ function PlayersAndBall({
     opacity: profile.shadows ? 0.42 : 0.85,
     depthWrite: false,
   }), [profile.shadows]);
+  useDisposeOnChange(shadowMat);
 
   const rigs = useMemo<Rig[]>(
     () => {
@@ -556,6 +562,9 @@ function PlayersAndBall({
     },
     [home, away, shadowMat, profile.pbr],
   );
+  // A new tier or kit rebuilds all ten; free the old ones' own textures and
+  // materials (each carries two jersey textures).
+  useEffect(() => () => rigs.forEach((r) => r.dispose()), [rigs]);
   const bound = useRef<string[]>([]);
   useEffect(() => { bound.current = []; }, [rigs]);
   const group = useMemo(() => {
@@ -584,12 +593,15 @@ function PlayersAndBall({
     m.castShadow = profile.shadows;
     return m;
   }, [profile.pbr, profile.shadows]);
+  useDisposeOnChange(ball);
   const ballShadow = useMemo(() => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), shadowMat);
     m.rotation.x = -Math.PI / 2;
     m.position.y = 0.05;
     return m;
   }, [shadowMat]);
+  // Only its own plane: the material is shadowMat, freed above.
+  useEffect(() => () => ballShadow.geometry.dispose(), [ballShadow]);
   const lastBall = useRef(new THREE.Vector3());
   const lastCut = useRef<number | undefined>(undefined);
   const spin = useMemo(() => ({ axis: new THREE.Vector3(), q: new THREE.Quaternion(), move: new THREE.Vector3(), up: new THREE.Vector3(0, 1, 0) }), []);
@@ -900,6 +912,7 @@ export default function Court3D({
             <fog attach="fog" args={['#06080f', 175, 540]} />
             <CameraRig stateRef={camState} preset={preset} courtRef={courtRef} insets={scaledInsets} />
             {__DEV__ ? <RenderProbe /> : null}
+            {SPIKE_ENABLED ? <SkinnedSpike pbr={profile.pbr} /> : null}
             <Scene
               home={home} away={away} courtRef={courtRef} visual={visual} homeLabel={homeLabel} bodies={bodies}
               scoreboard={scoreboard} banners={banners} homeNickname={homeNickname} homeCity={homeCity} crowd={crowd} soundRef={soundRef}
@@ -909,6 +922,7 @@ export default function Court3D({
           </Canvas>
         </View>
       ) : null}
+      {SPIKE_ENABLED ? <SpikeOverlay top={(insets?.top ?? 0) + 6} /> : null}
     </View>
   );
 }

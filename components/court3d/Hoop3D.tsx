@@ -4,6 +4,7 @@ import * as THREE from 'three';
 
 import type { CourtState } from '../../services/watchDirector';
 import type { QualityProfile } from './quality';
+import { useDisposeOnChange } from './dispose';
 import { buildNetTexture } from './textures';
 
 const HALF_L = 47;
@@ -342,6 +343,7 @@ export default function Hoop3D({
     });
     return { pad, trim, steel, chrome, alum, glass, white, rim, netMat, ledEdge, clockTopLed };
   }, [primary, secondary, pbr, wovenNet3D]);
+  useDisposeOnChange(mats);
 
   useEffect(() => {
     mats.ledEdge.emissiveIntensity = violation ? 2.6 : 0.18;
@@ -363,6 +365,8 @@ export default function Hoop3D({
     ];
     return new THREE.Mesh(new THREE.LatheGeometry(pts, 20), mats.netMat);
   }, [wovenNet3D, mats.netMat]);
+  // The woven geometry is cached for every hoop; only the lathe is this one's.
+  useEffect(() => () => { if (!wovenNet3D) netMesh.geometry.dispose(); }, [netMesh, wovenNet3D]);
 
   // Red perimeter LED strip around the backboard glass.
   const ledEdgeGeo = useMemo(() => {

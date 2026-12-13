@@ -1,9 +1,7 @@
-import { Platform } from 'react-native';
-
 /**
  * Adaptive 3D quality tiers so desktop/web gets full PBR + soft dynamic shadows +
  * 2-tier 360° stadium complexity while mid-range Android devices hold a locked
- * 60 fps (with a live HUD toggle to step up or down anytime).
+ * 60 fps. The game uses only `high` (see defaultQuality3D).
  */
 export type Quality3D = 'ultra' | 'high' | 'low';
 
@@ -76,9 +74,9 @@ export const QUALITY_PROFILES: Record<Quality3D, QualityProfile> = {
   },
 };
 
-export const QUALITY_ORDER: Quality3D[] = ['ultra', 'high', 'low'];
-
-export const defaultQuality3D = (): Quality3D => (Platform.OS === 'web' ? 'ultra' : 'high');
-
-export const nextQuality3D = (q: Quality3D): Quality3D =>
-  QUALITY_ORDER[(QUALITY_ORDER.indexOf(q) + 1) % QUALITY_ORDER.length];
+/**
+ * The 3D always runs on the middle tier ("Alto"), on the phone and on the web.
+ * The in-game toggle between tiers was removed (user, 2026-12-12); the other
+ * profiles stay defined for testing (pass `quality` to Court3D).
+ */
+export const defaultQuality3D = (): Quality3D => 'high';
