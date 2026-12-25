@@ -1,12 +1,15 @@
-// App preferences that outlive any one career -- the light/dark mode and which
-// GM save slot was last played. Stored apart from the save (saveStorage's prefs
-// file / localStorage key), read once at startup.
+// App preferences that outlive any one career -- the light/dark mode, screen
+// orientation lock, and which GM save slot was last played. Stored apart from
+// the save (saveStorage's prefs file / localStorage key), read once at startup.
 
 import type { ThemeMode } from '../src/theme/tokens';
 import { readPrefs, writePrefs } from './saveStorage';
 
+export type OrientationMode = 'auto' | 'portrait' | 'landscape';
+
 interface Prefs {
   themeMode?: ThemeMode;
+  orientationMode?: OrientationMode;
   /** The GM slot (1-3) the app opens on. */
   activeSlot?: number;
   /** First-time tips already dismissed (components/ScreenTip). */
@@ -26,6 +29,15 @@ export const loadThemeMode = (): ThemeMode => (load().themeMode === 'light' ? 'l
 
 export const saveThemeMode = (mode: ThemeMode): void => {
   writePrefs(JSON.stringify({ ...load(), themeMode: mode }));
+};
+
+export const loadOrientationMode = (): OrientationMode => {
+  const mode = load().orientationMode;
+  return mode === 'portrait' || mode === 'landscape' ? mode : 'auto';
+};
+
+export const saveOrientationMode = (mode: OrientationMode): void => {
+  writePrefs(JSON.stringify({ ...load(), orientationMode: mode }));
 };
 
 export const loadActiveSlot = (): number => {
