@@ -18,7 +18,7 @@ import {
     generateDraftClass, generateRealDraftClass, generateUndraftedClass, advanceDraftToUser,
 } from './draftService';
 import { staffOffseason, buildStaffMarket, fillUserVacancies, ratingOf, traitOf, scoutBudgetFor, ROLE_LABEL } from './staffService';
-import { processOffseasonContracts, runCpuFreeAgency, trimCpuRosters } from './freeAgencyService';
+import { processOffseasonContracts, runCpuFreeAgency, trimCpuRosters, askingSalary } from './freeAgencyService';
 import { accumulateCareers, championRosterOf } from './careerService';
 import { ageCoachesAndRetire, buildDevelopmentBonusMap } from './coachService';
 import { retirePlayers } from './retirementService';
@@ -129,12 +129,15 @@ const startOffseasonCore = (prev: SeasonState, opts: OffseasonOptions = {}): Sea
   // Retirement comes right after aging, before real moves and contracts: a
   // player who hangs it up must not be re-signed or replayed into a trade.
   // In an era save, real players who really played next season are left alone
-  // by the dice, and the ones who really left the league leave (eraHistoryService).
+  // by the dice, and the ones who really left the league leave CPU rosters
+  // and the market (eraHistoryService) — the user's roster is kept intact
+  // apart from normal age retirement.
   const keep = new Set(opts.keepIds ?? []);
   const retiring = retirePlayers(newTeams, updatedPlayers, Math.random, draftNumber, new Set([...keep, ...realStayers(prev)]));
-  const departing = realDepartures(prev, retiring.teams, retiring.players, draftNumber, keep);
+  const userRoster = retiring.teams.find((t) => t.id === prev.userTeamId)?.roster ?? [];
+  const departing = realDepartures(prev, retiring.teams, retiring.players, draftNumber, new Set([...keep, ...userRoster]));
   newTeams.splice(0, newTeams.length, ...departing.teams);
-  const rosterPlayers = departing.players;
+  const rosterPlayers: { [id: string]: Player } = { ...departing.players };
   const retiredThisSummer = [...retiring.retired, ...departing.left].sort((a, b) => b.ovr - a.ovr);
 
   // The franchises the real league adds this season join before the moves,
@@ -142,8 +145,15 @@ const startOffseasonCore = (prev: SeasonState, opts: OffseasonOptions = {}): Sea
   const expansion = expansionTeams(prev, newTeams, coaching.coaches, draftNumber + 1);
   newTeams.push(...expansion.teams);
 
-  // Replay real NBA offseason moves -- ERA saves only (skips any player the
-  // user already moved elsewhere — see the roster.includes guard below).
+  // Replay real NBA offseason moves -- ERA saves only, CPU teams only (skips
+  // any player already moved elsewhere — see the roster.includes guard below).
+  // Real history never alters the user's roster on its own:
+  //   - outgoing moves (`fromTeamId === userTeamId`) are skipped; players
+  //     under contract stay, and expiring ones go through normal contract
+  //     processing (market, with the user's Bird rights if willing to stay);
+  //   - incoming moves (`toTeamId === userTeamId`) release the player from his
+  //     CPU team to the market with the user's Bird rights instead of placing
+  //     him onto the roster unasked.
   // The live save used to replay the one real transition it had (today's
   // season into the next) and was deliberately cut loose from it
   // (2026-10-05): the user wants the "what if" -- from the first offseason
@@ -159,20 +169,44 @@ const startOffseasonCore = (prev: SeasonState, opts: OffseasonOptions = {}): Sea
   // data runs out — no separate "chain exhausted" state needed.
   const moveEvents: Event[] = [];
   const eraEvents: Event[] = [];
-  // The moves that actually land, for the season screen's offseason recap
-  // (SeasonState.lastOffseasonMoves). Collected here rather than read back
-  // from data/eras because the guard below skips any move the save has
-  // already diverged from.
+  // The CPU-to-CPU moves that actually land, for the season screen's offseason
+  // recap (SeasonState.lastOffseasonMoves). Collected here rather than read
+  // back from data/eras because the guards below skip moves involving the
+  // user's team or players the save has already diverged on.
   const appliedMoves: { playerName: string; fromTeamId: string; toTeamId: string }[] = [];
   const sortByOvr = (roster: string[]) => [...roster].sort((a, b) => (rosterPlayers[b]?.ovr || 0) - (rosterPlayers[a]?.ovr || 0));
+  const dropStarter = (starters: Team['starters'], playerId: string): Team['starters'] =>
+    starters ? Object.fromEntries(Object.entries(starters).filter(([, pid]) => pid !== playerId)) : starters;
   const applyMoves = (moves: OffseasonMove[]) => {
     moves.forEach((move) => {
+      if (move.fromTeamId === prev.userTeamId) return;
       const fromIdx = newTeams.findIndex((t) => t.id === move.fromTeamId);
       const toIdx = newTeams.findIndex((t) => t.id === move.toTeamId);
       if (fromIdx === -1 || toIdx === -1 || !newTeams[fromIdx].roster.includes(move.playerId)) return;
       const fromName = newTeams[fromIdx].name;
+      if (move.toTeamId === prev.userTeamId) {
+        const p = rosterPlayers[move.playerId];
+        if (!p) return;
+        newTeams[fromIdx] = {
+          ...newTeams[fromIdx],
+          roster: newTeams[fromIdx].roster.filter((id) => id !== move.playerId),
+          starters: dropStarter(newTeams[fromIdx].starters, move.playerId),
+        };
+        const onMarket: Player = { ...p, contractYears: 0, nextSalary: undefined, birdTeamId: prev.userTeamId };
+        rosterPlayers[move.playerId] = { ...onMarket, salary: askingSalary(onMarket) };
+        moveEvents.push({
+          message: `🏀 ${move.playerName} deixou o ${fromName} e, na história real, jogou pelo seu time nesta temporada. Ele está no mercado, e você tem a preferência até a abertura.`,
+          type: 'trade',
+          teamIds: [prev.userTeamId],
+        });
+        return;
+      }
       const toName = newTeams[toIdx].name;
-      newTeams[fromIdx] = { ...newTeams[fromIdx], roster: newTeams[fromIdx].roster.filter((id) => id !== move.playerId) };
+      newTeams[fromIdx] = {
+        ...newTeams[fromIdx],
+        roster: newTeams[fromIdx].roster.filter((id) => id !== move.playerId),
+        starters: dropStarter(newTeams[fromIdx].starters, move.playerId),
+      };
       newTeams[toIdx] = { ...newTeams[toIdx], roster: sortByOvr([...newTeams[toIdx].roster, move.playerId]) };
       moveEvents.push({ message: `🏀 OFFSEASON: ${move.playerName} deixou o ${fromName} e agora joga pelo ${toName}.`, type: 'trade', teamIds: [move.fromTeamId, move.toTeamId] });
       appliedMoves.push({ playerName: move.playerName, fromTeamId: move.fromTeamId, toTeamId: move.toTeamId });

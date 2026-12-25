@@ -1,9 +1,9 @@
 // PLANO-FOTOS-ERAS fase 2: the photo follows the save. data/photos.json lists
 // every official team-season headshot there is (2015-16 on); for the season on
-// screen and the team the player is on in the save, this picks the closest one
-// that isn't from the future -- his own team's first, any team's otherwise.
-// Before 2015-16 there are none, and the player's photoUrl (phases 1 and 3)
-// stays.
+// screen, this always picks the most recent season that isn't from the future.
+// The player's team in the save only breaks ties within that same season, so a
+// trade can never jump back to an older photo. Before 2015-16 there are none,
+// and the player's photoUrl (phases 1 and 3) stays.
 import photos from '../data/photos.json';
 import type { Player } from '../types';
 import { teamsData } from '../constants';
@@ -25,7 +25,7 @@ teamsData.forEach((t) => {
 const urlOf = (year: number, team: number, nbaId: number) =>
   `https://cdn.nba.com/headshots/nba/${team}/${year}/1040x760/${nbaId}.png`;
 
-/** The headshot for this season and team, with the year it's from; null when the index has none to offer. */
+/** The headshot for this season (latest <= startYear; team only breaks ties within that year); null when none exists. */
 export const seasonPhoto = (
   p: Pick<Player, 'nbaId'> | undefined,
   teamId?: string,
@@ -36,12 +36,10 @@ export const seasonPhoto = (
   if (!entries?.length) return null;
   const upTo = entries.filter(([y]) => y <= startYear);
   if (!upTo.length) return null;
+  const latestYear = upTo.reduce((max, [y]) => (y > max ? y : max), -Infinity);
+  const latest = upTo.filter(([y]) => y === latestYear);
   const team = teamId ? NBA_TEAM[teamId] : undefined;
-  const own = team ? upTo.filter(([, t]) => t === team) : [];
-  const [year, t] = (own.length ? own : upTo)[(own.length ? own : upTo).length - 1];
+  const match = team ? latest.find(([, t]) => t === team) : undefined;
+  const [year, t] = match ?? latest[latest.length - 1];
   return { url: urlOf(year, t, p.nbaId), year };
 };
-
-/** Whether a season photo found for this season is close enough to drop the era treatment. */
-export const isCurrentPhoto = (found: { year: number } | null, startYear: number | null = photoSeason): boolean =>
-  !!found && startYear !== null && startYear - found.year <= 1;
