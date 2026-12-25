@@ -7,7 +7,10 @@
 //   - every team opens the season with a legal roster and plays its season's
 //     games (82, or 50 in 1998-99 and 66 in 2011-12);
 //   - Michael Jordan leaves in 1993 and comes back in 1994-95 (the data's
-//     seasons; he really returned in March 1995);
+//     seasons; he really returned in March 1995), when the user isn't Chicago;
+//   - real history never alters the user's roster on its own: players under
+//     contract stay (except normal age retirement at 33+), nobody enters
+//     without user action, and lastOffseasonMoves never involves the user;
 //   - the Hornets become New Orleans in 2002 and Charlotte comes back in 2004;
 //   - how much of each real roster the save reproduces, a number to watch.
 //
@@ -28,7 +31,7 @@ import { MIN_ROSTER_SIZE, MAX_ROSTER_SIZE, playerValue } from '../services/trade
 declare const process: { argv: string[] };
 const YEARS = Number(process.argv[2] || 26);
 const START = process.argv[3] || 'showtime-begins-1979-80';
-const USER = process.argv[4] || 'chi';
+const USER = process.argv[4] || 'bos';
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail = '') => {
@@ -130,21 +133,30 @@ for (let y = 0; y < YEARS; y++) {
   const games = s.teams.map(t => (t.wins ?? 0) + (t.losses ?? 0));
   check(`${label}: ${want} jogos para todos`, games.every(g => g === want), `${Math.min(...games)}-${Math.max(...games)}`);
   s = simulatePlayoffs(s);
+  const beforeUser = s.teams.find(t => t.id === s.userTeamId)!;
+  const beforeRoster = new Set(beforeUser.roster);
+  const underContract = beforeUser.roster.filter(id => (s.players[id]?.contractYears ?? 0) > 1);
   s = startOffseason(s);
-  // A comeback whose real team is the user's reaches the market with the
-  // user's Bird rights, so the CPU can't sign him first (Jordan, Bulls, 1994-95).
-  if (label === '1993-94' && USER === 'chi') {
-    const mj = s.players.michael_jordan;
-    check('Jordan volta ao mercado com a preferência do Bulls', !!mj && !mj.retired && mj.birdTeamId === 'chi' && !s.teams.some(t => t.roster.includes('michael_jordan')),
-      `aposentado=${mj?.retired} preferência=${mj?.birdTeamId} time=${where(s, 'michael_jordan')}`);
-  }
+  const afterUser = s.teams.find(t => t.id === s.userTeamId)!;
+  const afterRoster = new Set(afterUser.roster);
+  const lost = underContract.filter(id => {
+    if (afterRoster.has(id)) return false;
+    const p = s.players[id];
+    return !(p?.retired && p.age >= 33);
+  });
+  check(`${label}: elenco sob contrato mantido`, !lost.length, lost.map(id => `${id}(${where(s, id)}, idade=${s.players[id]?.age})`).join(', '));
+  const draftedForUser = new Set((s.draft?.picks ?? []).filter(p => p.teamId === s.userTeamId).map(p => p.playerId));
+  const added = afterUser.roster.filter(id => !beforeRoster.has(id) && !draftedForUser.has(id));
+  check(`${label}: ninguém entra no elenco do usuário sem ação dele`, !added.length, added.join(', '));
+  const userMoves = (s.lastOffseasonMoves ?? []).filter(m => m.fromTeamId === s.userTeamId || m.toTeamId === s.userTeamId);
+  check(`${label}: lastOffseasonMoves sem o time do usuário`, !userMoves.length, userMoves.map(m => `${m.playerName} ${m.fromTeamId}->${m.toTeamId}`).join(', '));
   s = userSummer(s);
   check(`${label}: a temporada seguinte abre`, s.status === 'active', s.status);
 }
 
 console.log('');
 const at = (season: string) => jordan[season];
-if (START === 'showtime-begins-1979-80' && YEARS >= 17) {
+if (START === 'showtime-begins-1979-80' && YEARS >= 17 && USER !== 'chi') {
   check('Jordan joga em 1992-93', at('1992-93') !== 'aposentado' && at('1992-93') !== 'mercado', at('1992-93'));
   check('Jordan sai em 1993-94', at('1993-94') === 'aposentado', at('1993-94'));
   check('Jordan volta em 1994-95', at('1994-95') !== 'aposentado' && at('1994-95') !== 'fora', at('1994-95'));

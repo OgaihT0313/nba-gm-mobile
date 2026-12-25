@@ -122,8 +122,8 @@ export interface Player {
   nbaId?: number | null;
   photoUrl?: string;
   // Era data only (scripts/sync_era_photos.js): the season the official photo
-  // is from, and whether that is 2+ seasons off the era -- then PlayerPhoto
-  // gives the face an era treatment instead of passing it off as that season.
+  // is from, and whether that is 2+ seasons off the era (kept in data as
+  // metadata; PlayerPhoto renders every available headshot cleanly).
   photoYear?: number;
   photoOffEra?: boolean;
   /** Era data: no real photo anywhere (the NBA only has its silhouette, ESPN

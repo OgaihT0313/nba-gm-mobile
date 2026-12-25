@@ -11,6 +11,9 @@
 //     came back (Jordan in 1995) or arrived outside the draft.
 // Each piece below reads ERAS[i] (the season just played) against ERAS[i+1]
 // (the one the save walks into). All of it is skipped once the chain runs out.
+// Real history shapes the CPU league around the user and never unilaterally
+// adds or removes players from the user's own roster (only franchise
+// relocation renames the team id).
 //
 // Pure apart from Math.random (through generateCoach/generateTeamStaff).
 import type { Team, Player, SeasonState, Coach, Event } from '../types';
@@ -165,7 +168,8 @@ export const realStayers = (season: Pick<SeasonState, 'era' | 'eraChainIndex'>):
  * Real players still active in the save who are not in the next real season:
  * they left the league (retired, went abroad, or sat out a year — a comeback
  * brings them back through realArrivals). Flagged retired like any retirement,
- * so their records stay.
+ * so their records stay. `keep` exempts players who must not be removed by
+ * real history (the user's own roster and, in Minha Carreira, the career player).
  */
 export const realDepartures = (
   season: Pick<SeasonState, 'era' | 'eraChainIndex'>,
@@ -212,8 +216,10 @@ const RATING_FIELDS = ['ovr', 'off', 'def', 'attributes', 'potential', 'usage', 
  * the save's own free agents whom a real team signed. Each goes to his real
  * team when it is a CPU team with room. One whose real team is the user's
  * goes to the market with the user's Bird rights (the CPU can't sign him
- * before opening night). Rookies of this summer's real draft come through the
- * draft instead (`draftIds`).
+ * before opening night). Players who already hold the user's Bird rights
+ * (expiring user players who want to stay, or real moves into the user's team
+ * already released to the market) are left alone there. Rookies of this
+ * summer's real draft come through the draft instead (`draftIds`).
  */
 export const realArrivals = (
   season: Pick<SeasonState, 'era' | 'eraChainIndex'>,
@@ -231,7 +237,7 @@ export const realArrivals = (
   const arrived: { playerId: string; name: string; toTeamId?: string; comeback: boolean }[] = [];
   next.teams.forEach((realTeam) => {
     realTeam.roster.forEach((id) => {
-      if (rostered.has(id) || draftIds.has(id)) return;
+      if (rostered.has(id) || draftIds.has(id) || (userTeamId && players[id]?.birdTeamId === userTeamId)) return;
       const real = next.players[id];
       if (!real) return;
       const mine = players[id];
