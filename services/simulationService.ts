@@ -1104,7 +1104,9 @@ const recordGameStats = (
         // handed a bench gunner like Cam Spencer 27.7 a night (real: 11.1).
         ptsW.push(usageOf(p) * tsOf(p) * m);
         rebW.push(pow(a.rebounding - 58, 0.72) * m);
-        astW.push(pow(a.playmaking - 58, 1.3) * m);
+        // 1.2, not 1.3: with the 2026-12-25 ratings the assist leader averaged
+        // 11.9-12.2 a night, over the real range; at 1.2 he lands near 11.3.
+        astW.push(pow(a.playmaking - 58, 1.2) * m);
         // Below 1 on purpose: steals spread wide in real basketball, and at 1.1
         // a 93-perimeterD specialist handed starter minutes (Dru Smith on the
         // 2026-27 Heat) led the league at 2.7 -- above any recent real leader.

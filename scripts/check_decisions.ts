@@ -27,7 +27,8 @@ import { personalityOf } from '../services/personalityService';
 declare const process: { argv: string[] };
 // 36, not 12: the trade request is rare by design (0.2-0.4 a season), and at
 // 12 seasons "it fired at least once" failed ~1 run in 10 on luck alone.
-const RUNS = Number(process.argv[2] || 36);
+// 200 seasons, not 36: with 36 the 95th percentile below is the second-worst season, so the check passed or failed by luck of the seed.
+const RUNS = Number(process.argv[2] || 200);
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail = '') => {
