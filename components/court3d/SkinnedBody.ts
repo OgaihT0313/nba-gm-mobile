@@ -5,6 +5,21 @@ import { loadGlb } from './glb';
 import { createPainter } from './painter';
 import type { Painter } from './painterTypes';
 import { drawJersey, type JerseyRect } from './richTextures';
+import {
+  HEADBAND_TRANSFORM,
+  HEAD_UV_PAD,
+  buildChinstrapHalf,
+  buildFullBeardHalf,
+  buildGoateeHalf,
+  createSkinnedHairLibrary,
+  earOutline,
+  getHeadRoughnessMap,
+  hairFadeGroup,
+  hairFadeOutV,
+  hairSolidV,
+  sampleHairContour,
+  type SkinnedHairLibrary,
+} from './skinnedHair';
 import { hexToRgb } from './textures';
 
 // Skinned basketball player body backed by assets/models/player-body.glb.
@@ -167,6 +182,8 @@ interface PlayerBodyTemplate {
   toeLocalR: THREE.Vector3;
   palmLocalL: THREE.Vector3;
   palmLocalR: THREE.Vector3;
+  /** Session-shared sculpted 3D hair library (regular + lazy headband variants). */
+  hairLib: SkinnedHairLibrary;
 }
 
 /* ------------------------------------------------------------------ */
@@ -335,6 +352,7 @@ const buildTemplate = (scene: THREE.Object3D): PlayerBodyTemplate | null => {
   };
   const palmLocalL = palmLocalFor('forearm_L', 'hand_L');
   const palmLocalR = palmLocalFor('forearm_R', 'hand_R');
+  const hairLib = createSkinnedHairLibrary(mesh, uvAtlas.cabeca, restPos.head);
 
   return {
     scene,
@@ -356,6 +374,7 @@ const buildTemplate = (scene: THREE.Object3D): PlayerBodyTemplate | null => {
     toeLocalR,
     palmLocalL,
     palmLocalR,
+    hairLib,
   };
 };
 
@@ -437,13 +456,10 @@ interface HeadUvMapper {
   poly: (p: Painter, coords: [number, number][], color: string) => void;
   /** Draws a symmetric polygon spanning [-188..188] across the forehead (phi = 0). */
   capSymmetric: (p: Painter, lowerHalf: [number, number][], vTop: number, color: string) => void;
-  /** Draws a symmetric strip on both sides, splitting cleanly at the nape seam (±180). */
-  sideSymmetric: (p: Painter, upper: [number, number][], lower: [number, number][], color: string) => void;
   /** Draws a closed symmetric polygon centered on phi = 0 from its +X half-contour. */
   frontSymmetric: (p: Painter, halfContour: [number, number][], color: string) => void;
 }
 
-const HEAD_UV_PAD = 0.004;
 const NAPE_BLEED_DEG = 188;
 
 const makeHeadUvMapper = (box: AtlasBox): HeadUvMapper => {
@@ -489,24 +505,6 @@ const makeHeadUvMapper = (box: AtlasBox): HeadUvMapper => {
     poly(p, coords, color);
   };
 
-  const sideSymmetric = (p: Painter, upper: [number, number][], lower: [number, number][], color: string) => {
-    const uLast = upper[upper.length - 1];
-    const lLast = lower[lower.length - 1];
-    const hitsSeam = uLast[0] >= 179.9 && lLast[0] >= 179.9;
-
-    // +X half (right side of island, towards u = 1).
-    const rightCoords: [number, number][] = [...upper];
-    if (hitsSeam) rightCoords.push([NAPE_BLEED_DEG, uLast[1]], [NAPE_BLEED_DEG, lLast[1]]);
-    for (let i = lower.length - 1; i >= 0; i--) rightCoords.push(lower[i]);
-    poly(p, rightCoords, color);
-
-    // -X half (left side of island, mirrored towards u = 0).
-    const leftCoords: [number, number][] = upper.map(([phi, v]) => [-phi, v]);
-    if (hitsSeam) leftCoords.push([-NAPE_BLEED_DEG, uLast[1]], [-NAPE_BLEED_DEG, lLast[1]]);
-    for (let i = lower.length - 1; i >= 0; i--) leftCoords.push([-lower[i][0], lower[i][1]]);
-    poly(p, leftCoords, color);
-  };
-
   const frontSymmetric = (p: Painter, halfContour: [number, number][], color: string) => {
     const coords: [number, number][] = [];
     for (let i = 0; i < halfContour.length; i++) coords.push(halfContour[i]);
@@ -517,186 +515,123 @@ const makeHeadUvMapper = (box: AtlasBox): HeadUvMapper => {
     poly(p, coords, color);
   };
 
-  return { pt, poly, capSymmetric, sideSymmetric, frontSymmetric };
+  return { pt, poly, capSymmetric, frontSymmetric };
 };
 
 /**
- * Paints a scalp/hairline base with a 4-step translucent taper fade on the
- * temples, sideburns and nape so 3D hair meshes never expose skin gaps or ledges.
- * Stays cleanly above the ear box (|phi| ~ 84..120 deg, v_loc ~ 0.28..0.58).
+ * Paints the scalp base with a continuous 16-step taper fade across forehead,
+ * natural mid-ear sideburns, close ~5 mm ear arch, and rounded nape.
+ * Matches the 3D hair boundary and roughnessMap contours exactly.
  */
 const drawHairBase = (p: Painter, head: HeadUvMapper, hairColor: string, styleIdx: number) => {
-  // High-top (2) and tapered curls (4) use a slightly higher taper fade.
-  const f = styleIdx === 2 || styleIdx === 4 ? 0.04 : 0;
+  const group = hairFadeGroup(styleIdx);
+  if (group === 0) return;
 
-  // 4 nested fade layers on the sideburns (in front of ear) and behind-ear/nape,
-  // drawn outermost (lightest) to innermost (densest) before the solid crown.
-  const fadeAlphas = [0.14, 0.24, 0.42, 0.72];
+  const FADE_STEPS = 16;
+  const solidPts = sampleHairContour((phi) => hairSolidV(phi, group), 60);
+  const fadeOutPts = sampleHairContour((phi) => hairFadeOutV(phi, group), 60);
 
-  const sideburnLowers: [number, number][][] = [
-    [[54, 0.64 + f], [64, 0.34 + f * 0.5], [75, 0.31 + f * 0.5], [81, 0.44]],
-    [[54, 0.65 + f], [64, 0.40 + f * 0.6], [75, 0.38 + f * 0.6], [81, 0.50]],
-    [[54, 0.66 + f], [64, 0.47 + f * 0.8], [75, 0.45 + f * 0.8], [81, 0.56]],
-    [[54, 0.67 + f], [65, 0.53 + f * 0.9], [76, 0.52 + f * 0.9], [81, 0.59]],
-  ];
-  const sideburnUpper: [number, number][] = [[54, 0.74], [81, 0.70]];
+  let prevCum = 0;
+  for (let k = 0; k < FADE_STEPS; k++) {
+    const t = k / FADE_STEPS;
+    const targetCum = Math.pow((k + 1) / (FADE_STEPS + 1), 1.35);
+    const stepAlpha = (targetCum - prevCum) / Math.max(1e-4, 1 - prevCum);
+    prevCum = targetCum;
 
-  const napeLowers: [number, number][][] = [
-    [[118, 0.62], [126, 0.32 + f * 0.2], [138, 0.16 + f * 0.2], [156, 0.09 + f * 0.1], [180, 0.07 + f * 0.1]],
-    [[118, 0.62], [126, 0.38 + f * 0.3], [138, 0.22 + f * 0.4], [156, 0.15 + f * 0.3], [180, 0.13 + f * 0.3]],
-    [[118, 0.62], [125, 0.44 + f * 0.4], [137, 0.29 + f * 0.6], [155, 0.22 + f * 0.5], [180, 0.20 + f * 0.5]],
-    [[118, 0.62], [124, 0.50 + f * 0.5], [136, 0.37 + f * 0.8], [154, 0.30 + f * 0.7], [180, 0.28 + f * 0.7]],
-  ];
-  const napeUpper: [number, number][] = [[118, 0.72], [180, 0.72]];
-
-  for (let k = 0; k < fadeAlphas.length; k++) {
-    const col = hexRgba(hairColor, fadeAlphas[k]);
-    head.sideSymmetric(p, sideburnUpper, sideburnLowers[k], col);
-    head.sideSymmetric(p, napeUpper, napeLowers[k], col);
+    const layerPts: [number, number][] = solidPts.map(([phi, vSolid], idx) => [
+      phi,
+      fadeOutPts[idx][1] + (vSolid - fadeOutPts[idx][1]) * t,
+    ]);
+    head.capSymmetric(p, layerPts, 1.04, hexRgba(hairColor, stepAlpha));
   }
 
-  // Subtle 2-pixel softening edge along the front hairline so it never looks aliased.
-  const frontSoft: [number, number][] = [
-    [0, 0.706], [24, 0.706], [42, 0.700], [50, 0.675], [58, 0.62 + f],
-  ];
-  head.capSymmetric(p, frontSoft, 0.76, hexRgba(hairColor, 0.42));
-
-  // Solid hair base covering crown, clean forehead hairline, above-ear arch and upper nape.
-  const solidLower: [number, number][] = [
-    [0, 0.718],
-    [24, 0.718],
-    [41, 0.712],
-    [49, 0.690],
-    [57, 0.635 + f],
-    [68, 0.590 + f],
-    [80, 0.605 + f * 0.4],
-    [94, 0.625],
-    [112, 0.618],
-    [124, 0.545 + f * 0.5],
-    [136, 0.445 + f],
-    [152, 0.385 + f],
-    [180, 0.365 + f],
-  ];
-  head.capSymmetric(p, solidLower, 1.04, hairColor);
+  // Solid crown cap over the exact 3D hair mesh footprint.
+  head.capSymmetric(p, solidPts, 1.04, hairColor);
 };
 
+// Deterministic subtle hair-grain dabs strictly inside the curved full-beard contour
+// so dark facial hair has natural tonal variation instead of reading as a flat solid fill.
+const BEARD_GRAIN: readonly [number, number, number, number, boolean][] = [
+  // [phiDeg, vLoc, rPhi, rV, lighter]
+  [6, 0.09, 7, 0.020, false],   [-8, 0.11, 8, 0.022, true],
+  [18, 0.09, 8, 0.020, true],   [-20, 0.10, 7, 0.018, false],
+  [30, 0.13, 9, 0.024, true],   [-32, 0.14, 9, 0.024, false],
+  [44, 0.18, 9, 0.026, false],  [-45, 0.19, 9, 0.024, true],
+  [58, 0.23, 8, 0.026, true],   [-56, 0.24, 9, 0.026, false],
+  [70, 0.29, 7, 0.026, false],  [-68, 0.30, 7, 0.026, true],
+  [12, 0.24, 6, 0.012, true],   [-11, 0.24, 6, 0.012, false],
+  [36, 0.20, 8, 0.022, true],   [-38, 0.21, 8, 0.022, true],
+  [52, 0.16, 8, 0.022, false],  [-54, 0.17, 8, 0.022, false],
+  [22, 0.075, 8, 0.016, false], [-22, 0.08, 8, 0.016, false],
+  [0, 0.075, 9, 0.018, false],  [64, 0.22, 7, 0.022, true],
+  [-63, 0.22, 7, 0.022, true],  [40, 0.115, 8, 0.020, false],
+];
+
 /**
- * Paints facial hair directly onto the sculpted head UV with 3 soft-feathered
- * density layers. Keeps the lips free (mouth cutout) and stays off the ears.
+ * Paints facial hair directly onto the sculpted head UV with smooth feathered
+ * edges and subtle tonal depth. No oval mouth cutout is painted; lips are drawn
+ * directly on top in drawFace in the same muted tone as a clean-shaven mouth.
  */
 const drawBeard = (p: Painter, head: HeadUvMapper, beardColor: string, skinTone: string, beardIdx: number) => {
-  // Cumulative opacity across 3 nested layers: ~0.22 -> ~0.55 -> ~0.90.
-  const layerAlphas = [0.22, 0.42, 0.78];
-
-  const paintMouthCutout = () => {
-    const mouthLayers: { alpha: number; rPhi: number; vLo: number; vHi: number }[] = [
-      { alpha: 0.45, rPhi: 18.5, vLo: 0.132, vHi: 0.244 },
-      { alpha: 0.78, rPhi: 17.2, vLo: 0.138, vHi: 0.239 },
-      { alpha: 1.0, rPhi: 16.0, vLo: 0.144, vHi: 0.234 },
-    ];
-    for (const ml of mouthLayers) {
-      const vc = 0.5 * (ml.vLo + ml.vHi);
-      const rv = 0.5 * (ml.vHi - ml.vLo);
-      const half: [number, number][] = [];
-      const steps = 10;
-      for (let i = 0; i <= steps; i++) {
-        const a = -Math.PI / 2 + (i / steps) * Math.PI;
-        const phi = i === 0 || i === steps ? 0 : Math.cos(a) * ml.rPhi;
-        half.push([phi, vc + Math.sin(a) * rv]);
-      }
-      head.frontSymmetric(p, half, hexRgba(skinTone, ml.alpha));
+  const paintFeathered = (
+    steps: number,
+    maxOpacity: number,
+    power: number,
+    halfAt: (expand: number) => [number, number][],
+  ) => {
+    let prevCum = 0;
+    for (let k = 0; k < steps; k++) {
+      const expand = 1 - k / Math.max(1, steps - 1);
+      const targetCum = maxOpacity * Math.pow((k + 1) / steps, power);
+      const stepAlpha = (targetCum - prevCum) / Math.max(1e-4, 1 - prevCum);
+      prevCum = targetCum;
+      head.frontSymmetric(p, halfAt(expand), hexRgba(beardColor, stepAlpha));
     }
   };
 
   if (beardIdx === 1) {
-    // Full NBA beard: jawline, cheeks, chin, under-chin and mustache, mouth free.
-    const baseUpper: [number, number][] = [
-      [0, 0.280],
-      [16, 0.272],
-      [23, 0.240],
-      [35, 0.238],
-      [50, 0.276],
-      [64, 0.336],
-      [76, 0.405],
-      [80, 0.245],
-      [86, 0.125],
-      [96, 0.025],
+    // Full NBA beard: 10-step soft fade on cheek, diagonal jaw curve, and under-chin.
+    paintFeathered(10, 0.90, 1.35, buildFullBeardHalf);
+
+    // Subtle under-chin / lower-jaw shadow kept strictly inside the curved jaw contour.
+    const shadowHalfs: [number, number][][] = [
+      [[0, 0.12], [26, 0.115], [48, 0.135], [64, 0.175], [70, 0.195], [60, 0.125], [42, 0.068], [20, 0.038], [0, 0.032]],
+      [[0, 0.085], [24, 0.082], [44, 0.10], [56, 0.128], [42, 0.068], [20, 0.038], [0, 0.032]],
+      [[0, 0.06], [22, 0.058], [36, 0.072], [20, 0.038], [0, 0.032]],
     ];
-    const expansions: [number, number][] = [
-      [3.0, 0.024],
-      [1.5, 0.012],
-      [0.0, 0.0],
-    ];
-    for (let k = 0; k < layerAlphas.length; k++) {
-      const [dPhi, dV] = expansions[k];
-      const half: [number, number][] = baseUpper.map(([phi, v]) => [
-        phi === 0 ? 0 : Math.min(99, phi + (phi >= 78 ? dPhi * 0.4 : dPhi)),
-        v + (phi === 0 ? dV * 0.45 : dV),
-      ]);
-      half.push([half[half.length - 1][0], -0.04], [0, -0.04]);
-      head.frontSymmetric(p, half, hexRgba(beardColor, layerAlphas[k]));
+    for (const sh of shadowHalfs) {
+      head.frontSymmetric(p, sh, 'rgba(0,0,0,0.055)');
     }
-    paintMouthCutout();
+
+    // Fine low-alpha deterministic tonal grain to break up flat paint look.
+    const lightTint = rgbMixRgba(skinTone, 255, 255, 255, 0.12, 0.055);
+    const darkTint = 'rgba(0,0,0,0.06)';
+    for (const [gPhi, gV, rPhi, rV, isLight] of BEARD_GRAIN) {
+      const pts: [number, number][] = [];
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        pts.push([gPhi + Math.cos(a) * rPhi, gV + Math.sin(a) * rV]);
+      }
+      head.poly(p, pts, isLight ? lightTint : darkTint);
+    }
   } else if (beardIdx === 2) {
-    // Goatee + mustache: chin, under-chin and mustache framing the mouth.
-    const baseHalf: [number, number][] = [
-      [0, 0.280],
-      [15, 0.272],
-      [21, 0.238],
-      [23, 0.175],
-      [23, 0.080],
-      [19, 0.015],
-      [12, -0.04],
-      [0, -0.04],
-    ];
-    const expansions: [number, number][] = [
-      [3.2, 0.018],
-      [1.6, 0.009],
-      [0.0, 0.0],
-    ];
-    for (let k = 0; k < layerAlphas.length; k++) {
-      const [dPhi, dV] = expansions[k];
-      const half: [number, number][] = baseHalf.map(([phi, v]) => [
-        phi === 0 ? 0 : phi + dPhi,
-        v <= -0.03 ? v : v + (v > 0.25 ? dV * 0.5 : dV * (v > 0.14 ? 0.5 : -0.3)),
-      ]);
-      head.frontSymmetric(p, half, hexRgba(beardColor, layerAlphas[k]));
-    }
-    paintMouthCutout();
+    // Goatee + mustache with 8-step soft edge and subtle under-chin depth.
+    paintFeathered(8, 0.92, 1.3, buildGoateeHalf);
+    head.frontSymmetric(
+      p,
+      [[0, 0.075], [16, 0.065], [19, 0.015], [12, -0.04], [0, -0.04]],
+      'rgba(0,0,0,0.07)',
+    );
   } else if (beardIdx === 3) {
-    // Chinstrap: sleek ear-to-ear strip along the jawline, paint-only.
-    const spine: [number, number, number][] = [
-      [0, 0.086, 0.032],
-      [20, 0.090, 0.029],
-      [42, 0.118, 0.025],
-      [62, 0.186, 0.023],
-      [74, 0.292, 0.021],
-      [78, 0.390, 0.018],
-    ];
-    const extraH = [0.018, 0.009, 0.0];
-    for (let k = 0; k < layerAlphas.length; k++) {
-      const eh = extraH[k];
-      const upper: [number, number][] = spine.map(([phi, vc, hw]) => [phi, vc + hw + eh]);
-      const lower: [number, number][] = spine.map(([phi, vc, hw]) => [phi, vc - hw - eh]);
-      const half: [number, number][] = [...upper];
-      for (let i = lower.length - 1; i >= 0; i--) half.push(lower[i]);
-      head.frontSymmetric(p, half, hexRgba(beardColor, layerAlphas[k]));
-    }
+    // Chinstrap: sleek 8-step feathered jawline strip meeting the mid-ear sideburn.
+    paintFeathered(8, 0.92, 1.3, buildChinstrapHalf);
   }
 };
 
-/** Keeps both ears strictly skin-colored (|phi| ~ 84..120 deg, v_loc ~ 0.28..0.58). */
+/** Keeps both ears strictly skin-colored, trimmed tightly to the actual ear mesh. */
 const drawEarGuard = (p: Painter, head: HeadUvMapper, skinTone: string) => {
-  const steps = 14;
   for (const side of [1, -1] as const) {
-    const coords: [number, number][] = [];
-    for (let i = 0; i < steps; i++) {
-      const a = (i / steps) * Math.PI * 2;
-      const phi = side * (102 + Math.cos(a) * 18);
-      const v = 0.425 + Math.sin(a) * 0.155;
-      coords.push([phi, v]);
-    }
-    head.poly(p, coords, skinTone);
+    head.poly(p, earOutline(side, 1.0, 24), skinTone);
   }
 };
 
@@ -786,25 +721,29 @@ const drawFace = (p: Painter, face: FaceUv, a: SkinnedAppearance) => {
     ], browColor);
   }
 
-  // Mouth: subtle muted lip tone + discrete horizontal parting line (~4.5 cm wide).
+  // Mouth: discrete natural lip tone (skin darkened ~12%, no red tint) + neutral
+  // parting crease (~4.5 cm wide). Painted opaque so bearded and clean-shaven mouths match.
   const mx = face.mouth[0] * ATLAS_SIZE;
   const my = (1 - face.mouth[1]) * ATLAS_SIZE;
   const mHalfW = 0.0225 * pxPerMU;
-  const lipHalfH = 0.0038 * pxPerMV;
-  const lipShade = rgbMixRgba(a.skinTone, 86, 40, 36, 0.26, 0.65);
-  const creaseColor = rgbMixRgba(a.skinTone, 34, 16, 14, 0.62, 0.68);
+  const lipHalfH = 0.0040 * pxPerMV;
+  const lipSoftEdge = rgbMixRgba(a.skinTone, 0, 0, 0, 0.12, 0.48);
+  const lipTone = rgbMixRgba(a.skinTone, 0, 0, 0, 0.12, 1.0);
+  const creaseColor = rgbMixRgba(a.skinTone, 0, 0, 0, 0.44, 0.62);
   const creaseH = Math.max(1.2, 0.0010 * pxPerMV);
 
-  p.poly([
-    mx - mHalfW, my,
-    mx - mHalfW * 0.45, my - lipHalfH * 0.85,
-    mx, my - lipHalfH * 0.65,
-    mx + mHalfW * 0.45, my - lipHalfH * 0.85,
-    mx + mHalfW, my,
-    mx + mHalfW * 0.50, my + lipHalfH,
-    mx, my + lipHalfH * 1.1,
-    mx - mHalfW * 0.50, my + lipHalfH,
-  ], lipShade);
+  const lipPoly = (w: number, h: number): number[] => [
+    mx - w, my,
+    mx - w * 0.45, my - h * 0.85,
+    mx, my - h * 0.65,
+    mx + w * 0.45, my - h * 0.85,
+    mx + w, my,
+    mx + w * 0.50, my + h,
+    mx, my + h * 1.1,
+    mx - w * 0.50, my + h,
+  ];
+  p.poly(lipPoly(mHalfW + 1.4, lipHalfH + 1.1), lipSoftEdge);
+  p.poly(lipPoly(mHalfW, lipHalfH), lipTone);
 
   p.poly([
     mx - mHalfW * 0.95, my,
@@ -973,26 +912,6 @@ const setBoneFromDriver = (
   bone.quaternion.multiplyQuaternions(qParentInv, outWorldQ);
 };
 
-interface HairFit {
-  pos: [number, number, number];
-  scale: [number, number, number];
-  rotX: number;
-}
-
-// Per-style transforms in headMount space (meters, origin at head bone y = 1.712 m,
-// skull rx ~ 0.0785 m, rz ~ 0.1025 m, crown y = 0.248 m). Each cap rim sits flush
-// or tucks slightly inside the painted hair base to eliminate floating ledges.
-const HAIR_FIT: Record<number, HairFit> = {
-  1: { pos: [0, -0.011, 0.008], scale: [0.209, 0.236, 0.242], rotX: -0.07 }, // buzz
-  2: { pos: [0, -0.017, 0.006], scale: [0.210, 0.242, 0.244], rotX: -0.05 }, // hiTop
-  3: { pos: [0, -0.018, 0.008], scale: [0.212, 0.244, 0.242], rotX: -0.06 }, // afro
-  4: { pos: [0, -0.014, 0.006], scale: [0.212, 0.242, 0.244], rotX: -0.05 }, // curls
-  5: { pos: [0, -0.009, 0.009], scale: [0.210, 0.236, 0.238], rotX: -0.08 }, // braids
-  6: { pos: [0, -0.015, 0.007], scale: [0.210, 0.240, 0.242], rotX: -0.06 }, // dreads
-  7: { pos: [0, -0.012, 0.009], scale: [0.203, 0.232, 0.235], rotX: -0.07 }, // swept
-};
-const DEFAULT_HAIR_FIT = HAIR_FIT[1];
-
 export const createSkinnedBody = (
   tpl: PlayerBodyTemplate,
   team: { primary: string; secondary: string },
@@ -1017,8 +936,16 @@ export const createSkinnedBody = (
   atlasTex.magFilter = THREE.LinearFilter;
   atlasTex.anisotropy = 4;
 
+  // Shared module-cached roughnessMap (1.0 * map.g -> ~0.90 on hair/beard, ~0.65 elsewhere).
+  const initRoughnessMap = pbr ? getHeadRoughnessMap(tpl.uvAtlas.cabeca, tpl.faceUv, 0, 0) : null;
   const bodyMat: THREE.Material = pbr
-    ? new THREE.MeshStandardMaterial({ map: atlasTex, roughness: 0.65, metalness: 0.02, envMapIntensity: 0.45 })
+    ? new THREE.MeshStandardMaterial({
+      map: atlasTex,
+      roughnessMap: initRoughnessMap,
+      roughness: 1.0,
+      metalness: 0.02,
+      envMapIntensity: 0.45,
+    })
     : new THREE.MeshLambertMaterial({ map: atlasTex });
 
   skinnedMesh.material = bodyMat;
@@ -1064,12 +991,18 @@ export const createSkinnedBody = (
     return m;
   };
 
-  // Head accessories: hair uses per-style fit so cap rims blend into the painted base;
-  // all 3 beard styles are painted directly onto the sculpted head UV (no beard mesh).
-  const defaultHairGeo = geos.hairStyles[1] ?? geos.headband;
-  const hairMesh = attachMesh(headMount, defaultHairGeo, DEFAULT_HAIR_FIT.pos, DEFAULT_HAIR_FIT.scale);
-  hairMesh.rotation.x = DEFAULT_HAIR_FIT.rotX;
-  const headbandMesh = attachMesh(headMount, geos.headband, [0, 0.168, -0.005], [0.212, 0.267, 0.276]);
+  // Head accessories: sculpted hair geometries are already in rest headMount coordinates
+  // (identity transform); headband uses the exact snug HEADBAND_TRANSFORM shared with
+  // headband-compressed hair variants. All 3 beard styles are painted into the head UV.
+  const defaultHairGeo = tpl.hairLib.get(1, false) ?? geos.headband;
+  const hairMesh = attachMesh(headMount, defaultHairGeo, [0, 0, 0], [1, 1, 1]);
+  const headbandMesh = attachMesh(
+    headMount,
+    geos.headband,
+    [HEADBAND_TRANSFORM.pos[0], HEADBAND_TRANSFORM.pos[1], HEADBAND_TRANSFORM.pos[2]],
+    [HEADBAND_TRANSFORM.scale[0], HEADBAND_TRANSFORM.scale[1], HEADBAND_TRANSFORM.scale[2]],
+  );
+  headbandMesh.rotation.x = HEADBAND_TRANSFORM.rotX;
 
   // Arm accessories (index 0 = driver L / -X / _R, index 1 = driver R / +X / _L).
   const sleeveUpMeshes: [THREE.Mesh, THREE.Mesh] = [
@@ -1116,16 +1049,24 @@ export const createSkinnedBody = (
     const painted = paintPlayerAtlas(atlasTex, tpl, team, a);
     if (!painted) return false;
 
-    // Hair mesh (facial hair is painted directly into the head atlas).
-    const clampedStyle = Math.min(geos.hairStyles.length - 1, a.hairStyleIdx);
-    const hairGeo = geos.hairStyles[clampedStyle] ?? null;
+    const clampedStyle = Math.max(0, Math.min(7, a.hairStyleIdx));
+
+    // Match painted hair/beard roughness (~0.90) to the 3D hair material while
+    // keeping skin/uniform roughness at ~0.65 via the module-cached roughnessMap.
+    if (bodyMat instanceof THREE.MeshStandardMaterial) {
+      const rMap = getHeadRoughnessMap(tpl.uvAtlas.cabeca, tpl.faceUv, clampedStyle, a.beardIdx);
+      if (bodyMat.roughnessMap !== rMap) {
+        bodyMat.roughnessMap = rMap;
+      }
+      bodyMat.roughness = 1.0;
+    }
+
+    // Sculpted hair mesh built from the rest-pose GLB head (uses lazy headband-compressed
+    // variant when headbandOn is true so hair never pokes through the band).
+    const hairGeo = tpl.hairLib.get(clampedStyle, a.headbandOn);
     if (hairGeo) {
-      const fit = HAIR_FIT[clampedStyle] ?? DEFAULT_HAIR_FIT;
       hairMesh.geometry = hairGeo;
       hairMesh.material = a.hairMat;
-      hairMesh.position.set(fit.pos[0], fit.pos[1], fit.pos[2]);
-      hairMesh.scale.set(fit.scale[0], fit.scale[1], fit.scale[2]);
-      hairMesh.rotation.x = fit.rotX;
       hairMesh.visible = true;
     } else {
       hairMesh.visible = false;
