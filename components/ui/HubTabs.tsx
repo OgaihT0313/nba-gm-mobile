@@ -7,6 +7,8 @@ import { COLORS, FONT, withAlpha } from '../../src/theme/tokens';
 import { useTheme } from '../../src/theme/ThemeProvider';
 import { useDesktop } from '../desktop/useDesktop';
 import { Hover, PAGE_X } from '../desktop/kit';
+import { useLandscape } from './useLandscape';
+import { LandscapeTopBar, LandscapeTabs } from './landscape';
 
 /**
  * True when a screen is rendered inside a <HubShell>, which already owns the
@@ -28,6 +30,10 @@ interface HubShellProps {
   onChange: (id: string) => void;
   /** Matches the golden champion screen palette when active. */
   gold?: boolean;
+  /** Landscape-only content pinned to the left of the hub tabs. */
+  landscapeLead?: React.ReactNode;
+  /** Landscape-only status/action pinned to the right of the 46dp top bar. */
+  landscapeRight?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -35,8 +41,11 @@ interface HubShellProps {
  * Shared top sub-tab bar for the unified hubs (Mercado, Liga, História).
  * Uses the exact "Transmissão" typography, hairline borders, and active bar.
  */
-const HubShell: React.FC<HubShellProps> = ({ tabs, value, onChange, gold = false, children }) => {
+const HubShell: React.FC<HubShellProps> = ({
+  tabs, value, onChange, gold = false, landscapeLead, landscapeRight, children,
+}) => {
   const desktop = useDesktop();
+  const landscape = useLandscape();
   const insets = useSafeAreaInsets();
   const { accent } = useTheme();
   const activeColor = gold ? COLORS.gold : accent.primary;
@@ -121,6 +130,18 @@ const HubShell: React.FC<HubShellProps> = ({ tabs, value, onChange, gold = false
             );
           })}
         </View>
+      ) : landscape ? (
+        <LandscapeTopBar
+          backgroundColor={gold ? COLORS.goldBg : COLORS.bg}
+          borderColor={gold ? COLORS.goldLine : COLORS.line}
+          left={(
+            <>
+              {landscapeLead}
+              <LandscapeTabs items={tabs} value={value} onChange={onChange} gold={gold} />
+            </>
+          )}
+          right={landscapeRight}
+        />
       ) : (
         <View
           style={{

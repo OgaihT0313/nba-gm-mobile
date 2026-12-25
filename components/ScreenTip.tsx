@@ -2,9 +2,10 @@
 // with "Entendi" (prefsService.seenTips). There was no tutorial at all, and an
 // era save drops the user in a league whose rules he may not know.
 import React, { useState } from 'react';
-import { View, Text, Pressable } from 'react-native';
+import { View, Text, Pressable, ScrollView } from 'react-native';
 import { COLORS, FONT, LAYOUT, SPACE, TYPE } from '../src/theme/tokens';
 import { hasSeenTip, markTipSeen } from '../services/prefsService';
+import { useLandscape } from './ui/useLandscape';
 
 export interface Tip { id: string; title: string; body: string }
 
@@ -80,6 +81,7 @@ const ScreenTip: React.FC<{ tip: Tip | null }> = ({ tip }) => {
   // Read once per tip: the prefs file is small and read synchronously.
   const [dismissed, setDismissed] = useState<Record<string, boolean>>({});
   const [open, setOpen] = useState(false);
+  const landscape = useLandscape();
   if (!tip || dismissed[tip.id] || hasSeenTip(tip.id)) return null;
   const close = () => {
     markTipSeen(tip.id);
@@ -99,11 +101,11 @@ const ScreenTip: React.FC<{ tip: Tip | null }> = ({ tip }) => {
           aria-expanded={open}
           onPress={() => setOpen((o) => !o)}
           className="flex-1 flex-row items-center active:opacity-70"
-          style={{ minHeight: LAYOUT.touch, paddingLeft: SPACE.md, gap: SPACE.xs }}
+          style={{ minWidth: 0, minHeight: LAYOUT.touch, paddingLeft: landscape ? SPACE.sm : SPACE.md, gap: SPACE.xs }}
         >
-          <Text style={[TYPE.label, { color: COLORS.warn }]}>Dica</Text>
-          <Text numberOfLines={1} style={{ flex: 1, fontFamily: FONT.cond700, fontSize: 16, color: COLORS.text }}>{tip.title}</Text>
-          <Text style={[TYPE.label, { color: COLORS.muted }]}>{open ? 'Fechar' : 'Ler'}</Text>
+          <Text style={[TYPE.label, { flexShrink: 0, color: COLORS.warn }]}>Dica</Text>
+          <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontFamily: FONT.cond700, fontSize: 16, color: COLORS.text }}>{tip.title}</Text>
+          <Text style={[TYPE.label, { flexShrink: 0, color: COLORS.muted }]}>{open ? 'Fechar' : 'Ler'}</Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"
@@ -117,12 +119,18 @@ const ScreenTip: React.FC<{ tip: Tip | null }> = ({ tip }) => {
       </View>
       {open ? (
         <View style={{ paddingHorizontal: SPACE.md, paddingBottom: SPACE.md, gap: SPACE.sm }}>
-          <Text style={{ fontFamily: FONT.body500, fontSize: 14, lineHeight: 20, color: COLORS.textSoft }}>{tip.body}</Text>
+          {landscape ? (
+            <ScrollView style={{ maxHeight: 110 }} showsVerticalScrollIndicator={false}>
+              <Text style={{ fontFamily: FONT.body500, fontSize: 13.5, lineHeight: 19, color: COLORS.textSoft }}>{tip.body}</Text>
+            </ScrollView>
+          ) : (
+            <Text style={{ fontFamily: FONT.body500, fontSize: 14, lineHeight: 20, color: COLORS.textSoft }}>{tip.body}</Text>
+          )}
           <Pressable
             accessibilityRole="button"
             onPress={close}
             className="active:opacity-70"
-            style={{ alignSelf: 'flex-end', minHeight: 40, justifyContent: 'center', paddingHorizontal: SPACE.md, borderRadius: 10, backgroundColor: COLORS.ctaFill }}
+            style={{ alignSelf: 'flex-end', minHeight: landscape ? LAYOUT.touch : 40, justifyContent: 'center', paddingHorizontal: SPACE.md, borderRadius: 10, backgroundColor: COLORS.ctaFill }}
           >
             <Text style={{ fontFamily: FONT.cond800, fontSize: 14, color: COLORS.ctaInk, textTransform: 'uppercase' }}>Entendi</Text>
           </Pressable>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, Pressable } from 'react-native';
+import { View, Text, Pressable, ScrollView, useWindowDimensions } from 'react-native';
 
 import { SeasonState, Team } from '../types';
 import { getTeamNickname, getTeamCity, conferenceLabel, getTeamAccent, tricodeOf } from '../constants';
@@ -12,13 +12,15 @@ import { sortStandings, seasonDays, teamGamesPlayed, seasonGamesOf } from '../se
 import SeasonSummaryCard from '../components/SeasonSummaryCard';
 import { nextStop } from '../services/seasonRunner';
 import { attentionItems, type AttentionTarget } from '../services/attentionService';
-import { COLORS, RADIUS, FONT, LAYOUT, SPACE, TYPE, withAlpha, visibleTeamColor, colorDistance } from '../src/theme/tokens';
+import { COLORS, RADIUS, FONT, LAYOUT, SPACE, TYPE, withAlpha, visibleTeamColor, colorDistance, onAccent } from '../src/theme/tokens';
 import { PROMISE_MPG } from '../services/developmentService';
 import Screen, { Body } from '../components/ui/Screen';
 import {
   Panel, MonoLabel, HeroTitle, Stat, Meter, CtaButton, GhostButton, SectionLabel,
   TeamBadge, Tag, Name, BodyText, Dock, ContextBar, SplitCta,
 } from '../components/ui/kit';
+import { useLandscape } from '../components/ui/useLandscape';
+import { LandscapeFrame, LandscapeTopBar, LandscapeColumns, LandscapeCol, LandscapeScrollCol } from '../components/ui/landscape';
 import { currentEra } from '../data/eras';
 import { seasonStartYearOf, hasCup } from '../src/eraYear';
 import CupPanel from '../components/CupPanel';
@@ -93,6 +95,8 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
   season, isSimulating, onAdvance, onWatchGame, onGoToPhase, onOpen, onHome, onOpenStandings, onOpenCalendar,
 }) => {
   const desktop = useDesktop();
+  const landscape = useLandscape();
+  const { width: windowWidth } = useWindowDimensions();
   const league = useLeague();
   // The feed is the user's own team only: league-wide it was mostly other
   // teams' injuries, and everything league-level that matters has its own panel.
@@ -534,6 +538,766 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
       .slice(0, 5)
     : [];
   const sevenDays = Math.min(days, gp + 7);
+
+  if (landscape) {
+    const narrow = windowWidth < 760;
+    const winP = Math.round(winPct * 100);
+    const userPrimary = getTeamAccent(userTeam?.id).primary;
+    const oppPrimary = getTeamAccent(opponent?.id).primary;
+    const headerMeta = offseason && phase
+      ? phase.eyebrow
+      : gp > 0
+        ? `${wins}–${losses} · ${confRank}º ${confName} · Jogo ${played}/${GAMES_PER_SEASON}`
+        : `${wins}–${losses} · Jogo ${played} de ${GAMES_PER_SEASON}`;
+
+    // Three-row neighborhood around the user's team for the right-column preview.
+    const hasConfGames = conf.some((t) => (t.wins || 0) + (t.losses || 0) > 0);
+    const rankedConf = hasConfGames ? conf : [...conf].sort((a, b) => a.powerRank - b.powerRank);
+    const userConfIdx = rankedConf.findIndex((t) => t.id === season.userTeamId);
+    const startIdx = userConfIdx >= 0 ? Math.max(0, Math.min(userConfIdx - 1, Math.max(0, rankedConf.length - 3))) : 0;
+    const neighborRows = rankedConf.slice(startIdx, startIdx + 3);
+
+    const simOptions = [
+      { label: '+1 dia', sub: `dia ${gp + 1}`, onPress: () => onAdvance(gp + 1) },
+      ...(stop ? [{ label: stop.label, sub: `dia ${stop.target}`, onPress: () => onAdvance(stop.target) }] : []),
+      {
+        label: 'Simular temporada',
+        sub: remaining > 0
+          ? `${remaining} ${remaining === 1 ? 'jogo' : 'jogos'}`
+          : `${Math.max(1, days - gp)} ${days - gp === 1 ? 'dia' : 'dias'}`,
+        onPress: () => onAdvance(days),
+      },
+    ];
+
+    const phaseMessage = isSimulating
+      ? `Simulando a temporada… Jogo ${played} de ${GAMES_PER_SEASON}.`
+      : phase
+        ? phase.note
+        : `Seus ${GAMES_PER_SEASON} jogos terminaram. Restam ${Math.max(0, days - gp)} ${days - gp === 1 ? 'dia' : 'dias'} no calendário da liga.`;
+
+    return (
+      <LandscapeFrame
+        topBar={
+          <LandscapeTopBar
+            left={(
+              <>
+                {onHome ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Início e saves"
+                    onPress={onHome}
+                    className="active:opacity-70"
+                    style={{ width: LAYOUT.touch, height: LAYOUT.touch, marginLeft: -10, marginRight: -4, alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <Text style={{ fontFamily: FONT.cond700, fontSize: 28, lineHeight: 30, color: COLORS.text }}>‹</Text>
+                  </Pressable>
+                ) : null}
+                {userTeam ? (
+                  <TeamBadge teamId={userTeam.id} width={38} height={24} style={{ borderRadius: 5 }} />
+                ) : null}
+                <Text
+                  numberOfLines={1}
+                  style={{ fontFamily: FONT.cond800, fontSize: 20, lineHeight: 23, color: COLORS.text, textTransform: 'uppercase', flexShrink: 0 }}
+                >
+                  {getTeamNickname(userTeam)}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  style={{ fontFamily: FONT.body500, fontSize: 13, lineHeight: 17, color: COLORS.muted, flexShrink: 1, minWidth: 0 }}
+                >
+                  {headerMeta}
+                </Text>
+              </>
+            )}
+            right={(
+              <View
+                accessibilityLabel={`Confiança do dono ${season.owner.confidence}%, ${ZONE_META[zone].label}`}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 7,
+                  borderWidth: 1,
+                  borderColor: withAlpha(zoneColor, 0.45),
+                  borderRadius: RADIUS.pill,
+                  paddingVertical: 5,
+                  paddingHorizontal: 12,
+                }}
+              >
+                <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: zoneColor }} />
+                <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, textTransform: 'uppercase', color: COLORS.muted }}>
+                  Dono
+                </Text>
+                <Text style={{ fontFamily: FONT.cond800, fontSize: 16, lineHeight: 18, color: zoneColor }}>
+                  {season.owner.confidence}%
+                </Text>
+              </View>
+            )}
+          />
+        }
+      >
+        <LandscapeColumns>
+          {/* ---------------------------------------------- left column (1.35) */}
+          <LandscapeCol flex={1.35} gap={10}>
+            <View
+              style={{
+                flex: 1,
+                minHeight: 0,
+                backgroundColor: COLORS.surface,
+                borderRadius: 14,
+                paddingVertical: 12,
+                paddingHorizontal: 14,
+                gap: 10,
+              }}
+            >
+              {/* Scrollable top portion guarantees buttons stay visible on 340dp height or with rival/revenge tags. */}
+              <ScrollView
+                style={{ flex: 1, minHeight: 0 }}
+                contentContainerStyle={{ flexGrow: 1, justifyContent: 'space-between', gap: 8 }}
+                showsVerticalScrollIndicator={false}
+              >
+                {!over && opponent && fixture && userTeam ? (
+                  <>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, color: COLORS.muted, textTransform: 'uppercase' }}>
+                        Próximo jogo
+                      </Text>
+                      <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, color: COLORS.muted, textTransform: 'uppercase' }}>
+                        Dia {fixture.day} · {atHome ? 'em casa' : 'fora'}
+                      </Text>
+                    </View>
+
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      {narrow ? (
+                        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                            <View
+                              style={{
+                                minWidth: 44,
+                                height: 28,
+                                borderRadius: 5,
+                                paddingHorizontal: 5,
+                                backgroundColor: userPrimary,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                flexShrink: 0,
+                              }}
+                            >
+                              <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 15, color: onAccent(userPrimary) }}>
+                                {tricodeOf(userTeam.id)}
+                              </Text>
+                            </View>
+                            <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 13, lineHeight: 17, color: COLORS.muted }}>
+                              {wins}–{losses}
+                            </Text>
+                          </View>
+                          <Text
+                            numberOfLines={1}
+                            adjustsFontSizeToFit
+                            minimumFontScale={0.75}
+                            style={{ fontFamily: FONT.cond800, fontSize: 16, lineHeight: 19, color: COLORS.text, textTransform: 'uppercase' }}
+                          >
+                            {getTeamNickname(userTeam)}
+                          </Text>
+                        </View>
+                      ) : (
+                        <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                          <View
+                            style={{
+                              minWidth: 54,
+                              height: 40,
+                              borderRadius: 5,
+                              paddingHorizontal: 6,
+                              backgroundColor: userPrimary,
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              flexShrink: 0,
+                            }}
+                          >
+                            <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 20, color: onAccent(userPrimary) }}>
+                              {tricodeOf(userTeam.id)}
+                            </Text>
+                          </View>
+                          <View style={{ flex: 1, minWidth: 0 }}>
+                            <Text
+                              numberOfLines={1}
+                              style={{ fontFamily: FONT.cond800, fontSize: 19, lineHeight: 22, color: COLORS.text, textTransform: 'uppercase' }}
+                            >
+                              {getTeamNickname(userTeam)}
+                            </Text>
+                            <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 13, lineHeight: 17, color: COLORS.muted }}>
+                              {wins}–{losses}
+                            </Text>
+                          </View>
+                        </View>
+                      )}
+
+                      <Text style={{ fontFamily: FONT.cond700, fontSize: 15, color: COLORS.muted, flexShrink: 0 }}>VS</Text>
+
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Ver ${getTeamNickname(opponent)}`}
+                        onPress={league?.openTeam ? () => league.openTeam!(opponent.id) : undefined}
+                        disabled={!league?.openTeam}
+                        className="active:opacity-75"
+                        style={narrow
+                          ? { flex: 1, minWidth: 0, minHeight: LAYOUT.touch, alignItems: 'flex-end', justifyContent: 'center', gap: 2 }
+                          : { flex: 1, minWidth: 0, minHeight: LAYOUT.touch, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 10 }}
+                      >
+                        {narrow ? (
+                          <>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                              <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 13, lineHeight: 17, color: COLORS.muted }}>
+                                {opponent.wins ?? 0}–{opponent.losses ?? 0}
+                              </Text>
+                              <View
+                                style={{
+                                  minWidth: 44,
+                                  height: 28,
+                                  borderRadius: 5,
+                                  paddingHorizontal: 5,
+                                  backgroundColor: oppPrimary,
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 15, color: onAccent(oppPrimary) }}>
+                                  {tricodeOf(opponent.id)}
+                                </Text>
+                              </View>
+                            </View>
+                            <Text
+                              numberOfLines={1}
+                              adjustsFontSizeToFit
+                              minimumFontScale={0.75}
+                              style={{ fontFamily: FONT.cond800, fontSize: 16, lineHeight: 19, color: COLORS.text, textTransform: 'uppercase', textAlign: 'right' }}
+                            >
+                              {getTeamNickname(opponent)}
+                            </Text>
+                          </>
+                        ) : (
+                          <>
+                            <View style={{ flex: 1, minWidth: 0, alignItems: 'flex-end' }}>
+                              <Text
+                                numberOfLines={1}
+                                style={{ fontFamily: FONT.cond800, fontSize: 19, lineHeight: 22, color: COLORS.text, textTransform: 'uppercase' }}
+                              >
+                                {getTeamNickname(opponent)}
+                              </Text>
+                              <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 13, lineHeight: 17, color: COLORS.muted }}>
+                                {opponent.wins ?? 0}–{opponent.losses ?? 0}
+                              </Text>
+                            </View>
+                            <View
+                              style={{
+                                minWidth: 54,
+                                height: 40,
+                                borderRadius: 5,
+                                paddingHorizontal: 6,
+                                backgroundColor: oppPrimary,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                flexShrink: 0,
+                              }}
+                            >
+                              <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 20, color: onAccent(oppPrimary) }}>
+                                {tricodeOf(opponent.id)}
+                              </Text>
+                            </View>
+                          </>
+                        )}
+                      </Pressable>
+                    </View>
+
+                    <View style={{ gap: 5 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <Text style={{ fontFamily: FONT.cond800, fontSize: 18, lineHeight: 20, color: COLORS.text }}>{winP}%</Text>
+                        <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, color: COLORS.muted, textTransform: 'uppercase' }}>
+                          Chance de vitória
+                        </Text>
+                        <Text style={{ fontFamily: FONT.cond800, fontSize: 18, lineHeight: 20, color: COLORS.text }}>{100 - winP}%</Text>
+                      </View>
+                      <View style={{ flexDirection: 'row', height: 6, borderRadius: 3, overflow: 'hidden', gap: 2 }}>
+                        <View style={{ width: `${winP}%`, backgroundColor: userBar }} />
+                        <View style={{ flex: 1, backgroundColor: oppBar }} />
+                      </View>
+                    </View>
+
+                    {!narrow && (rival || revenge.length > 0) ? (
+                      <View style={{ gap: 4 }}>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                          {rival ? <Tag color={COLORS.west}>Rival · {rivalryReason(rival)}</Tag> : null}
+                          {revenge.map((p) => (
+                            <Tag key={p.id} color={COLORS.textSoft}>{surname(p.name)} volta · +{REVENGE_BOOST}</Tag>
+                          ))}
+                        </View>
+                        {rival ? (
+                          <BodyText size={12.5} color={COLORS.dim}>
+                            Vencer o rival dá ânimo (+{RIVAL_WIN_MORALE}) e embalo; perder pesa ({RIVAL_LOSS_MORALE}).
+                          </BodyText>
+                        ) : null}
+                      </View>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, color: COLORS.muted, textTransform: 'uppercase' }}>
+                        {phase ? phase.eyebrow : `Temporada ${seasonNumber}`}
+                      </Text>
+                      <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, color: COLORS.muted, textTransform: 'uppercase' }}>
+                        {yearLabel}
+                      </Text>
+                    </View>
+
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                      {userTeam ? (
+                        <View
+                          style={{
+                            minWidth: 58,
+                            height: 44,
+                            borderRadius: 6,
+                            paddingHorizontal: 6,
+                            backgroundColor: userPrimary,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 21, color: onAccent(userPrimary) }}>
+                            {tricodeOf(userTeam.id)}
+                          </Text>
+                        </View>
+                      ) : null}
+                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                        <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 22, lineHeight: 24, color: COLORS.text, textTransform: 'uppercase' }}>
+                          {getTeamNickname(userTeam)}
+                        </Text>
+                        <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 13, color: COLORS.muted }}>
+                          {wins}–{losses}{gp > 0 ? ` · ${confRank}º no ${confName}` : ''} · Jogo {played} de {GAMES_PER_SEASON}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={{ gap: 6 }}>
+                      <BodyText size={13.5} color={COLORS.textSoft}>{phaseMessage}</BodyText>
+                      <Meter
+                        value={isSimulating || !over ? played / Math.max(1, GAMES_PER_SEASON) : 1}
+                        height={6}
+                        color={over ? COLORS.gold : userBar}
+                      />
+                    </View>
+                  </>
+                )}
+              </ScrollView>
+
+              {/* Pinned primary actions: always visible regardless of phase or screen height. */}
+              <View style={{ flexDirection: 'row', gap: narrow ? 6 : 8, flexShrink: 0 }}>
+                {over && phase && onGoToPhase ? (
+                  <CtaButton
+                    label={narrow
+                      ? (phase.view === 'playoffs' ? 'Playoffs'
+                        : phase.view === 'awards' ? 'Offseason'
+                          : phase.view === 'draft' ? `Draft ${seasonStartYearOf(season)}`
+                            : 'Agência livre')
+                      : phase.label}
+                    accessibilityLabel={phase.label}
+                    onPress={() => onGoToPhase(phase.view)}
+                    size={narrow ? 14 : 16}
+                    style={{ flex: 1, minHeight: LAYOUT.touch, height: LAYOUT.touch, borderRadius: 12, paddingHorizontal: narrow ? 10 : 18 }}
+                  />
+                ) : busy ? (
+                  <CtaButton
+                    label={isSimulating ? 'Simulando…' : narrow ? 'Encerrada' : 'Temporada encerrada'}
+                    accessibilityLabel={isSimulating ? 'Simulando…' : 'Temporada encerrada'}
+                    onPress={() => {}}
+                    disabled
+                    size={narrow ? 14 : 16}
+                    style={{ flex: 1, minHeight: LAYOUT.touch, height: LAYOUT.touch, borderRadius: 12, paddingHorizontal: narrow ? 10 : 18 }}
+                  />
+                ) : (
+                  <>
+                    {opponent && fixture && onWatchGame ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Assistir ao jogo"
+                        onPress={() => onWatchGame(opponent, !!atHome)}
+                        className="active:opacity-75"
+                        style={{
+                          flex: narrow ? 0.8 : 1,
+                          height: LAYOUT.touch,
+                          borderRadius: 12,
+                          paddingHorizontal: narrow ? 6 : 10,
+                          backgroundColor: COLORS.surface2,
+                          borderWidth: 1,
+                          borderColor: COLORS.ghostBorder,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.8}
+                          style={{ fontFamily: FONT.cond800, fontSize: narrow ? 14 : 16, letterSpacing: narrow ? 0.5 : 0.8, color: COLORS.text, textTransform: 'uppercase' }}
+                        >
+                          {narrow ? 'Assistir' : 'Assistir ao jogo'}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                    <SplitCta
+                      compact
+                      label={narrow ? 'Simular 7d' : 'Simular 7 dias'}
+                      accessibilityLabel="Simular 7 dias"
+                      size={narrow ? 14 : 16}
+                      paddingHorizontal={narrow ? 8 : 12}
+                      onPress={() => onAdvance(sevenDays)}
+                      menuLabel="Outras opções de simulação"
+                      options={simOptions}
+                      style={{ flex: opponent && fixture && onWatchGame ? (narrow ? 1.6 : 1.25) : 1 }}
+                    />
+                  </>
+                )}
+              </View>
+            </View>
+
+            {/* Next 5 days strip (or last 5 games once regular season ends). */}
+            {upcoming.length > 0 && userTeam ? (
+              <View style={{ flexDirection: 'row', gap: 6, height: 52, flexShrink: 0 }}>
+                {upcoming.map((g) => {
+                  const home = g.homeTeamId === userTeam.id;
+                  const opp = home ? g.awayTeamId : g.homeTeamId;
+                  const isRivalGame = isRival(season.rivalries, opp);
+                  return (
+                    <Pressable
+                      key={g.day}
+                      accessibilityRole={onOpenCalendar ? 'button' : undefined}
+                      accessibilityLabel={`Dia ${g.day}, ${home ? 'em casa contra' : 'fora contra'} ${tricodeOf(opp)}${isRivalGame ? ', rival' : ''}`}
+                      onPress={onOpenCalendar}
+                      disabled={!onOpenCalendar}
+                      className="active:opacity-75"
+                      style={{
+                        flex: 1,
+                        height: 52,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 2,
+                        backgroundColor: COLORS.surface,
+                        borderRadius: 10,
+                        borderWidth: isRivalGame ? 1 : 0,
+                        borderColor: isRivalGame ? withAlpha(COLORS.west, 0.65) : 'transparent',
+                      }}
+                    >
+                      <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, color: COLORS.muted, textTransform: 'uppercase' }}>
+                        Dia {g.day}
+                      </Text>
+                      <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 16, lineHeight: 18, color: COLORS.text }}>
+                        {home ? '' : '@'}{tricodeOf(opp)}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+                {Array.from({ length: 5 - upcoming.length }, (_, i) => (
+                  <View key={`u${i}`} style={{ flex: 1 }} />
+                ))}
+              </View>
+            ) : recent.length > 0 ? (
+              <View style={{ flexDirection: 'row', gap: 6, height: 52, flexShrink: 0 }}>
+                {recent.map((r) => (
+                  <Pressable
+                    key={r.day}
+                    accessibilityRole={onOpenCalendar ? 'button' : undefined}
+                    accessibilityLabel={`${r.won ? 'Vitória' : 'Derrota'} ${r.home ? 'contra' : 'no'} ${tricodeOf(r.opponentId)}, ${r.pf} a ${r.pa}`}
+                    onPress={onOpenCalendar}
+                    disabled={!onOpenCalendar}
+                    className="active:opacity-75"
+                    style={{
+                      flex: 1,
+                      height: 52,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 1,
+                      backgroundColor: COLORS.surface,
+                      borderRadius: 10,
+                      borderBottomWidth: 3,
+                      borderBottomColor: r.won ? COLORS.good : COLORS.bad,
+                    }}
+                  >
+                    <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 14, color: COLORS.text }}>
+                      {r.home ? '' : '@'}{tricodeOf(r.opponentId)}
+                    </Text>
+                    <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 12, color: r.won ? COLORS.good : COLORS.bad }}>
+                      {r.won ? 'V' : 'D'} {r.pf}-{r.pa}
+                    </Text>
+                  </Pressable>
+                ))}
+                {Array.from({ length: 5 - recent.length }, (_, i) => (
+                  <View key={`r${i}`} style={{ flex: 1 }} />
+                ))}
+              </View>
+            ) : null}
+          </LandscapeCol>
+
+          {/* ---------------------------------------------- right column (1) */}
+          <LandscapeScrollCol flex={1} gap={10}>
+            {eraPanel}
+
+            {attention.length > 0 ? (
+              <View style={{ backgroundColor: COLORS.surface, borderRadius: 14, paddingTop: 10, paddingHorizontal: 14, paddingBottom: 4 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 6 }}>
+                  <Text
+                    style={{
+                      fontFamily: FONT.cond700,
+                      fontSize: 12,
+                      letterSpacing: 1.1,
+                      textTransform: 'uppercase',
+                      color: attention.some((a) => a.tone === 'bad') ? COLORS.bad : COLORS.warn,
+                    }}
+                  >
+                    Precisa da sua atenção
+                  </Text>
+                  <Text style={{ fontFamily: FONT.cond800, fontSize: 16, lineHeight: 18, color: COLORS.text }}>
+                    {attention.length}
+                  </Text>
+                </View>
+                {attention.map((a) => (
+                  <Pressable
+                    key={a.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${a.title}. ${a.detail}`}
+                    onPress={onOpen ? () => onOpen(a.target) : undefined}
+                    disabled={!onOpen}
+                    className="active:opacity-75"
+                    style={{
+                      borderTopWidth: 1,
+                      borderTopColor: COLORS.lineStrong,
+                      paddingVertical: 7,
+                      minHeight: LAYOUT.touch,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
+                  >
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 16, lineHeight: 18, color: COLORS.text }}>
+                        {a.title}
+                      </Text>
+                      <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 13, lineHeight: 17, color: COLORS.muted }}>
+                        {a.detail}
+                      </Text>
+                    </View>
+                    {onOpen ? <Text style={{ fontFamily: FONT.cond700, fontSize: 20, lineHeight: 22, color: COLORS.muted }}>›</Text> : null}
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+
+            {/* Owner target / pace / mandate summary */}
+            <View style={{ backgroundColor: COLORS.surface, borderRadius: 14, paddingVertical: 9, paddingHorizontal: 14, gap: 6 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                <View style={{ gap: 2 }}>
+                  <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, textTransform: 'uppercase', color: COLORS.muted }}>
+                    Meta
+                  </Text>
+                  <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 17, lineHeight: 20, color: COLORS.text }}>
+                    {season.owner.targetWins} V
+                  </Text>
+                </View>
+                <View style={{ gap: 2, alignItems: narrow ? 'flex-end' : 'flex-start' }}>
+                  <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, textTransform: 'uppercase', color: COLORS.muted }}>
+                    Ritmo
+                  </Text>
+                  <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 17, lineHeight: 20, color: played < 5 ? COLORS.muted : COLORS.text }}>
+                    {played < 5 ? '—' : `${Math.round(paceWins)} V`}
+                  </Text>
+                </View>
+                {narrow ? null : (
+                  <View style={{ flex: 1, minWidth: 0, alignItems: 'flex-end', gap: 2 }}>
+                    <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, textTransform: 'uppercase', color: COLORS.muted }}>
+                      Mandato
+                    </Text>
+                    <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 17, lineHeight: 20, color: COLORS.text }}>
+                      {mandate.label}
+                    </Text>
+                  </View>
+                )}
+              </View>
+              {narrow ? (
+                <View style={{ gap: 2 }}>
+                  <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, textTransform: 'uppercase', color: COLORS.muted }}>
+                    Mandato
+                  </Text>
+                  <Text numberOfLines={2} style={{ fontFamily: FONT.cond800, fontSize: 16, lineHeight: 19, color: COLORS.text }}>
+                    {mandate.label}
+                  </Text>
+                </View>
+              ) : null}
+              {played > 0 ? (
+                <Meter
+                  value={targetProgress}
+                  height={4}
+                  color={targetProgress >= 0.95 ? COLORS.good : targetProgress >= 0.7 ? COLORS.warn : COLORS.bad}
+                />
+              ) : null}
+            </View>
+
+            {/* Conference standings preview (3 neighbors) */}
+            {userTeam && neighborRows.length > 0 ? (
+              <View style={{ backgroundColor: COLORS.surface, borderRadius: 14, paddingVertical: 10, paddingHorizontal: 14 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 6 }}>
+                  <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, textTransform: 'uppercase', color: COLORS.muted }}>
+                    {confName}
+                  </Text>
+                  {onOpenStandings ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Ver a classificação completa"
+                      onPress={onOpenStandings}
+                      className="active:opacity-70"
+                      style={{ minHeight: LAYOUT.touch, marginVertical: -13, paddingLeft: 8, justifyContent: 'center' }}
+                    >
+                      <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, textTransform: 'uppercase', color: COLORS.text }}>
+                        Tabela ›
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+                {neighborRows.map((t) => {
+                  const seed = rankedConf.indexOf(t) + 1;
+                  const isUserRow = t.id === season.userTeamId;
+                  return (
+                    <Pressable
+                      key={t.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${seed}º ${getTeamNickname(t)}, ${t.wins ?? 0} vitórias e ${t.losses ?? 0} derrotas`}
+                      onPress={league?.openTeam ? () => league.openTeam!(t.id) : undefined}
+                      disabled={!league?.openTeam}
+                      className="active:opacity-75"
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 8,
+                        minHeight: LAYOUT.touch,
+                        borderTopWidth: 1,
+                        borderTopColor: COLORS.lineStrong,
+                        backgroundColor: isUserRow ? withAlpha(getTeamAccent(t.id).primary, 0.14) : 'transparent',
+                        marginHorizontal: isUserRow ? -6 : 0,
+                        paddingHorizontal: isUserRow ? 6 : 0,
+                        borderRadius: isUserRow ? 6 : 0,
+                      }}
+                    >
+                      <Text style={{ fontFamily: FONT.cond700, fontSize: 14, color: COLORS.muted, width: 18 }}>{seed}</Text>
+                      <TeamBadge teamId={t.id} width={38} height={24} style={{ borderRadius: 5 }} />
+                      <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 16, color: COLORS.text, flex: 1, minWidth: 0 }}>
+                        {getTeamNickname(t)}
+                      </Text>
+                      <Text style={{ fontFamily: FONT.cond700, fontSize: 15, color: COLORS.text, fontVariant: ['tabular-nums'] }}>
+                        {t.wins ?? 0}–{t.losses ?? 0}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
+
+            {/* Recent games + link to full calendar */}
+            {recent.length > 0 || onOpenCalendar ? (
+              <Panel padding={12} radius={14} style={{ gap: 8 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <Text style={[TYPE.label, { color: COLORS.muted }]}>{recent.length > 0 ? 'Últimos jogos' : 'Calendário'}</Text>
+                  {onOpenCalendar ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Ver o calendário completo"
+                      onPress={onOpenCalendar}
+                      className="active:opacity-70"
+                      style={{ minHeight: LAYOUT.touch, marginVertical: -13, paddingLeft: 8, justifyContent: 'center' }}
+                    >
+                      <Text style={[TYPE.label, { color: COLORS.text }]}>Ver tudo ›</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+                {recent.length > 0 ? (
+                  <View style={{ flexDirection: 'row', gap: 6 }}>
+                    {recent.map((r) => (
+                      <View
+                        key={r.day}
+                        accessibilityLabel={`${r.won ? 'Vitória' : 'Derrota'} ${r.home ? 'contra' : 'no'} ${tricodeOf(r.opponentId)}, ${r.pf} a ${r.pa}`}
+                        style={{
+                          flex: 1,
+                          minHeight: LAYOUT.touch,
+                          borderRadius: RADIUS.tag + 2,
+                          backgroundColor: COLORS.surface2,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          borderBottomWidth: 3,
+                          borderBottomColor: r.won ? COLORS.good : COLORS.bad,
+                        }}
+                      >
+                        <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 13, color: COLORS.text }}>
+                          {r.home ? '' : '@'}{tricodeOf(r.opponentId)}
+                        </Text>
+                        <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 12, color: r.won ? COLORS.good : COLORS.bad }}>
+                          {r.won ? 'V' : 'D'} {r.pf}-{r.pa}
+                        </Text>
+                      </View>
+                    ))}
+                    {Array.from({ length: 5 - recent.length }, (_, i) => (
+                      <View key={`lr${i}`} style={{ flex: 1 }} />
+                    ))}
+                  </View>
+                ) : null}
+              </Panel>
+            ) : null}
+
+            {notesPanel}
+
+            {front.length > 0 ? (
+              <Panel padding={0} radius={14}>
+                {front.map((h, i) => (
+                  <View
+                    key={h.id}
+                    style={{ gap: 2, paddingHorizontal: 14, paddingVertical: 10, borderTopWidth: i ? 1 : 0, borderTopColor: COLORS.lineSoft }}
+                  >
+                    <Text numberOfLines={1} style={[TYPE.label, { color: headlineTone()[h.tone] }]}>{h.kicker}</Text>
+                    <Text style={{ fontFamily: FONT.body600, fontSize: 14, lineHeight: 19, color: COLORS.text }}>{h.title}</Text>
+                    {h.sub ? <BodyText size={12.5} color={COLORS.dim}>{h.sub}</BodyText> : null}
+                  </View>
+                ))}
+              </Panel>
+            ) : null}
+
+            {promisePanel}
+            {summaryPanel}
+            {movesPanel}
+            {retirementsPanel}
+
+            {myEvents.length > 0 ? (
+              <Panel padding={12} radius={14}>
+                <SectionLabel>Seu time</SectionLabel>
+                <View style={{ gap: 8, marginTop: 8 }}>
+                  {myEvents.slice(0, 6).map((e, i) => (
+                    <View key={i} style={{ flexDirection: 'row', gap: 9 }}>
+                      <View
+                        style={{
+                          width: 3,
+                          borderRadius: 2,
+                          backgroundColor: e.type === 'injury' ? COLORS.warn : e.type === 'trade' ? COLORS.east : COLORS.good,
+                        }}
+                      />
+                      <BodyText size={13} color={COLORS.textSoft} style={{ flex: 1 }}>{e.message}</BodyText>
+                    </View>
+                  ))}
+                </View>
+              </Panel>
+            ) : null}
+
+            {hasCup(season) ? <CupPanel cup={season.cup} teams={season.teams} /> : null}
+          </LandscapeScrollCol>
+        </LandscapeColumns>
+      </LandscapeFrame>
+    );
+  }
 
   const phoneDock = (
     <Dock>

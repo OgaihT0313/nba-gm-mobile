@@ -7,6 +7,8 @@ import { Image } from 'expo-image';
 import type { Player } from '../../types';
 import { getTeamAccent, teamsData, tricodeOf } from '../../constants';
 import PlayerPhoto from './PlayerPhoto';
+import BottomSheet from './BottomSheet';
+import { useLandscape } from './useLandscape';
 import { eraYear } from '../../src/eraIdentity';
 import { eraLogo } from '../../src/eraLogos';
 
@@ -503,10 +505,12 @@ export const CtaButton: React.FC<{
   /** Team-color variant (allowed by the handoff as the alternative CTA). */
   tint?: string;
   size?: number;
+  accessibilityLabel?: string;
   style?: StyleProp<ViewStyle>;
-}> = ({ label, sub, onPress, disabled, gold, tint, size = 19, style }) => {
+}> = ({ label, sub, onPress, disabled, gold, tint, size = 19, accessibilityLabel, style }) => {
   const fill = gold ? COLORS.gold : tint ?? COLORS.ctaFill;
   const ink = gold ? COLORS.goldInk : tint ? onAccent(tint) : COLORS.ctaInk;
+  const a11yLabel = accessibilityLabel ?? (sub ? `${label}. ${sub}` : label);
 
   // Disabled keeps its `sub`. That line is where every screen explains WHY the
   // action is closed ("Faltam 2 para o mínimo", "Dispense 3 em Meu Time") --
@@ -516,7 +520,7 @@ export const CtaButton: React.FC<{
       <View
         accessibilityRole="button"
         aria-disabled
-        accessibilityLabel={sub ? `${label}. ${sub}` : label}
+        accessibilityLabel={a11yLabel}
         style={[
           {
             minHeight: 54, borderRadius: 14, paddingVertical: 10, paddingHorizontal: 16,
@@ -540,7 +544,7 @@ export const CtaButton: React.FC<{
       onPress={onPress}
       className="active:opacity-75"
       accessibilityRole="button"
-      accessibilityLabel={sub ? `${label}. ${sub}` : label}
+      accessibilityLabel={a11yLabel}
       style={[
         {
           minHeight: 54, borderRadius: 14, paddingHorizontal: 18, backgroundColor: fill,
@@ -741,48 +745,89 @@ export const SplitCta: React.FC<{
   onPress: () => void;
   options: { label: string; sub?: string; onPress: () => void; disabled?: boolean }[];
   disabled?: boolean;
+  /** Full accessible label for the main button when `label` is shortened. */
+  accessibilityLabel?: string;
   /** What the "▾" says to a screen reader. */
   menuLabel?: string;
+  /** Compact 44dp split control (used in landscape cards). */
+  compact?: boolean;
+  /** Optional font size override for narrow landscape buttons. */
+  size?: number;
+  /** Optional horizontal padding override for narrow landscape buttons. */
+  paddingHorizontal?: number;
   style?: StyleProp<ViewStyle>;
-}> = ({ label, sub, onPress, options, disabled, menuLabel = 'Mais opções', style }) => {
+}> = ({ label, sub, onPress, options, disabled, accessibilityLabel, menuLabel = 'Mais opções', compact = false, size, paddingHorizontal, style }) => {
   const [open, setOpen] = React.useState(false);
-  if (disabled || options.length === 0) return <CtaButton label={label} sub={sub} onPress={onPress} disabled={disabled} style={style} />;
+  const landscape = useLandscape();
+  const h = compact ? LAYOUT.touch : 54;
+  const r = compact ? RADIUS.control : 14;
+  const labelSize = size ?? (compact ? 16 : 19);
+  const padX = paddingHorizontal ?? (compact ? 12 : 18);
+
+  if (disabled || options.length === 0) {
+    return (
+      <CtaButton
+        label={label}
+        sub={sub}
+        onPress={onPress}
+        disabled={disabled}
+        size={labelSize}
+        accessibilityLabel={accessibilityLabel}
+        style={[compact ? { minHeight: h, height: h, borderRadius: r, paddingHorizontal: padX } : null, style]}
+      />
+    );
+  }
+
+  const renderOptions = () => options.map((o) => (
+    <Pressable
+      key={o.label}
+      accessibilityRole="button"
+      accessibilityLabel={o.sub ? `${o.label}. ${o.sub}` : o.label}
+      aria-disabled={!!o.disabled}
+      onPress={o.disabled ? undefined : () => { setOpen(false); o.onPress(); }}
+      className="active:opacity-75"
+      style={{
+        minHeight: LAYOUT.touch, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: SPACE.sm,
+        paddingHorizontal: SPACE.md, borderRadius: 10, backgroundColor: COLORS.surface, opacity: o.disabled ? 0.4 : 1,
+      }}
+    >
+      <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 16, letterSpacing: 0.8, color: COLORS.text, textTransform: 'uppercase' }}>{o.label}</Text>
+      {o.sub ? <Text numberOfLines={1} style={[TYPE.label, { flexShrink: 1, color: COLORS.muted }]}>{o.sub}</Text> : null}
+    </Pressable>
+  ));
+
   return (
     <View style={[{ gap: SPACE.xs }, style]}>
-      {open ? (
+      {!landscape && open ? (
         <View style={{ gap: SPACE.xxs, padding: SPACE.xxs, borderRadius: 14, backgroundColor: COLORS.surface2 }}>
-          {options.map((o) => (
-            <Pressable
-              key={o.label}
-              accessibilityRole="button"
-              accessibilityLabel={o.sub ? `${o.label}. ${o.sub}` : o.label}
-              aria-disabled={!!o.disabled}
-              onPress={o.disabled ? undefined : () => { setOpen(false); o.onPress(); }}
-              className="active:opacity-75"
-              style={{
-                minHeight: LAYOUT.touch, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: SPACE.sm,
-                paddingHorizontal: SPACE.md, borderRadius: 10, backgroundColor: COLORS.surface, opacity: o.disabled ? 0.4 : 1,
-              }}
-            >
-              <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 16, letterSpacing: 0.8, color: COLORS.text, textTransform: 'uppercase' }}>{o.label}</Text>
-              {o.sub ? <Text numberOfLines={1} style={[TYPE.label, { flexShrink: 1, color: COLORS.muted }]}>{o.sub}</Text> : null}
-            </Pressable>
-          ))}
+          {renderOptions()}
         </View>
       ) : null}
-      <View style={{ flexDirection: 'row', minHeight: 54, borderRadius: 14, overflow: 'hidden', backgroundColor: COLORS.ctaFill }}>
-        <CtaButton label={label} sub={sub} onPress={onPress} style={{ flex: 1, borderRadius: 0 }} />
+      <View style={{ flexDirection: 'row', minHeight: h, height: compact ? h : undefined, borderRadius: r, overflow: 'hidden', backgroundColor: COLORS.ctaFill }}>
+        <CtaButton
+          label={label}
+          sub={sub}
+          onPress={onPress}
+          size={labelSize}
+          accessibilityLabel={accessibilityLabel}
+          style={{ flex: 1, minHeight: h, height: compact ? h : undefined, borderRadius: 0, paddingHorizontal: padX }}
+        />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={open ? 'Fechar opções' : menuLabel}
           aria-expanded={open}
           onPress={() => setOpen((o) => !o)}
           className="active:opacity-75"
-          style={{ width: 54, alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderLeftColor: withAlpha(COLORS.ctaInk, 0.18) }}
+          style={{ width: compact ? LAYOUT.touch : 54, alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderLeftColor: withAlpha(COLORS.ctaInk, 0.18) }}
         >
-          <Text style={{ fontFamily: FONT.cond800, fontSize: 18, color: COLORS.ctaInk }}>{open ? '▴' : '▾'}</Text>
+          <Text style={{ fontFamily: FONT.cond800, fontSize: compact ? 14 : 18, color: COLORS.ctaInk }}>{open ? '▴' : '▾'}</Text>
         </Pressable>
       </View>
+      {landscape ? (
+        <BottomSheet visible={open} onClose={() => setOpen(false)} title={menuLabel}>
+          {renderOptions()}
+        </BottomSheet>
+      ) : null}
     </View>
   );
 };

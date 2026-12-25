@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { View, Text, Pressable, Modal } from 'react-native';
+import { Svg, Path } from 'react-native-svg';
 
 import { Team, Player, Coach, GmLegacy, OwnerExpectation, ScheduleGame, SeasonState, StaffMember, StaffRole } from '../types';
 import { sortStandings } from '../services/scheduleService';
@@ -25,6 +26,8 @@ import BottomSheet from '../components/ui/BottomSheet';
 import { useDesktop } from '../components/desktop/useDesktop';
 import { DPage, DDock, DCta, DTabs, DTh, Hover, Cols, Col, PAGE_X } from '../components/desktop/kit';
 import PlayerPhoto from '../components/ui/PlayerPhoto';
+import { useLandscape } from '../components/ui/useLandscape';
+import { LandscapeFrame, LandscapeTopBar, LandscapeTabs, LandscapeColumns, LandscapeCol, LandscapeScrollCol } from '../components/ui/landscape';
 
 // Design 1c of "Transmissão" (was design 2a) — elenco, rotação and técnico on one screen. The mockup shows three
 // segments doing exactly that; the real hub also carries draft capital, team
@@ -81,6 +84,18 @@ const surname = (name: string) =>
 // full bar — erasing the difference the bar exists to show.
 const MINUTES_IN_A_GAME = 48;
 
+// Half-court positions matching the approved landscape mockup (2-meu-time.html),
+// nudged slightly inward on the wings so 92dp player nodes never clip at 640dp.
+const LANDSCAPE_COURT_SLOTS: { pos: string; left: `${number}%`; top: `${number}%` }[] = [
+  { pos: 'PG', left: '50%', top: '19%' },
+  { pos: 'SG', left: '81%', top: '38%' },
+  { pos: 'SF', left: '19%', top: '38%' },
+  { pos: 'PF', left: '27%', top: '76%' },
+  { pos: 'C', left: '73%', top: '76%' },
+];
+const LANDSCAPE_NODE_W = 96;
+const LANDSCAPE_NODE_H = 62;
+
 const MyTeamHub: React.FC<MyTeamHubProps> = ({
   team, players, allTeams, schedule, coaches, gmLegacy, owner, currentDraft,
   onWaive, onSetStarter, onAutoLineup, onFireCoach, onHireCoach, seasonStatus, staffMarket, onHireStaff, onFireStaff, onExtendStaff,
@@ -88,6 +103,7 @@ const MyTeamHub: React.FC<MyTeamHubProps> = ({
 }) => {
   const [tab, setTab] = useState<Tab>(initialTab);
   const desktop = useDesktop();
+  const landscape = useLandscape();
   const insets = useSafeAreaInsets();
   const { accent } = useTheme();
   const heroInk = onAccent(accent.primary);
@@ -230,11 +246,17 @@ const MyTeamHub: React.FC<MyTeamHubProps> = ({
       onPress={() => setRivalPickerOpen(true)}
       className="flex-row items-center active:opacity-70"
       style={{
-        gap: 6, paddingHorizontal: 11, paddingVertical: 6, borderRadius: RADIUS.control,
-        backgroundColor: COLORS.panel, borderWidth: 1, borderColor: COLORS.line,
+        gap: 6,
+        paddingHorizontal: 11,
+        paddingVertical: 6,
+        minHeight: landscape ? LAYOUT.touch : undefined,
+        borderRadius: RADIUS.control,
+        backgroundColor: COLORS.panel,
+        borderWidth: 1,
+        borderColor: COLORS.line,
       }}
     >
-      <Text style={{ fontFamily: FONT.cond700, fontSize: desktop ? 14 : 11, color: COLORS.text }}>
+      <Text style={{ fontFamily: FONT.cond700, fontSize: desktop ? 14 : landscape ? 13 : 11, color: COLORS.text }}>
         {rival ? getTeamNickname(rival) : 'Selecione'}
       </Text>
       <Icon name="chevron-down" size={13} color={COLORS.navIdle} />
@@ -484,6 +506,366 @@ const MyTeamHub: React.FC<MyTeamHubProps> = ({
         </View>
         {overlays}
       </DPage>
+    );
+  }
+
+  if (landscape) {
+    const slotByPos = new Map(lineup.map((s) => [s.pos, s]));
+    const courtLine = withAlpha(COLORS.muted, 0.45);
+    const pillBg = withAlpha(COLORS.bg, 0.88);
+    const ratingVal = teamRating(team, players);
+
+    return (
+      <LandscapeFrame
+        topBar={
+          <LandscapeTopBar
+            left={(
+              <>
+                <TeamBadge teamId={team.id} width={38} height={24} style={{ borderRadius: 5 }} />
+                <LandscapeTabs items={TABS} value={tab} onChange={(id) => setTab(id as Tab)} />
+              </>
+            )}
+            right={tab === 'roster' ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Editar rotação"
+                onPress={() => setTab('rotation')}
+                className="active:opacity-75"
+                style={{ minHeight: LAYOUT.touch, justifyContent: 'center' }}
+              >
+                <View
+                  style={{
+                    height: 36,
+                    paddingHorizontal: 14,
+                    borderRadius: 12,
+                    backgroundColor: COLORS.ctaFill,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      fontFamily: FONT.cond800,
+                      fontSize: 14,
+                      letterSpacing: 0.8,
+                      color: COLORS.ctaInk,
+                      textTransform: 'uppercase',
+                    }}
+                  >
+                    Editar rotação
+                  </Text>
+                </View>
+              </Pressable>
+            ) : undefined}
+          />
+        }
+      >
+        {tab === 'roster' ? (
+          <LandscapeColumns>
+            {/* ------------------------------------- left: stats + half court */}
+            <LandscapeCol flex={1} gap={10}>
+              <View
+                style={{
+                  backgroundColor: COLORS.surface,
+                  borderRadius: 14,
+                  flexDirection: 'row',
+                  paddingVertical: 7,
+                  paddingHorizontal: 6,
+                  flexShrink: 0,
+                }}
+              >
+                {[
+                  { label: 'Geral', value: ratingVal, color: COLORS.text },
+                  { label: 'Ataque', value: teamOff, color: COLORS.text },
+                  { label: 'Defesa', value: teamDef, color: COLORS.text },
+                  { label: 'Química', value: chemistry, color: chemColor },
+                ].map((stat) => (
+                  <View key={stat.label} style={{ flex: 1, alignItems: 'center' }}>
+                    <Text
+                      numberOfLines={1}
+                      style={{ fontFamily: FONT.cond800, fontSize: 24, lineHeight: 27, color: stat.color, fontVariant: ['tabular-nums'] }}
+                    >
+                      {stat.value}
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={{ fontFamily: FONT.cond700, fontSize: 12, lineHeight: 14, letterSpacing: 1.1, color: COLORS.muted, textTransform: 'uppercase' }}
+                    >
+                      {stat.label}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+
+              <View
+                style={{
+                  flex: 1,
+                  minHeight: 0,
+                  backgroundColor: COLORS.surface,
+                  borderRadius: 14,
+                  overflow: 'hidden',
+                  position: 'relative',
+                }}
+              >
+                <Svg
+                  width="100%"
+                  height="100%"
+                  viewBox="0 0 300 220"
+                  preserveAspectRatio="none"
+                  style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
+                >
+                  <Path
+                    d="M105 220V135h90v85M105 135a45 28 0 0 1 90 0M22 220v-40C40 80 95 48 150 48s110 32 128 132v40M120 0a30 22 0 0 0 60 0"
+                    fill="none"
+                    stroke={courtLine}
+                    strokeWidth={1.5}
+                  />
+                </Svg>
+
+                {LANDSCAPE_COURT_SLOTS.map(({ pos, left, top }) => {
+                  const slot = slotByPos.get(pos);
+                  const p = slot?.playerId ? players[slot.playerId] : undefined;
+                  const ringColor = slot?.isSubstitute ? COLORS.warn : accent.secondary;
+                  return (
+                    <Pressable
+                      key={pos}
+                      accessibilityRole="button"
+                      accessibilityLabel={p ? `${slot?.bucket ?? pos} ${p.name}, geral ${p.ovr}` : `${pos} vago`}
+                      onPress={() => p && setViewing(p)}
+                      disabled={!p}
+                      className="active:opacity-75"
+                      style={{
+                        position: 'absolute',
+                        left,
+                        top,
+                        width: LANDSCAPE_NODE_W,
+                        minHeight: LANDSCAPE_NODE_H,
+                        marginLeft: -LANDSCAPE_NODE_W / 2,
+                        marginTop: -LANDSCAPE_NODE_H / 2,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <View style={{ width: 42, height: 42, position: 'relative' }}>
+                        <View
+                          style={{
+                            width: 42,
+                            height: 42,
+                            borderRadius: 21,
+                            overflow: 'hidden',
+                            backgroundColor: accent.primary,
+                            borderWidth: 2,
+                            borderColor: ringColor,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          {p ? (
+                            <PlayerPhoto
+                              player={p}
+                              style={{ width: '100%', height: '100%' }}
+                              contentFit="cover"
+                              contentPosition="top"
+                            />
+                          ) : (
+                            <Text style={{ fontFamily: FONT.cond800, fontSize: 16, color: onAccent(accent.primary) }}>?</Text>
+                          )}
+                        </View>
+                        <View
+                          style={{
+                            position: 'absolute',
+                            right: -7,
+                            bottom: -3,
+                            minWidth: 24,
+                            height: 18,
+                            borderRadius: 9,
+                            paddingHorizontal: 4,
+                            backgroundColor: COLORS.bg,
+                            borderWidth: 1.5,
+                            borderColor: COLORS.lineStrong,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontFamily: FONT.cond800,
+                              fontSize: 12,
+                              lineHeight: 13,
+                              color: p ? ovrColor(p.ovr) : COLORS.muted,
+                              fontVariant: ['tabular-nums'],
+                            }}
+                          >
+                            {p?.ovr ?? '—'}
+                          </Text>
+                        </View>
+                      </View>
+                      <View
+                        style={{
+                          marginTop: 3,
+                          backgroundColor: pillBg,
+                          borderRadius: 5,
+                          paddingVertical: 1,
+                          paddingHorizontal: 6,
+                          maxWidth: LANDSCAPE_NODE_W,
+                        }}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          style={{ fontFamily: FONT.cond700, fontSize: 13, lineHeight: 16, color: COLORS.text }}
+                        >
+                          {slot?.bucket ?? pos} {p ? surname(p.name) : 'Vago'}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </LandscapeCol>
+
+            {/* -------------------------------- right: scrollable bench + cap */}
+            <LandscapeScrollCol flex={1.05} gap={10}>
+              <View style={{ backgroundColor: COLORS.surface, borderRadius: 14, paddingHorizontal: 14, paddingBottom: 4 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 32 }}>
+                  <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, color: COLORS.muted, textTransform: 'uppercase' }}>
+                    Banco · {bench.length} {bench.length === 1 ? 'jogador' : 'jogadores'}
+                  </Text>
+                  <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, color: COLORS.muted, textTransform: 'uppercase' }}>
+                    Geral
+                  </Text>
+                </View>
+
+                {bench.map((p) => {
+                  const absence = absences[p.id];
+                  const managed = loadManaged.has(p.id);
+                  const contract = p.nextSalary !== undefined
+                    ? 'estendido'
+                    : p.contractYears === 1
+                      ? 'último ano'
+                      : `${p.contractYears} anos`;
+                  return (
+                    <Pressable
+                      key={p.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${p.pos} ${p.name}, geral ${p.ovr}`}
+                      onPress={() => setViewing(p)}
+                      className="active:opacity-75"
+                      style={{
+                        borderTopWidth: 1,
+                        borderTopColor: COLORS.lineStrong,
+                        minHeight: LAYOUT.touch,
+                        paddingVertical: 5,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 10,
+                      }}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={{ width: 24, fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, color: COLORS.muted, textTransform: 'uppercase' }}
+                      >
+                        {p.pos}
+                      </Text>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 16, lineHeight: 19, color: COLORS.text }}>
+                          {p.name}
+                        </Text>
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            fontFamily: FONT.body500,
+                            fontSize: 13,
+                            lineHeight: 17,
+                            color: absence ? COLORS.bad : COLORS.muted,
+                          }}
+                        >
+                          {absence
+                            ? `Fora ${absence.duration} ${absence.duration === 1 ? 'jogo' : 'jogos'} · ${absence.reason === 'injury' ? 'lesionado' : 'suspenso'}`
+                            : `${p.age} anos · ${money(p.salary)} · ${contract}`}
+                          {!absence && managed ? (
+                            <Text style={{ color: COLORS.warn }}>{' · controle de carga'}</Text>
+                          ) : null}
+                        </Text>
+                      </View>
+                      <Text
+                        style={{
+                          fontFamily: FONT.cond800,
+                          fontSize: 20,
+                          lineHeight: 22,
+                          color: ovrColor(p.ovr),
+                          fontVariant: ['tabular-nums'],
+                        }}
+                      >
+                        {p.ovr}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {payrollPanel}
+            </LandscapeScrollCol>
+          </LandscapeColumns>
+        ) : null}
+
+        {tab === 'rotation' ? (
+          <LandscapeColumns>
+            <LandscapeScrollCol flex={1}>
+              <StartersCourt compact team={team} players={players} onSetStarter={onSetStarter} onAutoLineup={onAutoLineup} />
+            </LandscapeScrollCol>
+            <LandscapeScrollCol flex={1.05}>
+              <RotationPanel
+                team={team}
+                players={players}
+                onSetRotationSize={onSetRotationSize}
+                onToggleLoadManagement={onToggleLoadManagement}
+              />
+            </LandscapeScrollCol>
+          </LandscapeColumns>
+        ) : null}
+
+        {tab === 'coach' ? (
+          <LandscapeColumns>
+            <LandscapeScrollCol flex={1}>
+              <CoachPanel team={team} coaches={coaches} editable onFire={onFireCoach} onHire={onHireCoach} />
+              {staffPanel}
+            </LandscapeScrollCol>
+            <LandscapeScrollCol flex={1}>
+              {ownerPanel}
+              {coach ? (
+                <View style={{ flexDirection: 'row', gap: 10 }}>
+                  <StatTile label="Ataque" value={coach.offense} bar={COLORS.info} />
+                  <StatTile label="Defesa" value={coach.defense} bar={COLORS.info} />
+                  <StatTile label="Desenv." value={coach.development} bar={COLORS.goodSoft} />
+                </View>
+              ) : null}
+            </LandscapeScrollCol>
+          </LandscapeColumns>
+        ) : null}
+
+        {tab === 'analysis' ? (
+          <LandscapeColumns>
+            <LandscapeScrollCol flex={1.1}>
+              <TeamAnalytics team={team} players={players} />
+              <View style={{ gap: 8 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                  <SectionLabel>Comparar com rival</SectionLabel>
+                  {rivalButton}
+                </View>
+                <TeamComparisonChart team1={team} team2={rival} players={players} />
+              </View>
+            </LandscapeScrollCol>
+            <LandscapeScrollCol flex={0.9}>
+              <Panel padding={14}>
+                <PickAssets team={team} teams={allTeams} currentDraft={currentDraft} title="Seu capital de draft" />
+              </Panel>
+            </LandscapeScrollCol>
+          </LandscapeColumns>
+        ) : null}
+
+        {overlays}
+      </LandscapeFrame>
     );
   }
 

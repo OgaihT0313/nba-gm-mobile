@@ -5,9 +5,10 @@ import { Team, Player } from '../types';
 import { getPlayerPositions, POSITIONS } from '../constants';
 import { simulationEngine, LineupSlot } from '../services/simulationService';
 import { useTheme } from '../src/theme/ThemeProvider';
-import { COLORS, FONT } from '../src/theme/tokens';
+import { COLORS, FONT, LAYOUT, ovrColor } from '../src/theme/tokens';
 import { useDesktop } from './desktop/useDesktop';
 import PlayerPhoto from './ui/PlayerPhoto';
+import BottomSheet from './ui/BottomSheet';
 
 interface StartersCourtProps {
   team: Team;
@@ -18,6 +19,8 @@ interface StartersCourtProps {
   onPlayerPress?: (player: Player) => void;
   /** "Melhor cinco": drop every pinned starter, so each slot goes back to the best available. */
   onAutoLineup?: () => void;
+  /** Landscape phone mode: tighter padding, smaller slots that stay inside the court, and a side drawer candidate picker. */
+  compact?: boolean;
 }
 
 // Same percentage placement as the web over a half-court diagram. RN can't do
@@ -34,6 +37,19 @@ const SLOT_LAYOUT: { pos: string; top: string; left: string }[] = [
   { pos: 'SF', top: '34%', left: '16%' },
   { pos: 'PF', top: '64%', left: '26%' },
   { pos: 'C', top: '79%', left: '50%' },
+];
+
+// Compact landscape placement: 46dp avatars with inline OVR badges and single-line
+// name pills (90x64 total node box) kept fully inside the court from 640x340 up.
+const COMPACT_SLOT = 46;
+const COMPACT_NODE_W = 90;
+const COMPACT_NODE_H = 64;
+const COMPACT_SLOT_LAYOUT: { pos: string; top: `${number}%`; left: `${number}%` }[] = [
+  { pos: 'PG', top: '19%', left: '50%' },
+  { pos: 'SG', top: '42%', left: '80%' },
+  { pos: 'SF', top: '42%', left: '20%' },
+  { pos: 'PF', top: '79%', left: '26%' },
+  { pos: 'C', top: '79%', left: '74%' },
 ];
 
 // --- The half court, drawn to scale ----------------------------------------
@@ -147,7 +163,7 @@ const substituteReason = (team: Team, slot: LineupSlot): string => {
   return 'em queda de forma';
 };
 
-const StartersCourt: React.FC<StartersCourtProps> = ({ team, players, onSetStarter, onPlayerPress, onAutoLineup }) => {
+const StartersCourt: React.FC<StartersCourtProps> = ({ team, players, onSetStarter, onPlayerPress, onAutoLineup, compact = false }) => {
   const editable = !!onSetStarter;
   const [activePos, setActivePos] = useState<string | null>(null);
   const { accent } = useTheme();
@@ -170,6 +186,171 @@ const StartersCourt: React.FC<StartersCourtProps> = ({ team, players, onSetStart
       .map((pId) => players[pId])
       .filter((p): p is Player => !!p && getPlayerPositions(p).includes(bucket))
       .sort((a, b) => b.ovr - a.ovr);
+
+  const pickerTitle = `Escolher titular — ${(activeBucket && POSITIONS[activeBucket]) || activeBucket || ''}`;
+  const candidateRows = activePos ? (
+    <>
+      {candidatesFor(activeBucket || '').map((p) => {
+        const isDesignated = team.starters?.[activePos] === p.id;
+        return (
+          <Pressable accessibilityRole="button"
+            key={p.id}
+            onPress={() => { onSetStarter?.(activePos, p.id); setActivePos(null); }}
+            className={`flex-row items-center justify-between gap-3 p-2 rounded-xl border ${isDesignated ? '' : 'bg-panel border-line'}`}
+            style={[
+              compact ? { minHeight: LAYOUT.touch } : undefined,
+              isDesignated ? { backgroundColor: `${accent.primary}33`, borderColor: accent.primary } : undefined,
+            ]}
+          >
+            <View className="flex-row items-center gap-2 flex-1 min-w-0">
+              <PlayerPhoto player={p} style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: '#1e293b' }} contentFit="cover" />
+              <Text className="font-cond text-xs text-fg flex-1" style={compact ? { fontSize: 15 } : undefined} numberOfLines={1}>{p.name}</Text>
+            </View>
+            <Text className="font-mono-bold text-xs text-accent" style={compact ? { fontSize: 15, color: ovrColor(p.ovr) } : undefined}>{p.ovr}</Text>
+          </Pressable>
+        );
+      })}
+      {candidatesFor(activeBucket || '').length === 0 ? (
+        <Text className="text-fg-dim text-xs italic">Nenhum jogador desse elenco joga nessa posição.</Text>
+      ) : null}
+    </>
+  ) : null;
+
+  if (compact) {
+    return (
+      <View
+        style={{
+          backgroundColor: COLORS.panel,
+          borderRadius: 14,
+          borderWidth: 1,
+          borderColor: COLORS.line,
+          padding: 10,
+          gap: 8,
+        }}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 24 }}>
+          <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 15, lineHeight: 18, color: COLORS.text, textTransform: 'uppercase' }}>
+            {editable ? 'Titulares' : 'Quinteto titular'}
+          </Text>
+          {differsFromBest ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Melhor cinco: volta cada posição ao melhor jogador disponível"
+              onPress={onAutoLineup}
+              hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+              className="active:opacity-70"
+              style={{ paddingHorizontal: 10, paddingVertical: 3, borderRadius: 999, borderWidth: 1, borderColor: COLORS.lineStrong }}
+            >
+              <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 0.9, color: COLORS.text, textTransform: 'uppercase' }}>Melhor cinco</Text>
+            </Pressable>
+          ) : (
+            <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 0.8, color: COLORS.muted, textTransform: 'uppercase' }}>
+              {editable ? 'Toque para trocar' : 'Toque para ver'}
+            </Text>
+          )}
+        </View>
+
+        <View className="w-full" style={{ aspectRatio: 4 / 3, borderRadius: 10, overflow: 'hidden' }}>
+          <CourtDiagram paint={accent.primary} />
+
+          {COMPACT_SLOT_LAYOUT.map(({ pos, top, left }) => {
+            const slot = slotByPos.get(pos);
+            const player = slot?.playerId ? players[slot.playerId] : null;
+            const isActive = activePos === pos;
+            return (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={player ? `${slot?.bucket ?? pos} ${player.name}, geral ${player.ovr}` : `${pos} vago`}
+                key={pos}
+                onPress={() => (editable ? setActivePos(isActive ? null : pos) : player && onPlayerPress?.(player))}
+                style={{
+                  position: 'absolute',
+                  top,
+                  left,
+                  width: COMPACT_NODE_W,
+                  minHeight: COMPACT_NODE_H,
+                  marginLeft: -COMPACT_NODE_W / 2,
+                  marginTop: -COMPACT_NODE_H / 2,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <View style={{ width: COMPACT_SLOT, height: COMPACT_SLOT, position: 'relative' }}>
+                  <View
+                    className="rounded-full overflow-hidden bg-ink"
+                    style={{
+                      width: COMPACT_SLOT,
+                      height: COMPACT_SLOT,
+                      borderWidth: isActive ? 3 : 2,
+                      borderColor: slot?.isSubstitute ? COLORS.warn : accent.primary,
+                    }}
+                  >
+                    {player ? (
+                      <PlayerPhoto player={player} style={{ width: '100%', height: '100%' }} contentFit="cover" contentPosition="top" />
+                    ) : (
+                      <View className="w-full h-full items-center justify-center">
+                        <Text style={{ fontFamily: FONT.cond800, fontSize: 14, color: COLORS.muted }}>?</Text>
+                      </View>
+                    )}
+                  </View>
+                  <View
+                    style={{
+                      position: 'absolute',
+                      right: -6,
+                      bottom: -2,
+                      minWidth: 22,
+                      height: 17,
+                      borderRadius: 9,
+                      paddingHorizontal: 4,
+                      backgroundColor: COLORS.bg,
+                      borderWidth: 1,
+                      borderColor: COLORS.lineStrong,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Text style={{ fontFamily: FONT.cond800, fontSize: 12, lineHeight: 13, color: COLORS.text, fontVariant: ['tabular-nums'] }}>
+                      {player ? player.ovr : '-'}
+                    </Text>
+                  </View>
+                </View>
+                <View
+                  style={{
+                    marginTop: 2,
+                    paddingHorizontal: 5,
+                    paddingVertical: 1,
+                    borderRadius: 5,
+                    backgroundColor: 'rgba(11,11,13,0.86)',
+                    maxWidth: COMPACT_NODE_W,
+                  }}
+                >
+                  <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 12, lineHeight: 14, color: '#F3F1EC' }}>
+                    {slot?.bucket ?? pos} {player ? surname(player.name) : 'Vago'}
+                  </Text>
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {substitutes.length > 0 ? (
+          <View className="gap-1 bg-amber-500/5 border border-amber-500/20 rounded-xl p-2.5">
+            {substitutes.map((s) => (
+              <Text key={s.pos} style={{ fontFamily: FONT.cond700, fontSize: 12, color: COLORS.warn, textTransform: 'uppercase' }}>
+                {s.bucket}: {players[s.designatedId!]?.name} {substituteReason(team, s)} — {players[s.playerId!]?.name} entra no lugar
+              </Text>
+            ))}
+          </View>
+        ) : null}
+
+        {editable ? (
+          <BottomSheet visible={!!activePos} onClose={() => setActivePos(null)} title={pickerTitle}>
+            {candidateRows}
+          </BottomSheet>
+        ) : null}
+      </View>
+    );
+  }
 
   return (
     <View className="bg-panel rounded-card border border-line p-5 gap-5">
@@ -251,28 +432,9 @@ const StartersCourt: React.FC<StartersCourtProps> = ({ team, players, onSetStart
       {editable && activePos ? (
         <View className="bg-sunken rounded-2xl border border-line p-4 gap-2">
           <Text className="text-[10px] font-cond-black text-fg-dim uppercase tracking-widest">
-            Escolher titular — {(activeBucket && POSITIONS[activeBucket]) || activeBucket}
+            {pickerTitle}
           </Text>
-          {candidatesFor(activeBucket || '').map((p) => {
-            const isDesignated = team.starters?.[activePos] === p.id;
-            return (
-              <Pressable accessibilityRole="button"
-                key={p.id}
-                onPress={() => { onSetStarter?.(activePos, p.id); setActivePos(null); }}
-                className={`flex-row items-center justify-between gap-3 p-2 rounded-xl border ${isDesignated ? '' : 'bg-panel border-line'}`}
-                style={isDesignated ? { backgroundColor: `${accent.primary}33`, borderColor: accent.primary } : undefined}
-              >
-                <View className="flex-row items-center gap-2 flex-1 min-w-0">
-                  <PlayerPhoto player={p} style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: '#1e293b' }} contentFit="cover" />
-                  <Text className="font-cond text-xs text-fg flex-1" numberOfLines={1}>{p.name}</Text>
-                </View>
-                <Text className="font-mono-bold text-xs text-accent">{p.ovr}</Text>
-              </Pressable>
-            );
-          })}
-          {candidatesFor(activeBucket || '').length === 0 ? (
-            <Text className="text-fg-dim text-xs italic">Nenhum jogador desse elenco joga nessa posição.</Text>
-          ) : null}
+          {candidateRows}
         </View>
       ) : null}
     </View>
