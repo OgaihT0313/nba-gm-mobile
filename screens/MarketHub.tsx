@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { View, Text, Pressable } from 'react-native';
 
 import { SeasonState, Player } from '../types';
-import { formatPositions } from '../constants';
+import { formatPositions, getTeamSalary } from '../constants';
 import { getFreeAgents } from '../services/freeAgencyService';
 import { tradeDeadlineGame } from '../services/tradeService';
 import { COLORS, SPACE, FONT, ovrColor } from '../src/theme/tokens';
@@ -269,8 +269,44 @@ const MarketHub: React.FC<MarketHubProps> = ({
     );
   };
 
+  const tradeDaysLeft = Math.max(0, tradeDeadlineGame() - season.gamesPlayed);
+  const tradeOffseason = season.status === 'draft' || season.status === 'free_agency';
+  const tradeDeadlineShort = tradeOffseason
+    ? 'Trocas na offseason'
+    : tradeDaysLeft > 0
+      ? `Prazo em ${tradeDaysLeft} ${tradeDaysLeft === 1 ? 'dia' : 'dias'}`
+      : 'Prazo encerrado';
+  const tradeDeadlineColor = tradeOffseason ? COLORS.good : tradeDaysLeft > 0 ? COLORS.warn : COLORS.bad;
+  const userPayroll = userTeam ? money(getTeamSalary(userTeam, season.players)) : '';
+
   return (
-    <HubShell tabs={tabs} value={activeTab} onChange={(id) => onChangeTab(id as MarketTab)}>
+    <HubShell
+      tabs={tabs}
+      value={activeTab}
+      onChange={(id) => onChangeTab(id as MarketTab)}
+      landscapeRight={activeTab === 'trade' ? (
+        <View style={{ alignItems: 'flex-end' }}>
+          <Text
+            numberOfLines={1}
+            style={{
+              fontFamily: FONT.cond700,
+              fontSize: 12,
+              lineHeight: 14,
+              letterSpacing: 1.1,
+              color: tradeDeadlineColor,
+              textTransform: 'uppercase',
+            }}
+          >
+            {tradeDeadlineShort}
+          </Text>
+          {userPayroll ? (
+            <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 13, lineHeight: 17, color: COLORS.muted }}>
+              Folha {userPayroll}
+            </Text>
+          ) : null}
+        </View>
+      ) : undefined}
+    >
       {renderBody()}
     </HubShell>
   );

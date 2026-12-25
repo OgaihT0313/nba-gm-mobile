@@ -3,27 +3,15 @@ import { View, Text, Pressable } from 'react-native';
 
 import { useTheme } from '../src/theme/ThemeProvider';
 import { COLORS, FONT, LAYOUT, TYPE } from '../src/theme/tokens';
-import Icon, { type IconName } from './Icon';
+import Icon from './Icon';
+import { PILLARS, badgeForPillar, type NavPillar, type NavBadges } from './navPillars';
 
 // "Transmissão" nav: five cohesive pillars (no "Mais" drawer).
 // Each tab is an icon over its label (layout pass, 2026-12: text alone made five
 // look-alike words). The active one is lit and carries the team's 20x3 stroke on
 // the bar's top edge; live badges sit on the icon's corner.
 
-export type NavPillar = 'simulation' | 'my-team' | 'market' | 'league' | 'history';
-
-export interface NavBadges {
-  /** Critical/pending attention items count on Temporada. */
-  attentionDot?: string;
-  /** Open incoming trade offers count on Mercado. */
-  offersCount?: number;
-  /** Dot color when Draft or Free Agency is open. */
-  marketDot?: string;
-  /** Dot color when Playoffs are live. */
-  leagueDot?: string;
-  /** Dot color when Season Awards / Champion screen is ready. */
-  historyDot?: string;
-}
+export type { NavPillar, NavBadges };
 
 interface BottomNavProps {
   activePillar: NavPillar;
@@ -31,25 +19,8 @@ interface BottomNavProps {
   badges?: NavBadges;
 }
 
-const PILLARS: { id: NavPillar; label: string; icon: IconName }[] = [
-  { id: 'simulation', label: 'Temporada', icon: 'calendar' },
-  { id: 'my-team', label: 'Meu time', icon: 'my-team' },
-  { id: 'market', label: 'Mercado', icon: 'trade' },
-  { id: 'league', label: 'Liga', icon: 'standings' },
-  { id: 'history', label: 'História', icon: 'legacy' },
-];
-
 const BottomNav: React.FC<BottomNavProps> = ({ activePillar, onNavigate, badges }) => {
   const { accent } = useTheme();
-
-  const badgeOf = (id: NavPillar): { count?: number; dot?: string } => {
-    if (!badges) return {};
-    if (id === 'simulation') return { dot: badges.attentionDot };
-    if (id === 'market') return { count: badges.offersCount, dot: badges.marketDot };
-    if (id === 'league') return { dot: badges.leagueDot };
-    if (id === 'history') return { dot: badges.historyDot };
-    return {};
-  };
 
   return (
     <View
@@ -58,7 +29,7 @@ const BottomNav: React.FC<BottomNavProps> = ({ activePillar, onNavigate, badges 
     >
       {PILLARS.map((item) => {
         const active = activePillar === item.id;
-        const { count, dot } = badgeOf(item.id);
+        const { count, dot } = badgeForPillar(badges, item.id);
         const ink = active ? COLORS.text : COLORS.dim;
         return (
           <Pressable

@@ -1,15 +1,19 @@
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
-import { View, Text, Pressable, ScrollView, Modal } from 'react-native';
+import { View, Text, Pressable, ScrollView, Modal, useWindowDimensions } from 'react-native';
 
 import { Team, Player, TradeOffer } from '../types';
-import { formatPositions, getPlayerPositions, picksOf, getTeamNickname, attributeColor, tricodeOf, getTeamSalary } from '../constants';
+import { formatPositions, getPlayerPositions, picksOf, getTeamNickname, getTeamAccent, attributeColor, tricodeOf, getTeamSalary } from '../constants';
 import { teamRating } from '../services/formService';
 import { evaluateTradeLegality, evaluateTradeValue, tradeDeadlineGame, playerValue, picksValue, OFFER_TTL, suggestPackage } from '../services/tradeService';
 import { projectedPickSlot } from '../services/draftService';
 import { useTheme } from '../src/theme/ThemeProvider';
-import { COLORS, INK, RADIUS, FONT, LAYOUT, SPACE, TYPE, withAlpha } from '../src/theme/tokens';
+import { COLORS, INK, RADIUS, FONT, LAYOUT, SPACE, TYPE, withAlpha, ovrColor } from '../src/theme/tokens';
 import Screen, { Body } from '../components/ui/Screen';
 import { Panel, MonoLabel, HeroTitle, Stat, Chip, CtaButton, GhostButton, FilterRow, Tag, TeamBadge, TeamLogo, BodyText, Name, Dock, SectionLabel } from '../components/ui/kit';
+import BottomSheet from '../components/ui/BottomSheet';
+import { useLandscape } from '../components/ui/useLandscape';
+import { LandscapeColumns } from '../components/ui/landscape';
+import Icon from '../components/Icon';
 import PlayerDetailModal from '../components/PlayerDetailModal';
 import { useDesktop } from '../components/desktop/useDesktop';
 import { DPage, DDock, DCta, DTitle, DLabel, Hover, PAGE_X, PAGE_Y } from '../components/desktop/kit';
@@ -173,6 +177,8 @@ const TradeCenter: React.FC<TradeCenterProps> = ({
   teams, players, userTeamId, gamesPlayed, currentDraft, onTradeExecute, offers, onAcceptOffer, onRejectOffer, initialPartnerId, initialPlayerId, offseason, onToggleTradeBlock}) => {
   const { accent } = useTheme();
   const desktop = useDesktop();
+  const landscape = useLandscape();
+  const { width: windowWidth } = useWindowDimensions();
   const userTeam = useMemo(() => teams.find((t) => t.id === userTeamId) || null, [teams, userTeamId]);
   const [partnerTeamId, setPartnerTeamId] = useState<string | null>(initialPartnerId ?? null);
   const partnerTeam = useMemo(() => teams.find((t) => t.id === partnerTeamId) || null, [teams, partnerTeamId]);
@@ -195,6 +201,8 @@ const TradeCenter: React.FC<TradeCenterProps> = ({
   // "O que eles aceitariam?": the outcome of the last search, said in a line.
   const [suggestNote, setSuggestNote] = useState<string | null>(null);
   const [blockSheet, setBlockSheet] = useState(false);
+  const [offersSheet, setOffersSheet] = useState(false);
+  useEffect(() => { if (offers.length === 0) setOffersSheet(false); }, [offers.length]);
 
   useEffect(() => {
     setUserAssets(initialPlayerId && userTeam?.roster.includes(initialPlayerId) ? [initialPlayerId] : []);
@@ -519,7 +527,7 @@ const TradeCenter: React.FC<TradeCenterProps> = ({
       gamesPlayed={gamesPlayed}
       onAccept={onAcceptOffer}
       onReject={onRejectOffer}
-      onSelectPlayer={setInspecting}
+      onSelectPlayer={(p) => { setOffersSheet(false); setInspecting(p); }}
       wide={desktop}
     />
   );
@@ -639,6 +647,677 @@ const TradeCenter: React.FC<TradeCenterProps> = ({
     );
   }
 
+  // Landscape phone: three columns matching 3-trocas.html (send / receive /
+  // 196dp value balance) with right-side drawers for pickers, offers, and block.
+  if (landscape) {
+    const narrow = windowWidth < 760;
+    const userOutSalary = userAssets.reduce((sum, id) => sum + (players[id]?.salary ?? 0), 0);
+    const partnerInSalary = partnerAssets.reduce((sum, id) => sum + (players[id]?.salary ?? 0), 0);
+    const salaryDelta = partnerInSalary - userOutSalary;
+    const afterRoster = userTeam ? userTeam.roster.length - userAssets.length + partnerAssets.length : 0;
+    const balanceWidth = windowWidth < 700 ? 176 : 196;
+    const userSelectedPicks = userTeam ? picksOf(userTeam).filter((pk) => userPickIds.includes(pk.id)) : [];
+    const partnerSelectedPicks = partnerTeam ? picksOf(partnerTeam).filter((pk) => partnerPickIds.includes(pk.id)) : [];
+    const activeZone = !hasPackage || blocked || !partnerEval
+      ? null
+      : !partnerEval.accepted
+        ? 'Recusa'
+        : markerPos > 0.72
+          ? 'Generoso'
+          : 'Justo';
+
+    const renderLandscapePlayerRow = (pl: Player, onRemove: () => void) => (
+      <View
+        key={pl.id}
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 8,
+          minHeight: 52,
+          borderTopWidth: 1,
+          borderTopColor: COLORS.lineStrong,
+          flexShrink: 0,
+        }}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Ver ficha de ${pl.name}`}
+          onPress={() => setInspecting(pl)}
+          className="active:opacity-75"
+          style={{ flex: 1, minWidth: 0, minHeight: LAYOUT.touch, paddingVertical: narrow ? 5 : 0, flexDirection: 'row', alignItems: 'center', gap: 8 }}
+        >
+          <Text
+            style={{
+              width: 26,
+              fontFamily: FONT.cond800,
+              fontSize: 20,
+              lineHeight: 22,
+              color: ovrColor(pl.ovr),
+              fontVariant: ['tabular-nums'],
+            }}
+          >
+            {pl.ovr}
+          </Text>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text numberOfLines={narrow ? 2 : 1} style={{ fontFamily: FONT.cond700, fontSize: narrow ? 15 : 16, lineHeight: narrow ? 18 : 19, color: COLORS.text }}>
+              {pl.name}
+            </Text>
+            <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 13, lineHeight: 17, color: COLORS.muted }}>
+              {narrow ? (getPlayerPositions(pl)[0] ?? pl.pos) : formatPositions(pl)} · {money(pl.salary)}
+            </Text>
+          </View>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Tirar ${pl.name}`}
+          onPress={onRemove}
+          className="active:opacity-60"
+          style={{
+            width: LAYOUT.touch,
+            height: LAYOUT.touch,
+            marginRight: -12,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <Text style={{ fontFamily: FONT.cond700, fontSize: 20, lineHeight: 22, color: COLORS.textSoft }}>×</Text>
+        </Pressable>
+      </View>
+    );
+
+    const renderLandscapePickRow = (
+      pick: { id: string; originalTeamId: string; draft: number },
+      prot: number | undefined,
+      onRemove: () => void,
+    ) => {
+      const slot = projectedPickSlot(pick.originalTeamId, teams);
+      return (
+        <View
+          key={pick.id}
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+            minHeight: 52,
+            borderTopWidth: 1,
+            borderTopColor: COLORS.lineStrong,
+            flexShrink: 0,
+          }}
+        >
+          <Text style={{ width: 26, fontFamily: FONT.cond800, fontSize: 16, color: COLORS.warn }}>1ª</Text>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 16, lineHeight: 19, color: COLORS.text }}>
+              1ª rodada {tricodeOf(pick.originalTeamId)}
+            </Text>
+            <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 13, lineHeight: 17, color: prot ? COLORS.warn : COLORS.muted }}>
+              {prot ? `Proteção top ${prot}` : `Draft ${pick.draft} · ~#${slot + 1}`}
+            </Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Tirar escolha de 1ª rodada ${tricodeOf(pick.originalTeamId)}`}
+            onPress={onRemove}
+            className="active:opacity-60"
+            style={{
+              width: LAYOUT.touch,
+              height: LAYOUT.touch,
+              marginRight: -12,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Text style={{ fontFamily: FONT.cond700, fontSize: 20, lineHeight: 22, color: COLORS.textSoft }}>×</Text>
+          </Pressable>
+        </View>
+      );
+    };
+
+    return (
+      <View style={{ flex: 1, minHeight: 0, minWidth: 0, backgroundColor: COLORS.bg }}>
+        <LandscapeColumns>
+          {/* ------------------------------------ col 1: Você envia */}
+          <View style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: COLORS.surface, borderRadius: 14, paddingHorizontal: narrow ? 10 : 12 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: narrow ? 4 : 9, height: 52, flexShrink: 0 }}>
+              {!narrow && userTeam ? <TeamBadge teamId={userTeam.id} width={38} height={24} style={{ borderRadius: 5 }} /> : null}
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: narrow ? 0.5 : 1.1, color: COLORS.muted, textTransform: 'uppercase' }}>
+                  Você envia
+                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                  {narrow && userTeam ? (
+                    <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: accent.primary, flexShrink: 0 }} />
+                  ) : null}
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit={narrow}
+                    minimumFontScale={0.8}
+                    style={{ flex: 1, minWidth: 0, fontFamily: FONT.cond800, fontSize: narrow ? 15 : 17, lineHeight: narrow ? 18 : 20, color: COLORS.text }}
+                  >
+                    {userTeam ? getTeamNickname(userTeam) : ''}
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingBottom: 10 }} showsVerticalScrollIndicator={false}>
+              {userAssets.map((id) => {
+                const pl = players[id];
+                return pl ? renderLandscapePlayerRow(pl, () => toggleAsset(id, 'user')) : null;
+              })}
+              {userSelectedPicks.map((pk) => renderLandscapePickRow(pk, protections[pk.id], () => togglePick(pk.id, 'user')))}
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Adicionar jogador ou escolha para enviar"
+                onPress={() => setAssetSheet('user')}
+                className="active:opacity-75"
+                style={{
+                  height: LAYOUT.touch,
+                  marginTop: 8,
+                  borderRadius: 12,
+                  borderWidth: 1,
+                  borderStyle: 'dashed',
+                  borderColor: COLORS.ghostBorder,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  paddingHorizontal: 8,
+                }}
+              >
+                <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 14, letterSpacing: 0.8, color: COLORS.text, textTransform: 'uppercase' }}>
+                  {narrow ? '+ Adicionar' : '+ Jogador ou escolha'}
+                </Text>
+              </Pressable>
+
+              {/* Pick protection toggles when outgoing picks are selected */}
+              {userSelectedPicks.length > 0 ? (
+                <View style={{ marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: COLORS.lineStrong, gap: 4 }}>
+                  <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, color: COLORS.muted, textTransform: 'uppercase' }}>
+                    Proteção dos picks
+                  </Text>
+                  {userSelectedPicks.map((pick) => (
+                    <Pressable
+                      key={pick.id}
+                      accessibilityRole="button"
+                      onPress={() => toggleProtection(pick.id)}
+                      className="active:opacity-75"
+                      style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: LAYOUT.touch, gap: 8 }}
+                    >
+                      <Text numberOfLines={1} style={{ flex: 1, fontFamily: FONT.cond600, fontSize: 14, color: COLORS.text }}>
+                        1ª {tricodeOf(pick.originalTeamId)} · draft {pick.draft}
+                      </Text>
+                      <Chip tone={protections[pick.id] ? 'warn' : 'neutral'}>
+                        {protections[pick.id] ? `Top ${protections[pick.id]}` : 'Proteger'}
+                      </Chip>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
+
+              {/* Trade block (negociáveis) below inside the scrollable send column */}
+              {userTeam && onToggleTradeBlock ? (
+                <View style={{ marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: COLORS.lineStrong, gap: 6 }}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Editar lista de negociáveis"
+                    onPress={() => setBlockSheet(true)}
+                    className="active:opacity-75"
+                    style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: LAYOUT.touch }}
+                  >
+                    <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, color: COLORS.muted, textTransform: 'uppercase' }}>
+                      Negociáveis{blockIds.length > 0 ? ` · ${blockIds.length}` : ''}
+                    </Text>
+                    <Text style={{ fontFamily: FONT.cond700, fontSize: 13, color: COLORS.textSoft }}>Editar ›</Text>
+                  </Pressable>
+                  {blockIds.length > 0 ? (
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                      {blockIds.map((id) => (
+                        <Chip
+                          key={id}
+                          tone="warn"
+                          onPress={() => onToggleTradeBlock(id)}
+                          style={{ minHeight: LAYOUT.touch, justifyContent: 'center' }}
+                        >
+                          {`${players[id]?.name ?? id} ×`}
+                        </Chip>
+                      ))}
+                    </View>
+                  ) : (
+                    <Text style={{ fontFamily: FONT.body500, fontSize: 12, lineHeight: 17, color: COLORS.muted }}>
+                      Marque quem você topa trocar para receber mais propostas.
+                    </Text>
+                  )}
+                </View>
+              ) : null}
+            </ScrollView>
+
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 36, flexShrink: 0, borderTopWidth: 1, borderTopColor: COLORS.lineStrong }}>
+              <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, color: COLORS.muted, textTransform: 'uppercase' }}>
+                Salários
+              </Text>
+              <Text style={{ fontFamily: FONT.cond800, fontSize: 17, color: COLORS.text, fontVariant: ['tabular-nums'] }}>
+                {money(userOutSalary)}
+              </Text>
+            </View>
+          </View>
+
+          {/* ------------------------------------ col 2: Você recebe */}
+          <View style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: COLORS.surface, borderRadius: 14, paddingHorizontal: narrow ? 10 : 12 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: narrow ? 4 : 9, height: 52, flexShrink: 0 }}>
+              {narrow ? null : partnerTeam ? (
+                <TeamBadge teamId={partnerTeam.id} width={38} height={24} style={{ borderRadius: 5 }} />
+              ) : (
+                <View style={{ width: 38, height: 24, borderRadius: 5, backgroundColor: COLORS.surface2, flexShrink: 0 }} />
+              )}
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: narrow ? 0.5 : 1.1, color: COLORS.muted, textTransform: 'uppercase' }}>
+                  Você recebe
+                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                  {narrow && partnerTeam ? (
+                    <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: getTeamAccent(partnerTeam.id).primary, flexShrink: 0 }} />
+                  ) : null}
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit={narrow}
+                    minimumFontScale={0.8}
+                    style={{ flex: 1, minWidth: 0, fontFamily: FONT.cond800, fontSize: narrow ? 15 : 17, lineHeight: narrow ? 18 : 20, color: partnerTeam ? COLORS.text : COLORS.muted }}
+                  >
+                    {partnerTeam ? getTeamNickname(partnerTeam) : 'Escolher time'}
+                  </Text>
+                </View>
+              </View>
+              {partnerTeam ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Trocar de parceiro: ${partnerTeam.name}`}
+                  onPress={() => setPickerOpen(true)}
+                  className="active:opacity-75"
+                  style={narrow
+                    ? { width: LAYOUT.touch, height: LAYOUT.touch, marginRight: -10, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }
+                    : { height: LAYOUT.touch, paddingHorizontal: 10, marginRight: -10, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                >
+                  {narrow ? (
+                    <Icon name="trade" size={18} color={COLORS.text} />
+                  ) : (
+                    <Text style={{ fontFamily: FONT.cond800, fontSize: 13, letterSpacing: 0.8, color: COLORS.text, textTransform: 'uppercase' }}>
+                      Trocar
+                    </Text>
+                  )}
+                </Pressable>
+              ) : null}
+            </View>
+
+            <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingBottom: 10 }} showsVerticalScrollIndicator={false}>
+              {partnerTeam ? (
+                <>
+                  {partnerAssets.map((id) => {
+                    const pl = players[id];
+                    return pl ? renderLandscapePlayerRow(pl, () => toggleAsset(id, 'partner')) : null;
+                  })}
+                  {partnerSelectedPicks.map((pk) => renderLandscapePickRow(pk, undefined, () => togglePick(pk.id, 'partner')))}
+
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Adicionar jogador ou escolha do ${getTeamNickname(partnerTeam)}`}
+                    onPress={() => setAssetSheet('partner')}
+                    className="active:opacity-75"
+                    style={{
+                      height: LAYOUT.touch,
+                      marginTop: 8,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderStyle: 'dashed',
+                      borderColor: COLORS.ghostBorder,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      paddingHorizontal: 8,
+                    }}
+                  >
+                    <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 14, letterSpacing: 0.8, color: COLORS.text, textTransform: 'uppercase' }}>
+                      {narrow ? '+ Adicionar' : '+ Jogador ou escolha'}
+                    </Text>
+                  </Pressable>
+
+                  {wantsSomething ? (
+                    <View style={{ marginTop: 8, gap: 6 }}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="O que eles aceitariam?"
+                        onPress={suggest}
+                        className="active:opacity-75"
+                        style={{
+                          minHeight: LAYOUT.touch,
+                          borderRadius: 12,
+                          borderWidth: 1,
+                          borderColor: COLORS.ghostBorder,
+                          paddingHorizontal: 10,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 13.5, letterSpacing: 0.8, color: COLORS.text, textTransform: 'uppercase' }}>
+                          {narrow ? 'O que aceitam?' : 'O que eles aceitariam?'}
+                        </Text>
+                      </Pressable>
+                      {suggestNote ? (
+                        <Text style={{ fontFamily: FONT.body500, fontSize: 12.5, lineHeight: 17, color: COLORS.textSoft }}>
+                          {suggestNote}
+                        </Text>
+                      ) : null}
+                    </View>
+                  ) : null}
+                </>
+              ) : (
+                <View style={{ borderTopWidth: 1, borderTopColor: COLORS.lineStrong, paddingTop: 14, gap: 10 }}>
+                  <Text style={{ fontFamily: FONT.body500, fontSize: 13, lineHeight: 18, color: COLORS.muted }}>
+                    Escolha um parceiro de troca para ver o elenco e montar sua proposta.
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Escolher parceiro de troca"
+                    onPress={() => setPickerOpen(true)}
+                    className="active:opacity-75"
+                    style={{
+                      height: LAYOUT.touch,
+                      borderRadius: 12,
+                      backgroundColor: COLORS.surface2,
+                      borderWidth: 1,
+                      borderColor: COLORS.ghostBorder,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      paddingHorizontal: 12,
+                    }}
+                  >
+                    <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 14, letterSpacing: 0.8, color: COLORS.text, textTransform: 'uppercase' }}>
+                      Escolher parceiro
+                    </Text>
+                  </Pressable>
+                </View>
+              )}
+
+              {/* Incoming CPU trade offers open in a spacious right-side drawer */}
+              {offers.length > 0 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Ver ${offers.length} ${offers.length === 1 ? 'oferta recebida' : 'ofertas recebidas'}`}
+                  onPress={() => setOffersSheet(true)}
+                  className="active:opacity-75"
+                  style={{
+                    marginTop: 10,
+                    minHeight: LAYOUT.touch,
+                    borderRadius: 10,
+                    backgroundColor: COLORS.surface2,
+                    borderLeftWidth: 3,
+                    borderLeftColor: COLORS.east,
+                    paddingHorizontal: 10,
+                    paddingVertical: 8,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                  }}
+                >
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 14, color: COLORS.text }}>
+                      {offers.length} {offers.length === 1 ? 'oferta recebida' : 'ofertas recebidas'}
+                    </Text>
+                    <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 12, color: COLORS.muted }}>
+                      Toque para analisar ou aceitar
+                    </Text>
+                  </View>
+                  <Text style={{ fontFamily: FONT.cond800, fontSize: 18, color: COLORS.east }}>›</Text>
+                </Pressable>
+              ) : null}
+            </ScrollView>
+
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 36, flexShrink: 0, borderTopWidth: 1, borderTopColor: COLORS.lineStrong }}>
+              <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, color: COLORS.muted, textTransform: 'uppercase' }}>
+                Salários
+              </Text>
+              <Text style={{ fontFamily: FONT.cond800, fontSize: 17, color: COLORS.text, fontVariant: ['tabular-nums'] }}>
+                {money(partnerInSalary)}
+              </Text>
+            </View>
+          </View>
+
+          {/* ------------------------------------ col 3: Balança de valor (196dp) */}
+          <View
+            style={{
+              width: balanceWidth,
+              flexShrink: 0,
+              minHeight: 0,
+              backgroundColor: COLORS.surface,
+              borderRadius: 14,
+              padding: 12,
+              gap: 10,
+            }}
+          >
+            <ScrollView
+              style={{ flex: 1, minHeight: 0 }}
+              contentContainerStyle={{ flexGrow: 1, justifyContent: 'space-between', gap: 10 }}
+              showsVerticalScrollIndicator={false}
+            >
+              <View style={{ gap: 2 }}>
+                <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, color: COLORS.muted, textTransform: 'uppercase' }}>
+                  {blocked ? 'A regra trava' : 'Balança de valor'}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
+                  style={{
+                    fontFamily: FONT.cond800,
+                    fontSize: verdict ? 26 : 20,
+                    lineHeight: verdict ? 29 : 24,
+                    color: verdict?.color ?? COLORS.muted,
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  {verdict ? verdict.label : 'Monte o pacote'}
+                </Text>
+              </View>
+
+              {blocked && legality?.reason ? (
+                <Text style={{ fontFamily: FONT.body500, fontSize: 13, lineHeight: 18, color: COLORS.text }}>
+                  {legality.reason}
+                </Text>
+              ) : (
+                <View style={{ gap: 9 }}>
+                  <View style={{ position: 'relative', flexDirection: 'row', gap: 2, height: 10, opacity: hasPackage ? 1 : 0.45 }}>
+                    <View style={{ flex: 1, backgroundColor: withAlpha(COLORS.bad, 0.5), borderTopLeftRadius: 4, borderBottomLeftRadius: 4 }} />
+                    <View style={{ flex: 1, backgroundColor: withAlpha(COLORS.good, 0.55) }} />
+                    <View style={{ flex: 1, backgroundColor: withAlpha(COLORS.warn, 0.55), borderTopRightRadius: 4, borderBottomRightRadius: 4 }} />
+                    {hasPackage ? (
+                      <View
+                        style={{
+                          position: 'absolute',
+                          left: `${markerPos * 100}%`,
+                          top: -5,
+                          width: 4,
+                          height: 20,
+                          marginLeft: -2,
+                          borderRadius: 2,
+                          backgroundColor: COLORS.text,
+                        }}
+                      />
+                    ) : null}
+                  </View>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                    {(['Recusa', 'Justo', 'Generoso'] as const).map((label) => (
+                      <Text
+                        key={label}
+                        style={{
+                          fontFamily: FONT.cond700,
+                          fontSize: 12,
+                          letterSpacing: 0.7,
+                          color: activeZone === label ? COLORS.text : COLORS.muted,
+                          textTransform: 'uppercase',
+                        }}
+                      >
+                        {label}
+                      </Text>
+                    ))}
+                  </View>
+                </View>
+              )}
+
+              {tradeStatus !== 'idle' ? (
+                <View
+                  style={{
+                    borderLeftWidth: 3,
+                    borderLeftColor: tradeStatus === 'accepted' ? COLORS.good : COLORS.bad,
+                    paddingLeft: 8,
+                    gap: 2,
+                  }}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      fontFamily: FONT.cond700,
+                      fontSize: 12,
+                      letterSpacing: 0.9,
+                      color: tradeStatus === 'accepted' ? COLORS.good : COLORS.bad,
+                      textTransform: 'uppercase',
+                    }}
+                  >
+                    GM · {tradeStatus === 'accepted' ? 'Aceito' : 'Recusado'}
+                  </Text>
+                  <Text style={{ fontFamily: FONT.body500, fontSize: 12.5, lineHeight: 17, color: COLORS.textSoft }}>
+                    “{gmReaction}”
+                  </Text>
+                </View>
+              ) : null}
+
+              <View style={{ gap: 6 }}>
+                {hasPackage && userValueEval ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                    <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 13, color: COLORS.muted, flexShrink: 1 }}>
+                      Valor para você
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        fontFamily: FONT.cond800,
+                        fontSize: 16,
+                        color: valuePct > 5 ? COLORS.good : valuePct < -5 ? COLORS.warn : COLORS.textSoft,
+                        fontVariant: ['tabular-nums'],
+                      }}
+                    >
+                      {`${valuePct > 0 ? '+' : valuePct < 0 ? '−' : ''}${Math.abs(valuePct)}%`}
+                    </Text>
+                  </View>
+                ) : null}
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                  <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 13, color: COLORS.muted, flexShrink: 1 }}>
+                    {salaryDelta <= 0 ? 'Sai da folha' : 'Entra na folha'}
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      fontFamily: FONT.cond800,
+                      fontSize: 16,
+                      color: salaryDelta < 0 ? COLORS.good : salaryDelta > 0 ? COLORS.warn : COLORS.text,
+                      fontVariant: ['tabular-nums'],
+                    }}
+                  >
+                    {salaryDelta === 0 ? '$0.0M' : `${salaryDelta < 0 ? '−' : '+'}${money(Math.abs(salaryDelta))}`}
+                  </Text>
+                </View>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                  <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 13, color: COLORS.muted, flexShrink: 1 }}>
+                    {narrow ? 'Elenco' : 'Elenco depois'}
+                  </Text>
+                  <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 16, color: COLORS.text, fontVariant: ['tabular-nums'] }}>
+                    {narrow ? `${afterRoster} jog.` : `${afterRoster} ${afterRoster === 1 ? 'jogador' : 'jogadores'}`}
+                  </Text>
+                </View>
+              </View>
+            </ScrollView>
+
+            {/* Pinned primary CTA: always visible regardless of rules/GM text */}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Propor troca"
+              aria-disabled={!canPropose}
+              onPress={canPropose ? executeTrade : undefined}
+              disabled={!canPropose}
+              className="active:opacity-75"
+              style={{
+                width: '100%',
+                height: 48,
+                borderRadius: 12,
+                paddingHorizontal: 12,
+                backgroundColor: canPropose ? COLORS.ctaFill : COLORS.surface2,
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <Text
+                numberOfLines={1}
+                style={{
+                  fontFamily: FONT.cond800,
+                  fontSize: 16,
+                  letterSpacing: 0.8,
+                  color: canPropose ? COLORS.ctaInk : COLORS.dim,
+                  textTransform: 'uppercase',
+                }}
+              >
+                Propor troca
+              </Text>
+            </Pressable>
+          </View>
+        </LandscapeColumns>
+
+        {/* Partner picker right-side drawer */}
+        <Sheet visible={pickerOpen} onClose={() => setPickerOpen(false)} title="Escolha o parceiro">
+          {teams.filter((t) => t.id !== userTeamId).sort((a, b) => a.name.localeCompare(b.name)).map((t) => (
+            <Pressable
+              accessibilityRole="button"
+              key={t.id}
+              onPress={() => pickPartner(t.id)}
+              className="flex-row items-center active:opacity-70"
+              style={{ gap: 10, minHeight: LAYOUT.touch, paddingHorizontal: 6, borderRadius: 10 }}
+            >
+              <TeamBadge teamId={t.id} width={34} height={22} />
+              <TeamLogo teamId={t.id} size={22} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Name size={16}>{t.name}</Name>
+                <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 12, color: COLORS.muted }}>
+                  {t.wins ?? 0}–{t.losses ?? 0} · OVR {teamRating(t, players)}
+                </Text>
+              </View>
+            </Pressable>
+          ))}
+        </Sheet>
+
+        {/* Asset picker right-side drawer */}
+        <AssetSheet
+          side={assetSheet}
+          onClose={() => setAssetSheet(null)}
+          team={assetSheet === 'user' ? userTeam : partnerTeam}
+          players={players}
+          teams={teams}
+          selectedPlayers={assetSheet === 'user' ? userAssets : partnerAssets}
+          selectedPicks={assetSheet === 'user' ? userPickIds : partnerPickIds}
+          onTogglePlayer={(id) => assetSheet && toggleAsset(id, assetSheet)}
+          onTogglePick={(id) => assetSheet && togglePick(id, assetSheet)}
+          accent={accent.primary}
+        />
+
+        {/* Incoming offers right-side drawer */}
+        <Sheet visible={offersSheet} onClose={() => setOffersSheet(false)} title={`Ofertas recebidas · ${offers.length}`}>
+          {offers.length > 0 ? offersInbox : (
+            <BodyText color={COLORS.muted}>Nenhuma oferta pendente.</BodyText>
+          )}
+        </Sheet>
+
+        {inspecting ? <PlayerDetailModal player={inspecting} onClose={() => setInspecting(null)} /> : null}
+        {blockEditor}
+      </View>
+    );
+  }
+
   return (
     <Screen
       heroHeight={110}
@@ -745,22 +1424,32 @@ const TradeCenter: React.FC<TradeCenterProps> = ({
 
 const Sheet: React.FC<{ visible: boolean; onClose: () => void; title: string; children: React.ReactNode; footer?: React.ReactNode }> = ({
   visible, onClose, title, children, footer,
-}) => (
-  <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-    {/* Backdrop as a SIBLING of the sheet: nested Pressables took the drag on
-        Android and the list inside could not scroll (same fix as the player
-        sheet). */}
-    <View className="flex-1 justify-end" style={{ backgroundColor: 'rgba(5,5,6,0.72)' }}>
-      <Pressable accessible={false} style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }} onPress={onClose} />
-      <View style={{ maxHeight: '78%', backgroundColor: COLORS.navBg, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 14 }}>
-        <View className="self-center mb-3" style={{ width: 40, height: 4, borderRadius: 2, backgroundColor: COLORS.lineStrong }} />
-        <SectionLabel>{title}</SectionLabel>
-        <ScrollView style={{ flexGrow: 0, flexShrink: 1, marginTop: 10 }}>{children}</ScrollView>
-        {footer ? <View style={{ paddingTop: 10 }}>{footer}</View> : null}
+}) => {
+  const landscape = useLandscape();
+  if (landscape) {
+    return (
+      <BottomSheet visible={visible} onClose={onClose} title={title} footer={footer}>
+        {children}
+      </BottomSheet>
+    );
+  }
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      {/* Backdrop as a SIBLING of the sheet: nested Pressables took the drag on
+          Android and the list inside could not scroll (same fix as the player
+          sheet). */}
+      <View className="flex-1 justify-end" style={{ backgroundColor: 'rgba(5,5,6,0.72)' }}>
+        <Pressable accessible={false} style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }} onPress={onClose} />
+        <View style={{ maxHeight: '78%', backgroundColor: COLORS.navBg, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 14 }}>
+          <View className="self-center mb-3" style={{ width: 40, height: 4, borderRadius: 2, backgroundColor: COLORS.lineStrong }} />
+          <SectionLabel>{title}</SectionLabel>
+          <ScrollView style={{ flexGrow: 0, flexShrink: 1, marginTop: 10 }}>{children}</ScrollView>
+          {footer ? <View style={{ paddingTop: 10 }}>{footer}</View> : null}
+        </View>
       </View>
-    </View>
-  </Modal>
-);
+    </Modal>
+  );
+};
 
 const AssetSheet: React.FC<{
   side: 'user' | 'partner' | null;

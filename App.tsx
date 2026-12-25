@@ -2,7 +2,7 @@ import './global.css';
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { View, BackHandler } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFonts } from 'expo-font';
 import {
   BarlowCondensed_500Medium, BarlowCondensed_600SemiBold, BarlowCondensed_700Bold, BarlowCondensed_800ExtraBold,
@@ -36,8 +36,10 @@ import {
 import { ThemeProvider } from './src/theme/ThemeProvider';
 import { COLORS, applyThemeMode, themeMode as currentThemeMode, type ThemeMode } from './src/theme/tokens';
 import BottomNav, { type NavPillar, type NavBadges } from './components/BottomNav';
+import SideRail from './components/SideRail';
 import Sidebar from './components/desktop/Sidebar';
 import { useDesktop } from './components/desktop/useDesktop';
+import { useLandscape } from './components/ui/useLandscape';
 import Home from './screens/Home';
 import CareerApp from './screens/career/CareerApp';
 import EraSelect from './screens/EraSelect';
@@ -52,7 +54,7 @@ import HistoryHub, { type HistoryTab } from './screens/HistoryHub';
 import CalendarScreen from './screens/CalendarScreen';
 import TeamDetail from './screens/TeamDetail';
 import PlayerDetailModal from './components/PlayerDetailModal';
-import NotificationContainer from './components/NotificationContainer';
+import NotificationContainer, { type LandscapeToastZone } from './components/NotificationContainer';
 import FiredOverlay from './components/FiredOverlay';
 import DecisionModal from './components/DecisionModal';
 import FadeInView from './components/FadeInView';
@@ -71,6 +73,20 @@ type AppView =
 
 const SIM_SAVE_INTERVAL = 5000;
 
+/**
+ * Stable wrapper around the active screen and notification overlay. Keeps its
+ * position in the tree across orientation flips so screens never unmount, while
+ * padding the bottom inset for unconverted screens in landscape.
+ */
+const ContentPane: React.FC<{ padBottom: boolean; children: React.ReactNode }> = ({ padBottom, children }) => {
+  const insets = useSafeAreaInsets();
+  return (
+    <View className="flex-1" style={{ minWidth: 0, paddingBottom: padBottom ? insets.bottom : 0 }}>
+      {children}
+    </View>
+  );
+};
+
 export default function App() {
   // Barlow Condensed (headlines, labels, numbers) and Barlow (body text). Keys
   // must match the font names the theme tokens use (src/theme/tokens FONT).
@@ -80,6 +96,7 @@ export default function App() {
   });
 
   const desktop = useDesktop();
+  const landscape = useLandscape();
   const [view, setView] = useState<AppView>('home');
   // The saved career, if any, is the starting state — Home then offers
   // "Continuar" exactly as it does mid-session.
@@ -993,6 +1010,22 @@ export default function App() {
   const inspectedTeamId = inspectedPlayer && leagueValue ? leagueValue.teamOf(inspectedPlayer.id) : undefined;
 
   const showSidebar = !['watch-game', 'home', 'era-select', 'team-select', 'team-confirm', 'career'].includes(view) && !season?.owner.fired;
+  const showMobileNav = !!season && view !== 'watch-game' && view !== 'career' && view !== 'home' && !picking;
+  const isLandscapeConverted = view === 'simulation' || view === 'my-team' || (view === 'market' && marketTab === 'trade');
+  const safeEdges: ('top' | 'right' | 'bottom' | 'left')[] = !landscape
+    ? ['bottom']
+    : view === 'watch-game'
+      ? ['bottom']
+      : showMobileNav
+        ? ['right']
+        : ['left', 'right', 'bottom'];
+  const landscapeToastZone: LandscapeToastZone = view === 'simulation'
+    ? 'temporada'
+    : view === 'my-team'
+      ? 'corner'
+      : view === 'market' && marketTab === 'trade'
+        ? 'trocas'
+        : 'dock';
   const sidebarCaption = !season ? '' : season.status === 'active'
     ? `Jogo ${teamGamesPlayed(userTeam ?? undefined)}/${seasonGamesOf(season.schedule)}`
     : season.status === 'draft' ? 'Draft'
@@ -1008,10 +1041,10 @@ export default function App() {
       <ThemeProvider key={paletteMode} teamId={season?.userTeamId ?? (view === 'team-confirm' ? pendingTeamId : null)}>
       <WatchListContext.Provider value={watchListValue}>
       <LeagueContext.Provider value={leagueValue}>
-        <SafeAreaView className="flex-1" style={{ backgroundColor: COLORS.bg }} edges={['bottom']}>
+        <SafeAreaView className="flex-1" style={{ backgroundColor: COLORS.bg }} edges={safeEdges}>
           <StatusBar style={paletteMode === 'light' ? 'dark' : 'light'} />
 
-          <View style={{ flex: 1, flexDirection: desktop ? 'row' : 'column' }}>
+          <View style={{ flex: 1, flexDirection: desktop || landscape ? 'row' : 'column' }}>
             {desktop && showSidebar && season && userTeam ? (
               <Sidebar
                 activePillar={activePillar}
@@ -1025,18 +1058,30 @@ export default function App() {
               />
             ) : null}
 
-            <View className="flex-1" style={{ minWidth: 0 }}>
+            {landscape && showMobileNav ? (
+              <SideRail
+                activePillar={activePillar}
+                onNavigate={(p) => navigateTo(p)}
+                badges={navBadges}
+              />
+            ) : null}
+
+            <ContentPane padBottom={landscape && showMobileNav && !isLandscapeConverted}>
               <FadeInView key={view} className="flex-1">
                 {renderScreen()}
               </FadeInView>
-              <NotificationContainer notifications={notifications} onRemove={(id) => setNotifications((p) => p.filter((n) => n.id !== id))}>
+              <NotificationContainer
+                notifications={notifications}
+                onRemove={(id) => setNotifications((p) => p.filter((n) => n.id !== id))}
+                landscapeZone={landscapeToastZone}
+              >
                 {undoOpen && view !== 'watch-game' && !picking ? (
                   <UndoBar label={undo!.label} onUndo={handleUndo} onDismiss={() => setUndo(null)} />
                 ) : season && !season.decisions?.length && !picking ? (
                   <ScreenTip key={`tip:${view}`} tip={tipFor(view, !!season.era)} />
                 ) : null}
               </NotificationContainer>
-            </View>
+            </ContentPane>
           </View>
 
           {inspectedPlayer ? (
@@ -1069,7 +1114,7 @@ export default function App() {
             onHome={() => setView('home')}
           />
 
-          {!desktop && season && view !== 'watch-game' && view !== 'career' && view !== 'home' && !picking ? (
+          {!desktop && !landscape && showMobileNav ? (
             <BottomNav
               activePillar={activePillar}
               onNavigate={(p) => navigateTo(p)}
