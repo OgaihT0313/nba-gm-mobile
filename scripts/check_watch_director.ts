@@ -441,7 +441,10 @@ console.log(`\n300 full games: avg ${mean.toFixed(1)} pts, range ${lo}-${hi}, ${
 // the sim's. Measured over random matchups, the user at home.
 {
   const PLAYS4: WatchPlay[] = ['pick_roll', 'pindown', 'post_up', 'iso'];
-  const GAMES_W = 500;
+  // With 500 games the noise of the average margin (about 0.9 points between
+  // two plans) was as big as the gap to the limits below, so the check failed
+  // by luck.
+  const GAMES_W = 5000;
   const pairs = Array.from({ length: GAMES_W }, () => {
     const a = teamsData[Math.floor(Math.random() * teamsData.length)];
     let b = a;
