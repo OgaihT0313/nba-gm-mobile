@@ -4,6 +4,13 @@ import type { PlayerAction } from '../../services/watchDirector';
 import { buildBandTexture, buildJerseyTexture, paintJersey, hexToRgb } from './textures';
 import { createJerseyDataTexture, paintRichJersey } from './richTextures';
 import { onPainterReady, painterReady } from './painter';
+import {
+  createSkinnedBody,
+  loadPlayerBodyTemplate,
+  type AccessoryGeos,
+  type SkinnedAppearance,
+  type SkinnedBodyInstance,
+} from './SkinnedBody';
 
 // One basketball player: a sculpted athletic body with anatomically shaped
 // torso, limbs, hands, multi-part high-top sneakers, draped basketball shorts
@@ -14,6 +21,8 @@ import { onPainterReady, painterReady } from './painter';
 
 const SKIN_TONES = ['#f1c7a3', '#d9a57c', '#b97a52', '#8d5a3b', '#6b4029', '#4a2c1d'];
 const HAIR_TONES = ['#14110f', '#191411', '#261b14', '#382619', '#c8a45c'];
+const EYE_TONES = ['#2b1b12', '#3a2417', '#4b311e', '#2f251b', '#4d4434'];
+const devFlags = globalThis as { __court3dOldRigs?: boolean };
 
 /** Shared material caches keyed by color + pbr mode. */
 const fabricCache = new Map<string, THREE.Material>();
@@ -486,6 +495,17 @@ const GEO = {
   shadow: new THREE.PlaneGeometry(1, 1),
 };
 
+const ACCESSORY_GEOS: AccessoryGeos = {
+  hairStyles: HAIR_STYLES,
+  beardStyles: BEARD_STYLES,
+  headband: GEO.headband,
+  sleeve: GEO.sleeve,
+  foreSleeve: GEO.foreSleeve,
+  wristband: GEO.wristband,
+  legSleeve: GEO.legSleeve,
+  kneePad: GEO.kneePad,
+};
+
 const ARM_UPPER = merge([{ geo: GEO.shoulderJoint, at: [0, 0, 0] }, { geo: GEO.upperArm, at: [0, 0, 0] }]);
 /** Where the palm sits under the elbow pivot (Court3D reads this for the ball). */
 const HAND_AT: [number, number, number] = [0, -1.18, 0];
@@ -631,6 +651,7 @@ export const createRig = (
   team: { primary: string; secondary: string },
   shadowMat: THREE.Material,
   pbr = true,
+  castShadow = false,
 ): Rig => {
   const root = new THREE.Group();
 
@@ -644,20 +665,9 @@ export const createRig = (
   let shirt: { number: number | null; name?: string } = { number: null };
   let waitingForFont = false;
   let disposed = false;
-  const paintShirt = () => {
-    if (disposed) return;
-    if (painterReady() && paintRichJersey(richTex, team.primary, team.secondary, shirt.number, shirt.name)) {
-      if (jersey.map !== richTex) { jersey.map = richTex; jersey.needsUpdate = true; }
-      return;
-    }
-    paintJersey(jerseyTex.image.data as Uint8Array, jerseyTex.image.width, jerseyTex.image.height,
-      hexToRgb(team.primary), hexToRgb(team.secondary), shirt.number);
-    jerseyTex.needsUpdate = true;
-    if (!painterReady() && !waitingForFont) {
-      waitingForFont = true;
-      onPainterReady(() => { waitingForFont = false; paintShirt(); });
-    }
-  };
+  let skinned: SkinnedBodyInstance | null = null;
+  let skinnedReady = false;
+  let lastAppearance: SkinnedAppearance | null = null;
 
   const shortsBand = sharedBand(team.primary, [
     { from: 0.84, to: 1.01, color: team.secondary },
@@ -811,12 +821,70 @@ export const createRig = (
   const act = {} as Pose;
   const approach = (cur: number, target: number, k: number) => cur + (target - cur) * k;
 
+  const applySkinnedAppearance = (appearance: SkinnedAppearance) => {
+    if (!skinned) return;
+    const ok = skinned.setAppearance(appearance);
+    if (!ok) {
+      skinnedReady = false;
+      skinned.root.visible = false;
+      body.visible = true;
+      return;
+    }
+    skinnedReady = true;
+    const showSkinned = !devFlags.__court3dOldRigs;
+    if (showSkinned) {
+      skinned.applyPose(j, jump, 1 / 60, true);
+      skinned.root.visible = true;
+      body.visible = false;
+    } else {
+      skinned.root.visible = false;
+      body.visible = true;
+    }
+  };
+
+  const paintShirt = (repaintSkinned = false) => {
+    if (disposed) return;
+    if (repaintSkinned && skinned && lastAppearance) {
+      if (skinned.repaintAtlas(lastAppearance) && !skinnedReady) {
+        skinnedReady = true;
+        if (!devFlags.__court3dOldRigs) {
+          skinned.applyPose(j, jump, 1 / 60, true);
+          skinned.root.visible = true;
+          body.visible = false;
+        }
+      }
+    }
+    if (painterReady() && paintRichJersey(richTex, team.primary, team.secondary, shirt.number, shirt.name)) {
+      if (jersey.map !== richTex) { jersey.map = richTex; jersey.needsUpdate = true; }
+      return;
+    }
+    paintJersey(jerseyTex.image.data as Uint8Array, jerseyTex.image.width, jerseyTex.image.height,
+      hexToRgb(team.primary), hexToRgb(team.secondary), shirt.number);
+    jerseyTex.needsUpdate = true;
+    if (!painterReady() && !waitingForFont) {
+      waitingForFont = true;
+      onPainterReady(() => { waitingForFont = false; paintShirt(true); });
+    }
+  };
+
+  // Load the shared GLB body asynchronously; keep the procedural doll until ready or on failure.
+  loadPlayerBodyTemplate().then((tpl) => {
+    if (disposed || !tpl) return;
+    const inst = createSkinnedBody(tpl, team, pbr, ACCESSORY_GEOS, castShadow || torso.castShadow);
+    if (!inst) return;
+    inst.root.visible = false;
+    root.add(inst.root);
+    skinned = inst;
+    if (lastAppearance) applySkinnedAppearance(lastAppearance);
+  });
+
   const setPlayer = (playerId: string, info: RigPlayer) => {
     const { number } = info;
     ring.visible = !!info.marked;
     const r = seeded(playerId);
     idleSeed = seeded(playerId + 'idle') * Math.PI * 2;
-    skin.color.set(info.skinTone ?? SKIN_TONES[Math.floor(r * SKIN_TONES.length)]);
+    const skinTone = info.skinTone ?? SKIN_TONES[Math.floor(r * SKIN_TONES.length)];
+    skin.color.set(skinTone);
 
     // Hairstyle & hair color (8 looks including bald/shaved)
     const hairRoll = seeded(playerId + 'hairstyle');
@@ -841,10 +909,12 @@ export const createRig = (
     const beardRoll = seeded(playerId + 'beard');
     const beardIdx = beardRoll < 0.44 ? 0 : beardRoll < 0.68 ? 1 : beardRoll < 0.84 ? 2 : 3;
     const chosenBeard = BEARD_STYLES[beardIdx];
+    const beardColor = hairColor === HAIR_TONES[4] ? HAIR_TONES[1] : hairColor;
+    const bMat = hairColor === HAIR_TONES[4] ? hairMatFor(HAIR_TONES[1], pbr) : hMat;
     if (chosenBeard) {
       beardMesh.geometry = chosenBeard;
       // Keep beard dark even if hair tips are bleached blonde
-      beardMesh.material = hairColor === HAIR_TONES[4] ? hairMatFor(HAIR_TONES[1], pbr) : hMat;
+      beardMesh.material = bMat;
       beardMesh.visible = true;
     } else {
       beardMesh.visible = false;
@@ -852,14 +922,20 @@ export const createRig = (
 
     const pick = <T>(salt: string, list: T[]) => list[Math.floor(seeded(playerId + salt) * list.length)];
     const own = [WHITE, BLACK, team.primary, team.secondary];
-    headband.visible = seeded(playerId + 'band') < 0.22;
-    headband.material = fabric(pick('bandc', own), pbr);
+    const headbandOn = seeded(playerId + 'band') < 0.22;
+    const headbandMat = fabric(pick('bandc', own), pbr);
+    headband.visible = headbandOn;
+    headband.material = headbandMat;
 
     const sleeveSide = seeded(playerId + 'sleeve');
     const sleeveColor = fabric(pick('sleevec', [BLACK, WHITE, team.primary]), pbr);
     const full = seeded(playerId + 'full') < 0.48;
+    const sleeveUpOn: [boolean, boolean] = [false, false];
+    const sleeveForeOn: [boolean, boolean] = [false, false];
     [0, 1].forEach((k) => {
       const on = k === 1 ? sleeveSide < 0.20 : sleeveSide >= 0.20 && sleeveSide < 0.29;
+      sleeveUpOn[k] = on;
+      sleeveForeOn[k] = on && full;
       sleeveUp[k].visible = on;
       sleeveFore[k].visible = on && full;
       sleeveUp[k].material = sleeveColor;
@@ -868,19 +944,23 @@ export const createRig = (
 
     const bands = seeded(playerId + 'wrist');
     const bandColor = fabric(pick('wristc', own), pbr);
-    wrist[0].visible = bands < 0.30;
-    wrist[1].visible = bands < 0.16 && !sleeveFore[1].visible;
+    const wristOn: [boolean, boolean] = [bands < 0.30, bands < 0.16 && !sleeveFore[1].visible];
+    wrist[0].visible = wristOn[0];
+    wrist[1].visible = wristOn[1];
     wrist.forEach((m) => { m.material = bandColor; });
 
     const leg = seeded(playerId + 'leg');
     const legColor = fabric(pick('legc', [BLACK, WHITE]), pbr);
-    legSleeve[0].visible = leg < 0.11;
-    legSleeve[1].visible = leg >= 0.11 && leg < 0.20;
-    kneePad[0].visible = leg >= 0.20 && leg < 0.26;
-    kneePad[1].visible = leg >= 0.26 && leg < 0.30;
+    const legSleeveOn: [boolean, boolean] = [leg < 0.11, leg >= 0.11 && leg < 0.20];
+    const kneePadOn: [boolean, boolean] = [leg >= 0.20 && leg < 0.26, leg >= 0.26 && leg < 0.30];
+    legSleeve[0].visible = legSleeveOn[0];
+    legSleeve[1].visible = legSleeveOn[1];
+    kneePad[0].visible = kneePadOn[0];
+    kneePad[1].visible = kneePadOn[1];
     [...legSleeve, ...kneePad].forEach((m) => { m.material = legColor; });
 
-    const sockColor = fabric(seeded(playerId + 'sock') < 0.26 ? BLACK : WHITE, pbr);
+    const sockHex = seeded(playerId + 'sock') < 0.26 ? BLACK : WHITE;
+    const sockColor = fabric(sockHex, pbr);
     socks.forEach((m) => { m.material = sockColor; });
 
     // Multi-part sneaker colorway: upper + sole + contrasting swoosh/accent
@@ -899,9 +979,6 @@ export const createRig = (
     shoeSoles.forEach((m) => { m.material = soleM; });
     shoeAccents.forEach((m) => { m.material = accentM; });
 
-    shirt = { number, name: info.name };
-    paintShirt();
-
     const h = info.heightCm ? info.heightCm / BASE_HEIGHT_CM : 0.94 + seeded(playerId + 'h') * 0.12;
     root.scale.setScalar(Math.max(0.85, Math.min(1.16, h)));
     const bmi = info.heightCm && info.weightKg ? info.weightKg / (info.heightCm / 100) ** 2 : BASE_BMI;
@@ -909,6 +986,37 @@ export const createRig = (
     torso.scale.set(1.14 * bulk, 1, 0.74 * bulk);
     shorts.scale.set(bulk, 1, 0.78 * bulk);
     bulky.forEach((m) => m.scale.set(bulk, 1, bulk));
+
+    lastAppearance = {
+      number,
+      name: info.name,
+      skinTone,
+      eyeColor: pick('eye', EYE_TONES),
+      hairStyleIdx: styleIdx,
+      hairMat: hMat,
+      beardIdx,
+      beardColor,
+      beardMat: bMat,
+      headbandOn,
+      headbandMat,
+      sleeveUpOn,
+      sleeveForeOn,
+      sleeveMat: sleeveColor,
+      wristOn,
+      wristMat: bandColor,
+      legSleeveOn,
+      kneePadOn,
+      legMat: legColor,
+      sockColor: sockHex,
+      shoeColor,
+      soleColor,
+      accentColor,
+      bulk,
+    };
+
+    shirt = { number, name: info.name };
+    paintShirt(false);
+    if (skinned) applySkinnedAppearance(lastAppearance);
   };
 
   const update = (p: PoseInput): boolean => {
@@ -1155,17 +1263,39 @@ export const createRig = (
     const s = 2.45 - jump * 0.35;
     shadow.scale.set(s, s, 1);
     shadow.position.y = 0.04 - root.position.y;
+
+    if (skinned && skinnedReady) {
+      const showSkinned = !devFlags.__court3dOldRigs;
+      const toggledOn = showSkinned && !skinned.root.visible;
+      if (skinned.root.visible !== showSkinned) {
+        skinned.root.visible = showSkinned;
+        body.visible = !showSkinned;
+      }
+      if (showSkinned) {
+        skinned.applyPose(j, jump, dt, p.snap || toggledOn);
+      }
+    }
+
     return squeak;
   };
 
   const hands = (right: THREE.Vector3, left: THREE.Vector3) => {
     root.updateMatrixWorld(true);
+    if (skinned && skinned.root.visible) {
+      skinned.hands(right, left);
+      return;
+    }
     right.copy(elbowR.localToWorld(hand.set(...HAND_AT)));
     left.copy(elbowL.localToWorld(hand.set(...HAND_AT)));
   };
 
   const dispose = () => {
     disposed = true;
+    if (skinned) {
+      root.remove(skinned.root);
+      skinned.dispose();
+      skinned = null;
+    }
     [jerseyTex, richTex].forEach((t) => t.dispose());
     [jersey, shortsMat, shortsLegMat, shoeUpperMat, skin].forEach((m) => m.dispose());
     ring.geometry.dispose();

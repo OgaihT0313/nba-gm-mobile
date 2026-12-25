@@ -33,37 +33,72 @@ const surname = (name: string) => {
   return (parts.length > 1 ? parts.slice(1).join(' ') : parts[0] ?? '').toUpperCase();
 };
 
-const drawJersey = (p: Painter, primary: string, secondary: string, number: number | null, name?: string) => {
-  const { w: W, h: H } = p;
+export interface JerseyRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * Draws the team jersey (fabric rib, hem, V-neck, side seams, number and
+ * surname) into `rect`, defaulting to the full painter canvas. Used by both
+ * the standalone jersey texture and the skinned player atlas.
+ */
+export const drawJersey = (
+  p: Painter,
+  primary: string,
+  secondary: string,
+  number: number | null,
+  name?: string,
+  rect?: JerseyRect,
+  maxNameWidth = 0.36,
+) => {
+  const ox = rect?.x ?? 0;
+  const oy = rect?.y ?? 0;
+  const W = rect?.w ?? p.w;
+  const H = rect?.h ?? p.h;
+  const sx = W / JERSEY_W;
+  const sy = H / JERSEY_H;
+
+  // Clip horizontal rects (side seams) to [ox, ox + W] so sub-region paints never spill.
+  const clampedRect = (rx: number, ry: number, rw: number, rh: number, color: string) => {
+    const x0 = Math.max(ox, rx);
+    const x1 = Math.min(ox + W, rx + rw);
+    if (x1 > x0) p.rect(x0, ry, x1 - x0, rh, color);
+  };
+
   // u wraps the torso: 0.25 is the chest, 0.75 the back (see textures.ts).
-  const chest = W * 0.25;
-  const back = W * 0.75;
-  p.rect(0, 0, W, H, primary);
+  const chest = ox + W * 0.25;
+  const back = ox + W * 0.75;
+  p.rect(ox, oy, W, H, primary);
   // Rib of the mesh fabric: faint horizontal lines, cheap to draw.
-  for (let y = 0; y < H; y += 4) p.rect(0, y, W, 1, 'rgba(0,0,0,0.07)');
+  const ribStep = Math.max(2, Math.round(4 * sy));
+  const ribH = Math.max(1, Math.round(sy));
+  for (let y = 0; y < H; y += ribStep) p.rect(ox, oy + y, W, ribH, 'rgba(0,0,0,0.07)');
   // Hem and collar band.
-  p.rect(0, H * 0.92, W, H * 0.08, secondary);
-  p.rect(0, H * 0.08, W, H * 0.06, secondary);
+  p.rect(ox, oy + H * 0.92, W, H * 0.08, secondary);
+  p.rect(ox, oy + H * 0.08, W, H * 0.06, secondary);
   // V-neck on the chest: the trim color, with the body color cut back in.
-  p.poly([chest - 34, H * 0.08, chest + 34, H * 0.08, chest, H * 0.3], secondary);
-  p.poly([chest - 20, H * 0.08, chest + 20, H * 0.08, chest, H * 0.24], primary);
+  p.poly([chest - 34 * sx, oy + H * 0.08, chest + 34 * sx, oy + H * 0.08, chest, oy + H * 0.3], secondary);
+  p.poly([chest - 20 * sx, oy + H * 0.08, chest + 20 * sx, oy + H * 0.08, chest, oy + H * 0.24], primary);
   // Side seams with white piping.
-  for (const x of [0, W / 2, W]) {
-    p.rect(x - 14, H * 0.14, 28, H * 0.78, secondary);
-    p.rect(x - 16, H * 0.14, 2, H * 0.78, 'rgba(255,255,255,0.75)');
-    p.rect(x + 14, H * 0.14, 2, H * 0.78, 'rgba(255,255,255,0.75)');
+  for (const x of [ox, ox + W / 2, ox + W]) {
+    clampedRect(x - 14 * sx, oy + H * 0.14, 28 * sx, H * 0.78, secondary);
+    clampedRect(x - 16 * sx, oy + H * 0.14, 2 * sx, H * 0.78, 'rgba(255,255,255,0.75)');
+    clampedRect(x + 14 * sx, oy + H * 0.14, 2 * sx, H * 0.78, 'rgba(255,255,255,0.75)');
   }
   if (number === null) return;
   const ink = inkFor(primary, secondary);
   const edge = outlineFor(primary, ink);
   const num = String(number);
-  p.text(num, chest, H * 0.72, H * 0.44, ink, { stroke: edge, strokeWidth: 9 });
-  p.text(num, back, H * 0.76, H * 0.44, ink, { stroke: edge, strokeWidth: 9 });
+  p.text(num, chest, oy + H * 0.72, H * 0.44, ink, { stroke: edge, strokeWidth: 9 * sy });
+  p.text(num, back, oy + H * 0.76, H * 0.44, ink, { stroke: edge, strokeWidth: 9 * sy });
   if (name) {
     const label = surname(name);
     // Long names shrink to fit the back, as on a real jersey.
-    const size = Math.min(H * 0.12, (W * 0.36) / Math.max(1, p.textWidth(label, 100) / 100));
-    p.text(label, back, H * 0.29, size, ink, { stroke: edge, strokeWidth: 3 });
+    const size = Math.min(H * 0.12, (W * maxNameWidth) / Math.max(1, p.textWidth(label, 100) / 100));
+    p.text(label, back, oy + H * 0.29, size, ink, { stroke: edge, strokeWidth: 3 * sy });
   }
 };
 

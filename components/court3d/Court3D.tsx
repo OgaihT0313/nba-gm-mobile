@@ -558,9 +558,9 @@ function PlayersAndBall({
   const rigs = useMemo<Rig[]>(
     () => {
       const kit = roadKit(home, away);
-      return Array.from({ length: 10 }, (_, i) => createRig(i < HOME_COUNT ? home : kit, shadowMat, profile.pbr));
+      return Array.from({ length: 10 }, (_, i) => createRig(i < HOME_COUNT ? home : kit, shadowMat, profile.pbr, profile.shadows));
     },
-    [home, away, shadowMat, profile.pbr],
+    [home, away, shadowMat, profile.pbr, profile.shadows],
   );
   // A new tier or kit rebuilds all ten; free the old ones' own textures and
   // materials (each carries two jersey textures).
