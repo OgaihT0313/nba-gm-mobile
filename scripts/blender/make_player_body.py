@@ -197,10 +197,26 @@ def ear_oval_yz(theta, r_scale=1.0):
 
 
 def skull_lateral_x(y, z):
-    """Retorna o |x| da superfície lateral lisa do crânio no ponto (y, z)."""
+    """Return |x| on the smooth lateral cranium matching torso_point (including occiput and jaw taper)."""
     rx, ry, cy = head_base_radii(z)
-    yn = clamp((y - cy) / max(1e-5, ry), -0.96, 0.96)
-    return rx * math.sqrt(max(0.05, 1.0 - yn * yn))
+    h = clamp((z - 1.710) / (ALTURA_ALVO - 1.710), 0.0, 1.0)
+    if y > cy:
+        occiput_amp = 0.010 * bump(h, 0.48, 0.22)
+        nape_amp = 0.016 * smoothstep(0.28, 0.04, h)
+        eff_ry = max(1e-5, ry + occiput_amp - nape_amp)
+        cb = clamp((y - cy) / eff_ry, 0.0, 0.96)
+        return rx * math.sqrt(max(0.05, 1.0 - cb * cb))
+    cf = clamp((cy - y) / max(1e-5, ry), 0.0, 0.96)
+    jaw_taper = smoothstep(0.42, 0.02, h) * (cf ** 1.35)
+    return rx * math.sqrt(max(0.05, 1.0 - cf * cf)) * (1.0 - 0.24 * jaw_taper)
+
+
+def skull_lateral_normal(sx, y, z):
+    """Compute the exact smooth outward unit normal of the lateral cranium at (sx*|x|, y, z)."""
+    eps = 0.001
+    dx_dy = (skull_lateral_x(y + eps, z) - skull_lateral_x(y - eps, z)) / (2.0 * eps)
+    dx_dz = (skull_lateral_x(y, z + eps) - skull_lateral_x(y, z - eps)) / (2.0 * eps)
+    return Vector((sx, -dx_dy, -dx_dz)).normalized()
 
 
 def torso_point(col, z, rx, ry, cy=0.0, shape='torso', extra=None):
@@ -749,44 +765,102 @@ def build_body_mesh(joints):
     # =======================================================================
     # 2. ORELHAS OVAIS PARAMETRIZADAS POR ÂNGULO EM (y, z) — ZERO CANTOS RETOS!
     # =======================================================================
-    # 12 ângulos uniformes em torno da curva oval (offset de 15° para que os 4 cantos
-    # da grade caiam diretamente na curva arredondada, nunca em cantos de retângulo).
+    # 12 angles around the oval. Slightly wider top/bottom angular spread on `loop0`
+    # plus relaxed immediate skull neighbors eliminate sheared sliver quads around the
+    # lobe and temple; exact analytic skull normals on `loop0` and neighbors remove
+    # shading creases across the surrounding lateral skin.
     ear_rows = ['h_nose_wing', 'h_nose_tip', 'h_cheek_eye', 'h_eye_lo', 'h_eye_mid', 'h_eye_hi']
     ear_thetas_deg = [
-        -105.0, -135.0, -165.0,  165.0,  135.0,  105.0,  # 0..5 frente (lóbulo -> topo)
-          75.0,   45.0,   15.0,  -15.0,  -45.0,  -75.0,  # 6..11 trás (topo -> lóbulo)
+        -105.0, -135.0, -165.0,  165.0,  135.0,  105.0,  # 0..5 front (lobe -> top)
+          75.0,   45.0,   15.0,  -15.0,  -45.0,  -75.0,  # 6..11 back (top -> lobe)
     ]
+    loop0_thetas_deg = [
+        -114.0, -139.0, -165.0,  165.0,  139.0,  114.0,  # 0..5 front (lobe -> top)
+          66.0,   41.0,   15.0,  -15.0,  -41.0,  -66.0,  # 6..11 back (top -> lobe)
+    ]
+    # Track BMVerts whose final custom normals are aligned to the smooth lateral skull.
+    skull_smooth_verts = {}  # {BMVert: (sx, blend_weight)}
+    moved_skull_verts = set()
+
     for s, sx in (('L', 1.0), ('R', -1.0)):
         c_front, c_back = (13, 14) if sx > 0 else (23, 22)
         loop0 = [rings[r][c_front] for r in ear_rows] + [rings[r][c_back] for r in reversed(ear_rows)]
 
-        # Move os 12 vértices da costura do crânio diretamente para um anel oval suave!
+        # Place the 12 skull boundary vertices on a smooth oval tangent to the cranium,
+        # using the exact torso_point-matched lateral surface (zero occiput step).
         for k, v0 in enumerate(loop0):
-            th = math.radians(ear_thetas_deg[k])
-            ey, ez = ear_oval_yz(th, r_scale=0.78)
+            th = math.radians(loop0_thetas_deg[k])
+            ey_full, ez_full = ear_oval_yz(th, r_scale=1.0)
+            ey = lerp(0.0185, ey_full, 0.96)
+            ez = lerp(1.8160, ez_full, 0.78)
             ex = sx * skull_lateral_x(ey, ez)
             v0.co = Vector((ex, ey, ez))
+            skull_smooth_verts[v0] = (sx, 1.0)
+            moved_skull_verts.add(v0)
 
-        # 4 camadas ovais: saída suave -> cume arredondado da hélice (~1,8 cm máx. atrás,
-        # ~0,55 cm na frente) -> borda enrolada -> concavidade oval rasa (<= 5,5 mm).
-        ear_layers = [
-            # (r_scale, dx_max, recess_max)
-            (0.95, 0.0118, 0.0000),  # 0: parede traseira arredondada subindo do crânio
-            (1.02, 0.0180, 0.0000),  # 1: cume externo da hélice (6,2 cm x 3,4 cm, máx 1,8 cm)
-            (0.86, 0.0170, 0.0000),  # 2: borda arredondada da hélice dobrando para dentro
-            (0.54, 0.0180, 0.0046),  # 3: parede interna oval da concha (concavidade <= 5,5 mm)
+        # Relax immediate skull neighbors below and above the ear along the exact skull
+        # surface to eliminate sheared sliver quads behind the lobe and above the helix.
+        neighbor_targets = [
+            (rings['h_nose_under'][c_front], 0.0085, 1.7865, 0.85),
+            (rings['h_nose_under'][c_back],  0.0255, 1.7865, 0.85),
+            (rings['h_subnasal'][c_back],    0.0345, 1.7825, 0.50),
+            (rings['h_brow_lo'][c_front],    0.0115, 1.8450, 0.85),
+            (rings['h_brow_lo'][c_back],     0.0315, 1.8450, 0.85),
         ]
-        prev_loop = loop0
+        for v_nb, ny, nz, n_blend in neighbor_targets:
+            nx = sx * skull_lateral_x(ny, nz)
+            v_nb.co = Vector((nx, ny, nz))
+            skull_smooth_verts[v_nb] = (sx, n_blend)
+            moved_skull_verts.add(v_nb)
+
+        # Flush transition collar just inside loop0 (~0.4 mm off the skull) so all faces
+        # incident to loop0 stay coplanar with the cranium.
+        loop_collar = []
+        for k in range(12):
+            th = math.radians(ear_thetas_deg[k])
+            ey_full, ez_full = ear_oval_yz(th, r_scale=1.0)
+            ey = lerp(0.0185, ey_full, 0.78)
+            ez = lerp(1.8160, ez_full, 0.66)
+            ex = sx * (skull_lateral_x(ey, ez) + 0.0004)
+            vc = mb.add_vert(
+                Vector((ex, ey, ez)),
+                domain='neck_head', side=int(sx), axial=ez, area='cabeca'
+            )
+            loop_collar.append(vc)
+            skull_smooth_verts[vc] = (sx, 0.55)
+
+        def collar_uv_fn(i, j, n, flip, _pa=loop0, _pb=loop_collar):
+            pts = [
+                head_uv_for_co(_pa[i].co),
+                head_uv_for_co(_pa[j].co),
+                head_uv_for_co(_pb[j].co),
+                head_uv_for_co(_pb[i].co),
+            ]
+            return [pts[1], pts[0], pts[3], pts[2]] if flip else pts
+
+        mb.bridge_rings(loop0, loop_collar, 'cabeca', uv_fn=collar_uv_fn, closed=True, flip=(sx > 0))
+
+        # 4 oval pinna layers rising from loop_collar: smooth root -> rounded outer helix
+        # (~1.8 cm max at back, ~0.55 cm at front) -> rolled rim -> shallow oval concha.
+        ear_layers = [
+            # (r_scale_front, r_scale_back, dx_max, recess_max)
+            (0.84, 0.95, 0.0115, 0.0000),  # 0: smooth front tragus & rounded back root
+            (0.98, 1.02, 0.0180, 0.0000),  # 1: outer helix rim (6.2 cm x 3.4 cm, max 1.8 cm)
+            (0.84, 0.86, 0.0170, 0.0000),  # 2: rolled inner helix rim
+            (0.54, 0.54, 0.0180, 0.0046),  # 3: shallow oval concha wall (<= 5.5 mm depth)
+        ]
+        prev_loop = loop_collar
         layer3_dxs = []
-        for r_sc, dx_max, recess in ear_layers:
+        for r_sc_f, r_sc_b, dx_max, recess in ear_layers:
             cur_loop = []
             for k in range(12):
                 th = math.radians(ear_thetas_deg[k])
-                u = math.cos(th)  # -1 frente, +1 trás
-                v = math.sin(th)  # -1 lóbulo, +1 topo
+                u = math.cos(th)  # -1 front, +1 back
+                v = math.sin(th)  # -1 lobe, +1 helix top
+                r_sc = lerp(r_sc_f, r_sc_b, smoothstep(-1.0, 1.0, u))
                 ey, ez = ear_oval_yz(th, r_scale=r_sc)
                 base_x = skull_lateral_x(ey, ez)
-                # Saliência lateral maior atrás (~1,8 cm) que na frente (~0,55 cm) e menor no lóbulo.
+                # Greater lateral projection at back (~1.8 cm) than front (~0.55 cm) and lobe.
                 back_f = 0.32 + 0.68 * smoothstep(-1.0, 1.0, u)
                 lobe_f = 0.68 + 0.32 * smoothstep(-1.0, 0.35, v)
                 recess_loc = recess * (0.45 + 0.55 * back_f)
@@ -825,6 +899,14 @@ def build_body_mesh(joints):
             tri = (prev_loop[k], prev_loop[kn], concha_center) if sx < 0 else (prev_loop[kn], prev_loop[k], concha_center)
             uvs = [head_uv_for_co(v.co) for v in tri]
             mb.add_face(tri, 'cabeca', uvs=uvs)
+
+    # Refresh UVs on head faces incident to moved ear-junction/neighbor vertices so UV
+    # mapping stays continuous across the skull-to-ear boundary.
+    for v_mv in moved_skull_verts:
+        new_uv = head_uv_for_co(v_mv.co)
+        for f in v_mv.link_faces:
+            if mb.f_area.get(f) == 'cabeca' and f in mb.f_vert_uv:
+                mb.f_vert_uv[f][v_mv] = new_uv
 
     # Atualiza FACE_UV com as posições reais medidas diretamente nos vértices do rosto!
     v_eye_l = rings['h_eye_mid'][9].co
@@ -1488,6 +1570,10 @@ def build_body_mesh(joints):
 
     mb.bm.verts.index_update()
     vert_meta_by_idx = {v.index: mb.v_meta[v] for v in mb.bm.verts}
+    skull_normal_overrides = {
+        v.index: (skull_lateral_normal(sx, v.co.y, v.co.z), blend)
+        for v, (sx, blend) in skull_smooth_verts.items()
+    }
 
     # Valida que nenhuma face da camisa cruza a costura UV e que todas respeitam o atlas.
     for f in mb.bm.faces:
@@ -1506,6 +1592,15 @@ def build_body_mesh(joints):
 
     mesh.polygons.foreach_set('use_smooth', [True] * len(mesh.polygons))
     mesh.update()
+
+    # Align vertex normals on the ear skull opening (`loop0`), collar, and immediate
+    # neighbors to the smooth analytic cranium surface to eliminate residual crease lines.
+    if skull_normal_overrides and hasattr(mesh, 'normals_split_custom_set_from_vertices'):
+        custom_normals = [v.normal.copy() for v in mesh.vertices]
+        for v_idx, (target_n, blend) in skull_normal_overrides.items():
+            custom_normals[v_idx] = vlerp(custom_normals[v_idx], target_n, blend).normalized()
+        mesh.normals_split_custom_set_from_vertices(custom_normals)
+        mesh.update()
 
     return mesh, vert_meta_by_idx
 
