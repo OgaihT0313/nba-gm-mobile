@@ -17,7 +17,11 @@ import { confidenceZone } from './services/ownerService';
 import { teamGamesPlayed, seasonGamesOf } from './services/scheduleService';
 import { simulateOneDay, SimEffect, PinnedGameResult } from './services/seasonRunner';
 import { loadGame, saveGame, deleteSave, listSaves, summaryOf, GM_SLOTS, type GmSlot } from './services/saveService';
-import { loadActiveSlot, saveActiveSlot, saveThemeMode } from './services/prefsService';
+import {
+  loadActiveSlot, saveActiveSlot, saveThemeMode,
+  loadOrientationMode, saveOrientationMode, type OrientationMode,
+} from './services/prefsService';
+import { applyOrientationMode } from './services/orientationService';
 import { bannerYears } from './services/historyService';
 import { canPromiseMinutes, promiseSeason, PROMISE_MPG } from './services/developmentService';
 import { tradeDeadlineGame } from './services/tradeService';
@@ -131,6 +135,19 @@ export default function App() {
     applyThemeMode(mode);
     saveThemeMode(mode);
     setThemeMode(mode);
+  };
+  // Screen orientation lock (native only; web ignores applyOrientationMode).
+  // Kept out of ThemeProvider's key so switching never remounts screens.
+  const [orientationMode, setOrientationMode] = useState<OrientationMode>(() => loadOrientationMode());
+  const initialOrientationRef = useRef(orientationMode);
+  useEffect(() => {
+    if (initialOrientationRef.current !== 'auto') void applyOrientationMode(initialOrientationRef.current);
+  }, []);
+  const changeOrientationMode = (mode: OrientationMode) => {
+    if (mode === orientationMode) return;
+    saveOrientationMode(mode);
+    setOrientationMode(mode);
+    void applyOrientationMode(mode);
   };
   const [isSimulating, setIsSimulating] = useState(false);
   const [targetGames, setTargetGames] = useState(0);
@@ -792,6 +809,8 @@ export default function App() {
           onDelete={removeSlot}
           themeMode={themeMode}
           onThemeMode={changeThemeMode}
+          orientationMode={orientationMode}
+          onOrientationMode={changeOrientationMode}
           onCareer={() => setView('career')}
         />
       );

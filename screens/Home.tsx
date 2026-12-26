@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { View, Text, ScrollView, Pressable } from 'react-native';
+import { View, Text, ScrollView, Pressable, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SALARY_CAP } from '../constants';
 import type { GmSlot, SaveSummary } from '../services/saveService';
+import type { OrientationMode } from '../services/prefsService';
 import { COLORS, FONT, LAYOUT, SPACE, TYPE, type ThemeMode } from '../src/theme/tokens';
 import { CtaButton, BodyText, Dock } from '../components/ui/kit';
 import BrandLogo from '../components/BrandLogo';
@@ -23,11 +24,13 @@ interface HomeProps {
   onDelete: (slot: GmSlot) => void;
   themeMode: ThemeMode;
   onThemeMode: (mode: ThemeMode) => void;
+  orientationMode: OrientationMode;
+  onOrientationMode: (mode: OrientationMode) => void;
   /** Opens Minha Carreira, the other mode (its own save). */
   onCareer?: () => void;
 }
 
-const Home: React.FC<HomeProps> = ({ slots, activeSlot, onOpen, onNew, onDelete, themeMode, onThemeMode, onCareer }) => {
+const Home: React.FC<HomeProps> = ({ slots, activeSlot, onOpen, onNew, onDelete, themeMode, onThemeMode, orientationMode, onOrientationMode, onCareer }) => {
   const insets = useSafeAreaInsets();
   const desktop = useDesktop();
   // Deleting takes a second tap on the same card.
@@ -141,7 +144,14 @@ const Home: React.FC<HomeProps> = ({ slots, activeSlot, onOpen, onNew, onDelete,
       <Row label="Teto salarial" value={`$${(SALARY_CAP / 1_000_000).toFixed(1)}M`} />
       <Row label="Franquias" value="30" last />
       <Text style={{ fontFamily: FONT.cond700, fontSize: 11, letterSpacing: 1.5, color: COLORS.dim, paddingTop: 18, paddingBottom: 8 }}>APARÊNCIA</Text>
-      <ModeSwitch mode={themeMode} onChange={onThemeMode} />
+      <SegmentedSwitch value={themeMode} options={THEME_OPTIONS} onChange={onThemeMode} />
+      {Platform.OS !== 'web' ? (
+        <>
+          <Text style={{ fontFamily: FONT.cond700, fontSize: 11, letterSpacing: 1.5, color: COLORS.dim, paddingTop: 18, paddingBottom: 8 }}>TELA</Text>
+          <SegmentedSwitch value={orientationMode} options={ORIENTATION_OPTIONS} onChange={onOrientationMode} />
+          <BodyText size={12} color={COLORS.muted} style={{ marginTop: 6 }}>Automático segue a rotação do Android.</BodyText>
+        </>
+      ) : null}
     </View>
   );
 
@@ -190,27 +200,54 @@ const Home: React.FC<HomeProps> = ({ slots, activeSlot, onOpen, onNew, onDelete,
   );
 };
 
-/** Escuro | Claro, a two-way segmented control. */
-const ModeSwitch: React.FC<{ mode: ThemeMode; onChange: (mode: ThemeMode) => void }> = ({ mode, onChange }) => (
-  <View className="flex-row" style={{ backgroundColor: COLORS.surface2, borderRadius: 12, padding: 4, gap: 4 }}>
-    {([['dark', 'Escuro'], ['light', 'Claro']] as const).map(([id, label]) => {
-      const active = mode === id;
-      return (
-        <Pressable
-          key={id}
-          accessibilityRole="button"
-          accessibilityLabel={`Modo ${label.toLowerCase()}`}
-          aria-selected={active}
-          onPress={() => onChange(id)}
-          className="active:opacity-75"
-          style={{ flex: 1, height: 40, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: active ? COLORS.ctaFill : 'transparent' }}
-        >
-          <Text style={{ fontFamily: FONT.cond800, fontSize: 14, letterSpacing: 1, textTransform: 'uppercase', color: active ? COLORS.ctaInk : COLORS.muted }}>{label}</Text>
-        </Pressable>
-      );
-    })}
-  </View>
-);
+interface SegmentOption<T extends string> {
+  id: T;
+  label: string;
+  accessibilityLabel: string;
+}
+
+const THEME_OPTIONS: readonly SegmentOption<ThemeMode>[] = [
+  { id: 'dark', label: 'Escuro', accessibilityLabel: 'Modo escuro' },
+  { id: 'light', label: 'Claro', accessibilityLabel: 'Modo claro' },
+];
+
+const ORIENTATION_OPTIONS: readonly SegmentOption<OrientationMode>[] = [
+  { id: 'auto', label: 'Automático', accessibilityLabel: 'Tela automática' },
+  { id: 'portrait', label: 'Retrato', accessibilityLabel: 'Tela em retrato' },
+  { id: 'landscape', label: 'Paisagem', accessibilityLabel: 'Tela em paisagem' },
+];
+
+/** Shared segmented control used by APARÊNCIA and TELA. */
+function SegmentedSwitch<T extends string>({
+  value,
+  options,
+  onChange,
+}: {
+  value: T;
+  options: readonly SegmentOption<T>[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <View className="flex-row" style={{ backgroundColor: COLORS.surface2, borderRadius: 12, padding: 4, gap: 4 }}>
+      {options.map(({ id, label, accessibilityLabel }) => {
+        const active = value === id;
+        return (
+          <Pressable
+            key={id}
+            accessibilityRole="button"
+            accessibilityLabel={accessibilityLabel}
+            aria-selected={active}
+            onPress={() => onChange(id)}
+            className="active:opacity-75"
+            style={{ flex: 1, height: 40, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: active ? COLORS.ctaFill : 'transparent' }}
+          >
+            <Text style={{ fontFamily: FONT.cond800, fontSize: 14, letterSpacing: 1, textTransform: 'uppercase', color: active ? COLORS.ctaInk : COLORS.muted }}>{label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
 
 const Row: React.FC<{ label: string; value: string; last?: boolean }> = ({ label, value, last }) => (
   <View className="flex-row justify-between" style={{ paddingVertical: 9, borderBottomWidth: last ? 0 : 1, borderBottomColor: COLORS.lineSoft }}>
