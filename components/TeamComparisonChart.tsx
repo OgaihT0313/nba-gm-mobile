@@ -2,6 +2,8 @@ import React from 'react';
 import { View, Text } from 'react-native';
 import { Team, Player } from '../types';
 import { getTeamAccent, getPlayerPositions } from '../constants';
+import { COLORS, FONT, visibleTeamColor } from '../src/theme/tokens';
+import { useLandscape } from './ui/useLandscape';
 
 // RN port. This was already CSS bars on the web (rewritten from a Chart.js
 // radar that rendered broken when no rival was picked), so it ports to plain
@@ -57,6 +59,77 @@ const calculateTeamRatings = (team: Team, players: { [key: string]: Player }): T
 };
 
 const TeamComparisonChart: React.FC<TeamComparisonChartProps> = ({ team1, team2, players }) => {
+  const landscape = useLandscape();
+
+  if (landscape) {
+    if (!team1 || !team2) {
+      return (
+        <View style={{ width: '100%', backgroundColor: COLORS.panel, padding: 12, borderRadius: 14, borderWidth: 1, borderColor: COLORS.line }}>
+          <View style={{ minHeight: 68, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderStyle: 'dashed', borderColor: COLORS.lineStrong, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10 }}>
+            <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, color: COLORS.dim, textTransform: 'uppercase', textAlign: 'center' }}>
+              Selecione um rival para comparar os elencos
+            </Text>
+          </View>
+        </View>
+      );
+    }
+
+    const accent1 = getTeamAccent(team1.id);
+    const accent2 = getTeamAccent(team2.id);
+    const color1 = visibleTeamColor(accent1.primary, accent1.secondary);
+    const color2 = visibleTeamColor(accent2.primary, accent2.secondary);
+    const r1 = calculateTeamRatings(team1, players);
+    const r2 = calculateTeamRatings(team2, players);
+
+    return (
+      <View style={{ width: '100%', backgroundColor: COLORS.panel, padding: 12, borderRadius: 14, borderWidth: 1, borderColor: COLORS.line, gap: 10 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: color1, flexShrink: 0 }} />
+            <Text numberOfLines={1} style={{ flex: 1, fontFamily: FONT.cond700, fontSize: 13, color: COLORS.text }}>
+              {team1.name}
+            </Text>
+          </View>
+          <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
+            <Text numberOfLines={1} style={{ flexShrink: 1, fontFamily: FONT.cond700, fontSize: 13, color: COLORS.text, textAlign: 'right' }}>
+              {team2.name}
+            </Text>
+            <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: color2, flexShrink: 0 }} />
+          </View>
+        </View>
+
+        <View style={{ gap: 8 }}>
+          {CATEGORIES.map((cat) => {
+            const v1 = r1[cat.key];
+            const v2 = r2[cat.key];
+            return (
+              <View key={cat.key} style={{ gap: 3 }}>
+                <Text style={{ textAlign: 'center', fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1, color: COLORS.dim, textTransform: 'uppercase' }}>
+                  {cat.label}
+                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={{ width: 24, fontFamily: FONT.cond800, fontSize: 14, color: color1, fontVariant: ['tabular-nums'] }}>
+                    {Math.round(v1)}
+                  </Text>
+                  <View style={{ flex: 1, height: 7, borderRadius: 4, backgroundColor: COLORS.line, flexDirection: 'row', justifyContent: 'flex-end', overflow: 'hidden' }}>
+                    <View style={{ height: '100%', borderRadius: 4, width: `${scaleToPct(v1)}%`, backgroundColor: color1 }} />
+                  </View>
+                  <View style={{ width: 1, height: 16, backgroundColor: COLORS.lineStrong }} />
+                  <View style={{ flex: 1, height: 7, borderRadius: 4, backgroundColor: COLORS.line, flexDirection: 'row', justifyContent: 'flex-start', overflow: 'hidden' }}>
+                    <View style={{ height: '100%', borderRadius: 4, width: `${scaleToPct(v2)}%`, backgroundColor: color2 }} />
+                  </View>
+                  <Text style={{ width: 24, textAlign: 'right', fontFamily: FONT.cond800, fontSize: 14, color: color2, fontVariant: ['tabular-nums'] }}>
+                    {Math.round(v2)}
+                  </Text>
+                </View>
+              </View>
+            );
+          })}
+        </View>
+      </View>
+    );
+  }
+
   if (!team1 || !team2) {
     return (
       <View className="w-full bg-panel p-4 rounded-2xl border border-line">

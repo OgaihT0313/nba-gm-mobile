@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { View, Text, Pressable, FlatList, TextInput, ScrollView } from 'react-native';
+import { View, Text, Pressable, FlatList, TextInput, ScrollView, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Player, Team } from '../types';
@@ -7,6 +7,8 @@ import { getPlayerPositions, formatPositions, tricodeOf } from '../constants';
 import { COLORS, FONT, LAYOUT, SPACE, TYPE, ovrColor } from '../src/theme/tokens';
 import { TabHeader, BodyText, Name, PlayerFace } from '../components/ui/kit';
 import { useInHub } from '../components/ui/HubTabs';
+import { useLandscape } from '../components/ui/useLandscape';
+import { LandscapeColumns, LandscapeCol } from '../components/ui/landscape';
 import PlayerDetailModal from '../components/PlayerDetailModal';
 import ScoutAdvisor from '../components/ScoutAdvisor';
 import { useDesktop } from '../components/desktop/useDesktop';
@@ -59,6 +61,8 @@ const Scout: React.FC<ScoutProps> = ({ players, teams, userTeamId, autoFocusSear
   const inHub = useInHub();
   const topInset = inHub ? 0 : insets.top;
   const desktop = useDesktop();
+  const landscape = useLandscape();
+  const { width: windowWidth } = useWindowDimensions();
   const [query, setQuery] = useState('');
   const [posFilter, setPosFilter] = useState('TODOS');
   // "Observados": only the watch list (which may hold a retired name too).
@@ -187,6 +191,207 @@ const Scout: React.FC<ScoutProps> = ({ players, teams, userTeamId, autoFocusSear
     );
   }
 
+  // Phone landscape: scrollable left rail with pinned top search, wrapping
+  // filters and advisor; virtualized aligned table on the right.
+  if (landscape) {
+    const narrow = windowWidth < 760;
+    const leftWidth = narrow ? 210 : 250;
+    const colPos = 48;
+    const colAge = 34;
+    const colTeam = narrow ? 40 : 48;
+    const colSalary = 58;
+    const colOvr = narrow ? 28 : 34;
+    const rowGap = narrow ? 6 : 8;
+    const rowPadX = narrow ? 8 : 12;
+
+    return (
+      <View style={{ flex: 1, minHeight: 0, minWidth: 0, backgroundColor: COLORS.bg }}>
+        <LandscapeColumns>
+          <LandscapeCol width={leftWidth} gap={8}>
+            {/* Pinned at the top of the column so the soft keyboard never covers it. */}
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                height: 46,
+                borderRadius: 12,
+                backgroundColor: COLORS.surface,
+                paddingLeft: 12,
+                paddingRight: query.length > 0 ? 2 : 12,
+                gap: 4,
+                flexShrink: 0,
+              }}
+            >
+              <TextInput
+                value={query}
+                onChangeText={setQuery}
+                placeholder="Buscar jogador…"
+                placeholderTextColor={COLORS.faint}
+                autoCorrect={false}
+                autoCapitalize="none"
+                autoFocus={autoFocusSearch}
+                style={{ flex: 1, minWidth: 0, fontFamily: FONT.body500, fontSize: 14, color: COLORS.text, paddingVertical: 8 }}
+              />
+              {query.length > 0 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Limpar busca"
+                  onPress={() => setQuery('')}
+                  className="active:opacity-70"
+                  style={{ width: LAYOUT.touch, height: LAYOUT.touch, alignItems: 'center', justifyContent: 'center' }}
+                >
+                  <Text style={{ color: COLORS.dim, fontSize: 20, lineHeight: 22 }}>×</Text>
+                </Pressable>
+              ) : null}
+            </View>
+
+            <ScrollView
+              style={{ flex: 1, minHeight: 0 }}
+              contentContainerStyle={{ gap: 10, paddingBottom: 8 }}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              <View style={{ backgroundColor: COLORS.surface, borderRadius: 14, padding: 10, gap: 6 }}>
+                <LandscapeFilterGroup label="Lista" items={LIST_FILTERS} value={listFilter} onChange={setListFilter} />
+                <LandscapeFilterGroup label="Posição" items={POSITION_FILTERS} value={posFilter} onChange={setPosFilter} />
+                <LandscapeFilterGroup label="Idade" items={AGE_FILTERS} value={ageFilter} onChange={setAgeFilter} />
+                <LandscapeFilterGroup label="Overall" items={OVR_FILTERS} value={ovrFilter} onChange={setOvrFilter} />
+              </View>
+              {userTeam ? <ScoutAdvisor userTeam={userTeam} teams={teams} players={players} onSelectPlayer={setSelected} /> : null}
+            </ScrollView>
+          </LandscapeCol>
+
+          <LandscapeCol flex={1} gap={0}>
+            <View style={{ flex: 1, minHeight: 0, backgroundColor: COLORS.surface, borderRadius: 14, overflow: 'hidden' }}>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  paddingHorizontal: rowPadX,
+                  paddingTop: 8,
+                  paddingBottom: 4,
+                }}
+              >
+                <Text numberOfLines={1} style={[TYPE.label, { color: COLORS.textSoft }]}>
+                  {results.length} {results.length === 1 ? 'jogador' : 'jogadores'}
+                </Text>
+                <Text numberOfLines={1} style={[TYPE.label, { color: COLORS.muted }]}>
+                  Olho na liga · {activeCount}
+                </Text>
+              </View>
+
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  height: 28,
+                  paddingHorizontal: rowPadX,
+                  gap: rowGap,
+                  borderBottomWidth: 1,
+                  borderBottomColor: COLORS.line,
+                }}
+              >
+                <Text numberOfLines={1} style={[TYPE.label, { flex: 1, minWidth: 0, color: COLORS.muted }]}>Jogador</Text>
+                {!narrow ? (
+                  <>
+                    <Text numberOfLines={1} accessibilityLabel="Posição" style={[TYPE.label, { width: colPos, color: COLORS.muted }]}>Pos</Text>
+                    <Text numberOfLines={1} accessibilityLabel="Idade" style={[TYPE.label, { width: colAge, textAlign: 'right', color: COLORS.muted }]}>Idade</Text>
+                  </>
+                ) : null}
+                <Text numberOfLines={1} style={[TYPE.label, { width: colTeam, textAlign: 'center', color: COLORS.muted }]}>Time</Text>
+                {!narrow ? (
+                  <Text numberOfLines={1} accessibilityLabel="Salário" style={[TYPE.label, { width: colSalary, textAlign: 'right', color: COLORS.muted }]}>Salário</Text>
+                ) : null}
+                <Text numberOfLines={1} style={[TYPE.label, { width: colOvr, textAlign: 'right', color: COLORS.muted }]}>OVR</Text>
+              </View>
+
+              <FlatList
+                data={results}
+                keyExtractor={(item) => item.id}
+                style={{ flex: 1 }}
+                contentContainerStyle={{ paddingBottom: 8 }}
+                initialNumToRender={16}
+                windowSize={8}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+                renderItem={({ item }) => {
+                  const primaryPos = getPlayerPositions(item)[0] ?? item.pos;
+                  return (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${item.name}, ${formatPositions(item)}, ${item.age} anos, ${item.team ? tricodeOf(item.team.id) : item.retired ? 'aposentado' : 'livre'}, ${money(item.salary)}, geral ${item.ovr}`}
+                      onPress={() => setSelected(item)}
+                      className="active:opacity-75"
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        minHeight: 48,
+                        paddingHorizontal: rowPadX,
+                        paddingVertical: narrow ? 4 : 0,
+                        gap: rowGap,
+                        borderBottomWidth: 1,
+                        borderBottomColor: COLORS.lineSoft,
+                      }}
+                    >
+                      <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: narrow ? 6 : 8 }}>
+                        <PlayerFace player={item} teamId={item.team?.id} size={narrow ? 28 : 30} />
+                        {narrow ? (
+                          <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                            <Name size={14.5}>{item.name}</Name>
+                            <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 12, color: COLORS.muted, fontVariant: ['tabular-nums'] }}>
+                              {primaryPos} · {item.age}a
+                            </Text>
+                          </View>
+                        ) : (
+                          <Name size={15} style={{ flex: 1 }}>{item.name}</Name>
+                        )}
+                      </View>
+                      {!narrow ? (
+                        <>
+                          <Text numberOfLines={1} style={{ width: colPos, fontFamily: FONT.body500, fontSize: 12, color: COLORS.muted }}>
+                            {formatPositions(item)}
+                          </Text>
+                          <Text numberOfLines={1} style={{ width: colAge, textAlign: 'right', fontFamily: FONT.body500, fontSize: 12.5, color: COLORS.muted, fontVariant: ['tabular-nums'] }}>
+                            {item.age}
+                          </Text>
+                        </>
+                      ) : null}
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          width: colTeam,
+                          textAlign: 'center',
+                          fontFamily: FONT.cond700,
+                          fontSize: 12.5,
+                          color: item.team ? COLORS.textSoft : item.retired ? COLORS.dim : COLORS.good,
+                        }}
+                      >
+                        {item.team ? tricodeOf(item.team.id) : item.retired ? 'APOS.' : 'LIVRE'}
+                      </Text>
+                      {!narrow ? (
+                        <Text numberOfLines={1} style={{ width: colSalary, textAlign: 'right', fontFamily: FONT.body500, fontSize: 12.5, color: COLORS.muted, fontVariant: ['tabular-nums'] }}>
+                          {money(item.salary)}
+                        </Text>
+                      ) : null}
+                      <Text numberOfLines={1} style={{ width: colOvr, textAlign: 'right', fontFamily: FONT.cond800, fontSize: narrow ? 18 : 20, color: ovrColor(item.ovr), fontVariant: ['tabular-nums'] }}>
+                        {item.ovr}
+                      </Text>
+                    </Pressable>
+                  );
+                }}
+                ListEmptyComponent={<BodyText color={COLORS.dim} style={{ padding: 14 }}>Nenhum jogador encontrado.</BodyText>}
+              />
+            </View>
+          </LandscapeCol>
+        </LandscapeColumns>
+
+        {selected ? <PlayerDetailModal player={selected} teamId={teamByPlayerId.get(selected.id)?.id} onClose={() => setSelected(null)} /> : null}
+      </View>
+    );
+  }
+
   const header = (
     <View style={{ paddingTop: topInset }}>
       <TabHeader eyebrow={`Olho na liga · ${activeCount} jogadores`} title="Busque qualquer jogador" />
@@ -299,6 +504,48 @@ const FilterLine: React.FC<{
         );
       })}
     </ScrollView>
+  </View>
+);
+
+/** Wrapping filter group for the narrow landscape sidebar (>= 44dp touch targets). */
+const LandscapeFilterGroup: React.FC<{
+  label: string;
+  items: { id: string; label: string }[];
+  value: string;
+  onChange: (id: string) => void;
+}> = ({ label, items, value, onChange }) => (
+  <View style={{ gap: 2 }}>
+    <Text style={[TYPE.label, { color: COLORS.muted }]}>{label}</Text>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 5, rowGap: 0 }}>
+      {items.map((it) => {
+        const on = it.id === value;
+        return (
+          <Pressable
+            key={it.id}
+            accessibilityRole="tab"
+            accessibilityLabel={`${label}: ${it.label}`}
+            aria-selected={on}
+            onPress={() => onChange(it.id)}
+            className="active:opacity-75"
+            style={{ minHeight: LAYOUT.touch, justifyContent: 'center' }}
+          >
+            <View
+              style={{
+                height: 34,
+                paddingHorizontal: 9,
+                borderRadius: 9,
+                justifyContent: 'center',
+                backgroundColor: on ? COLORS.ctaFill : COLORS.surface2,
+              }}
+            >
+              <Text style={{ fontFamily: FONT.cond800, fontSize: 12.5, color: on ? COLORS.ctaInk : COLORS.muted, textTransform: 'uppercase' }}>
+                {it.label}
+              </Text>
+            </View>
+          </Pressable>
+        );
+      })}
+    </View>
   </View>
 );
 

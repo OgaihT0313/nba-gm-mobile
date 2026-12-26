@@ -1,14 +1,16 @@
 import React, { useState } from 'react';
-import { View, Text, ScrollView, Pressable, Platform } from 'react-native';
+import { View, Text, ScrollView, Pressable, Platform, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SALARY_CAP } from '../constants';
 import type { GmSlot, SaveSummary } from '../services/saveService';
 import type { OrientationMode } from '../services/prefsService';
 import { COLORS, FONT, LAYOUT, SPACE, TYPE, type ThemeMode } from '../src/theme/tokens';
-import { CtaButton, BodyText, Dock } from '../components/ui/kit';
+import { CtaButton, BodyText, Dock, Panel } from '../components/ui/kit';
 import BrandLogo from '../components/BrandLogo';
 import { useDesktop } from '../components/desktop/useDesktop';
+import { useLandscape } from '../components/ui/useLandscape';
+import { LandscapeFrame, LandscapeColumns, LandscapeCol, LandscapeScrollCol } from '../components/ui/landscape';
 
 // Design 2a ("Transmissão"). No team color yet — black and white, with the two
 // conference strokes as the only color. The three GM save slots get a card
@@ -33,6 +35,8 @@ interface HomeProps {
 const Home: React.FC<HomeProps> = ({ slots, activeSlot, onOpen, onNew, onDelete, themeMode, onThemeMode, orientationMode, onOrientationMode, onCareer }) => {
   const insets = useSafeAreaInsets();
   const desktop = useDesktop();
+  const landscape = useLandscape();
+  const { width: windowWidth } = useWindowDimensions();
   // Deleting takes a second tap on the same card.
   const [confirming, setConfirming] = useState<GmSlot | null>(null);
   const active = slots[activeSlot - 1];
@@ -177,6 +181,221 @@ const Home: React.FC<HomeProps> = ({ slots, activeSlot, onOpen, onNew, onDelete,
     );
   }
 
+  // Phone landscape: compact brand, tagline, settings, and pinned primary CTA
+  // on the left; scrollable saves (or new-career highlight), Minha Carreira,
+  // and league info on the right. App.tsx owns left/right/bottom safe insets.
+  if (landscape) {
+    const narrow = windowWidth < 760;
+    const orientationOptions: readonly SegmentOption<OrientationMode>[] = narrow
+      ? [
+          { id: 'auto', label: 'Auto', accessibilityLabel: 'Tela automática' },
+          { id: 'portrait', label: 'Retrato', accessibilityLabel: 'Tela em retrato' },
+          { id: 'landscape', label: 'Paisag.', accessibilityLabel: 'Tela em paisagem' },
+        ]
+      : ORIENTATION_OPTIONS;
+
+    const landscapeSlots = anySave ? (
+      <View style={{ gap: 8 }}>
+        <Text style={[TYPE.label, { color: COLORS.muted }]}>Carreiras salvas</Text>
+        {([1, 2, 3] as GmSlot[]).map((n) => {
+          const s = slots[n - 1];
+          if (!s) return null;
+          const isActive = n === activeSlot;
+          const sure = confirming === n;
+          const line = s.rank
+            ? `${s.wins}–${s.losses} · ${s.rank}º no ${s.conference === 'East' ? 'Leste' : 'Oeste'}`
+            : `${s.wins}–${s.losses} · ${narrow ? 'temp.' : 'temporada'} ${s.seasonNumber}`;
+          return (
+            <View
+              key={n}
+              style={{
+                backgroundColor: COLORS.surface,
+                borderRadius: 14,
+                borderWidth: 1,
+                borderColor: isActive ? COLORS.lineStrong : 'transparent',
+                paddingRight: 10,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Abrir a carreira do ${s.nickname}, espaço ${n}`}
+                onPress={() => { setConfirming(null); onOpen(n); }}
+                className="active:opacity-80"
+                style={{ flex: 1, minWidth: 0, minHeight: LAYOUT.touch, paddingVertical: 10, paddingLeft: 12, paddingRight: 4, flexDirection: 'row', alignItems: 'center', gap: 10 }}
+              >
+                <View style={{ width: 42, height: 42, borderRadius: 9, backgroundColor: COLORS.lineStrong, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 15, color: COLORS.text, letterSpacing: 0.4 }}>{s.tricode}</Text>
+                </View>
+                <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                  <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1, color: COLORS.muted }}>
+                    ESPAÇO {n} · {s.yearLabel} · DIA {s.gamesPlayed}{s.fired ? ' · DEMITIDO' : ''}
+                  </Text>
+                  <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 19, lineHeight: 21, color: COLORS.text, textTransform: 'uppercase' }}>
+                    {s.nickname}
+                  </Text>
+                  <BodyText size={12.5} numberOfLines={2}>
+                    {line} · {s.titles} {s.titles === 1 ? 'título' : 'títulos'} · dono {s.confidence}%
+                  </BodyText>
+                </View>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={sure ? `Confirmar: apagar o espaço ${n}` : `Apagar o espaço ${n}`}
+                onPress={() => {
+                  if (sure) { setConfirming(null); onDelete(n); } else setConfirming(n);
+                }}
+                className="active:opacity-75"
+                style={{
+                  minHeight: LAYOUT.touch,
+                  paddingHorizontal: 12,
+                  borderRadius: 10,
+                  justifyContent: 'center',
+                  borderWidth: 1,
+                  borderColor: sure ? COLORS.bad : COLORS.line,
+                  backgroundColor: sure ? COLORS.bad : 'transparent',
+                }}
+              >
+                <Text style={[TYPE.label, { color: sure ? '#ffffff' : COLORS.muted }]}>{sure ? 'Apagar?' : 'Apagar'}</Text>
+              </Pressable>
+            </View>
+          );
+        })}
+        {firstEmpty ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Nova carreira no espaço ${firstEmpty}`}
+            onPress={() => onNew(firstEmpty)}
+            className="active:opacity-80"
+            style={{
+              minHeight: 48,
+              borderRadius: 14,
+              borderWidth: 1,
+              borderStyle: 'dashed',
+              borderColor: COLORS.lineStrong,
+              paddingHorizontal: 14,
+              flexDirection: 'row',
+              alignItems: 'center',
+            }}
+          >
+            <Text numberOfLines={1} style={[TYPE.headline, { flex: 1, minWidth: 0, color: COLORS.text, textTransform: 'uppercase' }]}>+ Nova carreira</Text>
+            <Text style={[TYPE.label, { color: COLORS.dim }]}>Espaço {firstEmpty}</Text>
+          </Pressable>
+        ) : (
+          <BodyText size={12.5} color={COLORS.dim}>Os 3 espaços estão ocupados: apague um para começar outra carreira.</BodyText>
+        )}
+      </View>
+    ) : firstEmpty ? (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Começar nova carreira"
+        onPress={() => onNew(firstEmpty)}
+        className="active:opacity-85"
+        style={{ backgroundColor: COLORS.surface, borderRadius: 16, borderWidth: 1, borderColor: COLORS.lineStrong, padding: 16, gap: 6, overflow: 'hidden' }}
+      >
+        <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 3, backgroundColor: COLORS.ctaFill }} />
+        <Text style={[TYPE.label, { color: COLORS.muted }]}>Comece sua franquia</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+            <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 24, lineHeight: 26, color: COLORS.text, textTransform: 'uppercase' }}>
+              Nova carreira
+            </Text>
+            <BodyText size={13}>
+              Escolha a era — da liga atual aos anos 80 — e assuma o comando de uma franquia.
+            </BodyText>
+          </View>
+          <Text style={{ fontFamily: FONT.cond800, fontSize: 26, color: COLORS.textSoft }}>›</Text>
+        </View>
+      </Pressable>
+    ) : null;
+
+    const landscapeAction = active ? (
+      <CtaButton
+        label="Continuar"
+        sub={active.nickname}
+        onPress={() => onOpen(activeSlot)}
+        size={narrow ? 16 : 18}
+        style={{ minHeight: LAYOUT.touch, height: 48, borderRadius: 12 }}
+      />
+    ) : !anySave && firstEmpty ? (
+      <CtaButton
+        label="Nova carreira"
+        onPress={() => onNew(firstEmpty)}
+        size={narrow ? 16 : 18}
+        style={{ minHeight: LAYOUT.touch, height: 48, borderRadius: 12 }}
+      />
+    ) : null;
+
+    return (
+      <LandscapeFrame>
+        <LandscapeColumns
+          gap={12}
+          style={{ paddingTop: Math.max(12, insets.top), paddingBottom: 14 }}
+        >
+          <LandscapeCol width={narrow ? 252 : 296} gap={10}>
+            <ScrollView
+              style={{ flex: 1, minHeight: 0 }}
+              contentContainerStyle={{ gap: 12, paddingBottom: 4 }}
+              showsVerticalScrollIndicator={false}
+            >
+              <View style={{ gap: 6 }}>
+                <BrandLogo size={46} />
+                <BodyText size={13}>Monte a franquia. Aguente o dono. Ganhe o anel.</BodyText>
+              </View>
+
+              <View style={{ gap: 6 }}>
+                <Text style={[TYPE.label, { color: COLORS.dim }]}>Aparência</Text>
+                <SegmentedSwitch value={themeMode} options={THEME_OPTIONS} onChange={onThemeMode} landscape />
+              </View>
+
+              {Platform.OS !== 'web' ? (
+                <View style={{ gap: 6 }}>
+                  <Text style={[TYPE.label, { color: COLORS.dim }]}>Tela</Text>
+                  <SegmentedSwitch value={orientationMode} options={orientationOptions} onChange={onOrientationMode} landscape />
+                  <BodyText size={12} color={COLORS.muted}>Automático segue a rotação do Android.</BodyText>
+                </View>
+              ) : null}
+            </ScrollView>
+
+            {landscapeAction ? <View style={{ flexShrink: 0 }}>{landscapeAction}</View> : null}
+          </LandscapeCol>
+
+          <LandscapeScrollCol flex={1} gap={10} contentStyle={{ paddingBottom: 12 }}>
+            {landscapeSlots}
+
+            {onCareer ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Minha carreira"
+                onPress={onCareer}
+                className="active:opacity-80"
+                style={{ backgroundColor: COLORS.surface, borderRadius: 14, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: LAYOUT.touch }}
+              >
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Text style={[TYPE.label, { color: COLORS.muted }]}>Outro modo</Text>
+                  <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 21, lineHeight: 23, color: COLORS.text, textTransform: 'uppercase' }}>
+                    Minha carreira
+                  </Text>
+                  <BodyText size={12.5} numberOfLines={2}>Crie um jogador, vá para o draft e conquiste o seu espaço na liga.</BodyText>
+                </View>
+                <Text style={{ fontFamily: FONT.cond800, fontSize: 24, color: COLORS.textSoft }}>›</Text>
+              </Pressable>
+            ) : null}
+
+            <Panel padding={14} radius={14}>
+              <Text style={[TYPE.label, { color: COLORS.dim, paddingBottom: 4 }]}>Dados da liga</Text>
+              <Row label="Elencos e ratings" value="2026-27 reais" />
+              <Row label="Teto salarial" value={`$${(SALARY_CAP / 1_000_000).toFixed(1)}M`} />
+              <Row label="Franquias" value="30" last />
+            </Panel>
+          </LandscapeScrollCol>
+        </LandscapeColumns>
+      </LandscapeFrame>
+    );
+  }
+
   return (
     <View className="flex-1" style={{ backgroundColor: COLORS.bg }}>
       <ScrollView
@@ -222,10 +441,12 @@ function SegmentedSwitch<T extends string>({
   value,
   options,
   onChange,
+  landscape = false,
 }: {
   value: T;
   options: readonly SegmentOption<T>[];
   onChange: (value: T) => void;
+  landscape?: boolean;
 }) {
   return (
     <View className="flex-row" style={{ backgroundColor: COLORS.surface2, borderRadius: 12, padding: 4, gap: 4 }}>
@@ -239,9 +460,9 @@ function SegmentedSwitch<T extends string>({
             aria-selected={active}
             onPress={() => onChange(id)}
             className="active:opacity-75"
-            style={{ flex: 1, height: 40, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: active ? COLORS.ctaFill : 'transparent' }}
+            style={{ flex: 1, minWidth: 0, height: landscape ? LAYOUT.touch : 40, paddingHorizontal: landscape ? 4 : 0, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: active ? COLORS.ctaFill : 'transparent' }}
           >
-            <Text style={{ fontFamily: FONT.cond800, fontSize: 14, letterSpacing: 1, textTransform: 'uppercase', color: active ? COLORS.ctaInk : COLORS.muted }}>{label}</Text>
+            <Text numberOfLines={1} adjustsFontSizeToFit={landscape} minimumFontScale={0.8} style={{ fontFamily: FONT.cond800, fontSize: landscape ? 13 : 14, letterSpacing: landscape ? 0.6 : 1, textTransform: 'uppercase', color: active ? COLORS.ctaInk : COLORS.muted }}>{label}</Text>
           </Pressable>
         );
       })}

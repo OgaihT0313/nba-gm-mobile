@@ -9,12 +9,14 @@ import * as Sharing from 'expo-sharing';
 import type { SeasonState, SeasonRecord } from '../types';
 import { getTeamAccent, tricodeOf } from '../constants';
 import { RESULT_LABEL } from '../services/historyService';
-import { COLORS, FONT } from '../src/theme/tokens';
+import { COLORS, FONT, LAYOUT } from '../src/theme/tokens';
 import { Panel, GhostButton, SectionLabel } from './ui/kit';
+import { useLandscape } from './ui/useLandscape';
 
 const yy = (y: number) => String(y + 1).slice(-2);
 
-const SeasonSummaryCard: React.FC<{ season: SeasonState; record: SeasonRecord }> = ({ season, record }) => {
+const SeasonSummaryCard: React.FC<{ season: SeasonState; record: SeasonRecord; gold?: boolean }> = ({ season, record, gold }) => {
+  const landscape = useLandscape();
   const ref = useRef<View>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -53,6 +55,76 @@ const SeasonSummaryCard: React.FC<{ season: SeasonState; record: SeasonRecord }>
       setBusy(false);
     }
   };
+
+  if (landscape) {
+    const useGold = !!gold;
+    return (
+      <Panel fill={useGold ? COLORS.goldPanel : COLORS.surface} padding={12} radius={14} style={{ gap: 10 }}>
+        <SectionLabel color={useGold ? COLORS.goldMeta : undefined}>Resumo da temporada</SectionLabel>
+        {/* The image itself: fixed colors, so it looks the same in either mode. */}
+        <View ref={ref} collapsable={false} style={{ backgroundColor: '#0B0B0D', borderRadius: 14, overflow: 'hidden' }}>
+          <View style={{ height: 5, backgroundColor: accent.primary }} />
+          <View style={{ padding: 14, gap: 10 }}>
+            <View>
+              <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.8, color: '#9A988F', textTransform: 'uppercase' }}>
+                {year}-{yy(year)} · Temporada {record.season}
+              </Text>
+              <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 24, lineHeight: 26, color: '#F3F1EC', textTransform: 'uppercase' }}>
+                {team?.name ?? tricodeOf(record.userTeamId)}
+              </Text>
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 14 }}>
+              <View style={{ flexShrink: 0 }}>
+                <Text style={{ fontFamily: FONT.cond800, fontSize: 40, lineHeight: 40, color: '#F3F1EC', fontVariant: ['tabular-nums'] }}>
+                  {record.wins}–{record.losses}
+                </Text>
+                <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.3, color: '#9A988F', textTransform: 'uppercase' }}>
+                  {record.seed ? `${record.seed}º na conferência` : 'Campanha'}
+                </Text>
+              </View>
+              <View style={{ flex: 1, minWidth: 0, paddingBottom: 4 }}>
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
+                  style={{ fontFamily: FONT.cond800, fontSize: 20, color: record.result === 'champion' ? '#E8B64C' : '#F3F1EC' }}
+                >
+                  {RESULT_LABEL[record.result]}
+                </Text>
+                <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 12, color: '#9A988F' }}>
+                  Campeão: {champ?.name ?? tricodeOf(record.championId)}
+                </Text>
+              </View>
+            </View>
+            {leaders.length ? (
+              <View style={{ gap: 5, borderTopWidth: 1, borderTopColor: '#26262B', paddingTop: 10 }}>
+                <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.3, color: '#9A988F', textTransform: 'uppercase' }}>
+                  Líderes da liga
+                </Text>
+                {leaders.map((l) => (
+                  <View key={l.label} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
+                    <Text style={{ fontFamily: FONT.body500, fontSize: 12.5, color: '#C9C6C0' }}>{l.label}</Text>
+                    <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, textAlign: 'right', fontFamily: FONT.body600, fontSize: 12.5, color: '#F3F1EC' }}>
+                      {l.name} {l.team ? `(${l.team})` : ''} · {l.value}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+            <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.8, color: '#5C5A55', textTransform: 'uppercase' }}>
+              NBA Manager
+            </Text>
+          </View>
+        </View>
+        <GhostButton
+          label={busy ? 'Gerando…' : Platform.OS === 'web' ? 'Baixar imagem' : 'Compartilhar imagem'}
+          onPress={share}
+          style={{ minHeight: LAYOUT.touch }}
+        />
+        {note ? <Text style={{ fontFamily: FONT.body500, fontSize: 12, color: useGold ? COLORS.goldMeta : COLORS.dim }}>{note}</Text> : null}
+      </Panel>
+    );
+  }
 
   return (
     <Panel padding={16} style={{ gap: 12 }}>

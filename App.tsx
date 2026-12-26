@@ -1030,7 +1030,14 @@ export default function App() {
 
   const showSidebar = !['watch-game', 'home', 'era-select', 'team-select', 'team-confirm', 'career'].includes(view) && !season?.owner.fired;
   const showMobileNav = !!season && view !== 'watch-game' && view !== 'career' && view !== 'home' && !picking;
-  const isLandscapeConverted = view === 'simulation' || view === 'my-team' || (view === 'market' && marketTab === 'trade');
+  const isLandscapeConverted =
+    view === 'simulation'
+    || view === 'my-team'
+    || view === 'market'
+    || view === 'league'
+    || view === 'history'
+    || view === 'calendar'
+    || view === 'team-detail';
   const safeEdges: ('top' | 'right' | 'bottom' | 'left')[] = !landscape
     ? ['bottom']
     : view === 'watch-game'
@@ -1038,13 +1045,17 @@ export default function App() {
       : showMobileNav
         ? ['right']
         : ['left', 'right', 'bottom'];
+  // Keep 'dock' clearance on playoffs and draft so toasts never cover the
+  // pinned CTA at the foot of the right column.
   const landscapeToastZone: LandscapeToastZone = view === 'simulation'
     ? 'temporada'
-    : view === 'my-team'
-      ? 'corner'
-      : view === 'market' && marketTab === 'trade'
-        ? 'trocas'
-        : 'dock';
+    : view === 'market' && marketTab === 'trade'
+      ? 'trocas'
+      : (view === 'league' && leagueTab === 'playoffs') || (view === 'market' && marketTab === 'draft')
+        ? 'dock'
+        : isLandscapeConverted
+          ? 'corner'
+          : 'dock';
   const sidebarCaption = !season ? '' : season.status === 'active'
     ? `Jogo ${teamGamesPlayed(userTeam ?? undefined)}/${seasonGamesOf(season.schedule)}`
     : season.status === 'draft' ? 'Draft'

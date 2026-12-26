@@ -246,7 +246,8 @@ export const LandscapeScrollCol: React.FC<{
   <ScrollView
     style={[
       width !== undefined
-        ? { width, flexShrink: 0, minHeight: 0 }
+        // Override React Native ScrollView's default flexGrow: 1 so fixed-width columns never expand.
+        ? { width, flexGrow: 0, flexShrink: 0, minHeight: 0 }
         : { flex, minWidth: 0, minHeight: 0 },
       style,
     ]}

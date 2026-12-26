@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, Pressable, ScrollView, Modal } from 'react-native';
+import { View, Text, Pressable, ScrollView, Modal, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Player, TrainingFocus } from '../types';
@@ -7,12 +7,13 @@ import { careerAverages } from '../services/careerService';
 import { nextMilestone, MILESTONES } from '../services/milestoneService';
 import { personalityOf } from '../services/personalityService';
 import {
-  formatPositionsFull, ATTRIBUTE_META, getPlayerAttributes, getTeamAccent,
+  formatPositionsFull, ATTRIBUTE_META, getPlayerAttributes, getTeamAccent, tricodeOf,
 } from '../constants';
 import { COLORS, FONT, LAYOUT, SPACE, TYPE, withAlpha, onAccent } from '../src/theme/tokens';
 import { StatStrip, Tag, SectionLabel, BodyText, FilterRow, GhostButton, CtaButton, Panel } from './ui/kit';
 import { PROMISE_MAX_AGE, PROMISE_MPG } from '../services/developmentService';
 import { useDesktop } from './desktop/useDesktop';
+import { useLandscape } from './ui/useLandscape';
 import PlayerPhoto from './ui/PlayerPhoto';
 import { useWatchList } from './WatchListContext';
 import { useLeague } from './LeagueContext';
@@ -165,6 +166,8 @@ const PlayerDetailModal: React.FC<{
   // PC (design "PC Ficha do Jogador"): a centered 880px modal instead of the
   // sheet — bigger header, and the body split in two columns.
   const desktop = useDesktop();
+  const landscape = useLandscape();
+  const { width: windowWidth } = useWindowDimensions();
 
   // Compact top on the phone (110 instead of 170): name, OVR and the line that
   // says who he is, with the contract right under it instead of a screen away.
@@ -293,7 +296,7 @@ const PlayerDetailModal: React.FC<{
 
   const career = c ? (
     <View style={{ gap: 8 }}>
-      <SectionLabel right={<Text style={{ fontFamily: FONT.cond700, fontSize: 11, letterSpacing: 1.3, color: COLORS.dim }}>PICO {Math.max(c.peakOvr, player.ovr)} OVR</Text>}>
+      <SectionLabel right={<Text style={{ fontFamily: FONT.cond700, fontSize: landscape ? 12 : 11, letterSpacing: 1.3, color: COLORS.dim }}>PICO {Math.max(c.peakOvr, player.ovr)} OVR</Text>}>
         Carreira · {c.seasons} {c.seasons === 1 ? 'temporada' : 'temporadas'}
       </SectionLabel>
       <View style={{ backgroundColor: COLORS.surface, borderRadius: 14, paddingVertical: 8 }}>
@@ -457,6 +460,325 @@ const PlayerDetailModal: React.FC<{
               </View>
             </ScrollView>
             {actionBar}
+          </View>
+        </View>
+      </Modal>
+    );
+  }
+
+  // Phone landscape: near-full-screen modal respecting both horizontal safe
+  // insets; ~230dp left identity column with pinned actions, scrollable right
+  // detail column, and an always-visible 44x44 close button.
+  if (landscape) {
+    const narrow = windowWidth < 760;
+    const leftWidth = narrow ? 204 : 230;
+    const teamTag = resolvedTeamId ? tricodeOf(resolvedTeamId) : player.retired ? 'APOSENTADO' : 'SEM TIME';
+    const hasActions = !!(primaryAction || compareAction || overflow.length);
+
+    return (
+      <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(5,5,6,0.72)',
+            paddingTop: Math.max(8, insets.top),
+            paddingBottom: Math.max(8, insets.bottom),
+            paddingLeft: Math.max(10, insets.left),
+            paddingRight: Math.max(10, insets.right),
+          }}
+        >
+          <Pressable accessible={false} style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }} onPress={onClose} />
+          <View
+            style={{
+              flex: 1,
+              width: '100%',
+              height: '100%',
+              backgroundColor: COLORS.bg,
+              borderRadius: 18,
+              overflow: 'hidden',
+              borderWidth: 1,
+              borderColor: COLORS.line,
+              flexDirection: 'row',
+            }}
+          >
+            {/* Left column: team-colored player identity + pinned actions */}
+            <View
+              style={{
+                width: leftWidth,
+                flexShrink: 0,
+                backgroundColor: COLORS.bg,
+                borderRightWidth: 1,
+                borderRightColor: COLORS.line,
+              }}
+            >
+              <View style={{ flex: 1, minHeight: 0, backgroundColor: accent.primary }}>
+                {/* Photo fills the remaining column height down to the name, cropped from the top */}
+                <View
+                  style={{
+                    flex: 1,
+                    minHeight: 0,
+                    width: '100%',
+                    overflow: 'hidden',
+                    backgroundColor: inkA(0.08),
+                    position: 'relative',
+                  }}
+                >
+                  <PlayerPhoto
+                    player={player}
+                    style={{ width: '100%', height: '100%' }}
+                    contentFit="cover"
+                    contentPosition="top"
+                  />
+
+                  <View
+                    pointerEvents="none"
+                    style={{
+                      position: 'absolute',
+                      top: 8,
+                      left: 8,
+                      right: 8,
+                      flexDirection: 'row',
+                      alignItems: 'flex-start',
+                      justifyContent: 'space-between',
+                      gap: 6,
+                    }}
+                  >
+                    <View
+                      style={{
+                        maxWidth: '52%',
+                        paddingHorizontal: 7,
+                        paddingVertical: 3,
+                        borderRadius: 6,
+                        backgroundColor: withAlpha(COLORS.bg, 0.84),
+                        borderWidth: 1,
+                        borderColor: COLORS.lineStrong,
+                      }}
+                    >
+                      <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 12, lineHeight: 14, letterSpacing: 1, color: COLORS.text }}>
+                        {teamTag}
+                      </Text>
+                    </View>
+
+                    <View
+                      accessibilityLabel={`Overall ${player.ovr}, potencial ${POTENTIAL_LABEL[player.potential] ?? player.potential}`}
+                      style={{
+                        paddingHorizontal: 8,
+                        paddingVertical: 4,
+                        borderRadius: 8,
+                        backgroundColor: withAlpha(COLORS.bg, 0.86),
+                        borderWidth: 1,
+                        borderColor: COLORS.lineStrong,
+                        alignItems: 'center',
+                      }}
+                    >
+                      <Text style={{ fontFamily: FONT.cond800, fontSize: narrow ? 24 : 28, lineHeight: narrow ? 25 : 29, color: COLORS.text, fontVariant: ['tabular-nums'] }}>
+                        {player.ovr}
+                      </Text>
+                      <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 12, lineHeight: 13, letterSpacing: 0.6, color: COLORS.muted }}>
+                        POT {POTENTIAL_LABEL[player.potential]?.toUpperCase() ?? player.potential}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+
+                <View style={{ flexShrink: 0, paddingHorizontal: 10, paddingTop: 7, paddingBottom: 8, gap: 2 }}>
+                  {status ? (
+                    <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 12, letterSpacing: 0.8, color: ink === '#ffffff' ? '#FFD2D3' : '#7A0F12' }}>
+                      {status.toUpperCase()}
+                    </Text>
+                  ) : null}
+
+                  <Text
+                    numberOfLines={2}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.76}
+                    style={{
+                      fontFamily: FONT.cond800,
+                      fontSize: narrow ? 19 : 21,
+                      lineHeight: narrow ? 20 : 22,
+                      color: ink,
+                      textTransform: 'uppercase',
+                    }}
+                  >
+                    {player.name}
+                  </Text>
+
+                  <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 0.9, color: inkA(0.86), textTransform: 'uppercase' }}>
+                    {player.pos}{player.number ? ` · #${player.number}` : ''} · {player.age} anos · {per.label}
+                  </Text>
+                </View>
+                <View style={{ height: 4, backgroundColor: accent.secondary, flexShrink: 0 }} />
+              </View>
+
+              {hasActions ? (
+                <View
+                  style={{
+                    flexShrink: 0,
+                    backgroundColor: COLORS.dockBg,
+                    borderTopWidth: 1,
+                    borderTopColor: COLORS.line,
+                    padding: 8,
+                    gap: 6,
+                    position: 'relative',
+                  }}
+                >
+                  {menuOpen && overflow.length > 0 ? (
+                    <View
+                      style={{
+                        position: 'absolute',
+                        bottom: '100%',
+                        left: 6,
+                        right: 6,
+                        marginBottom: 6,
+                        maxHeight: 200,
+                        borderRadius: 12,
+                        backgroundColor: COLORS.surface2,
+                        borderWidth: 1,
+                        borderColor: COLORS.lineStrong,
+                        padding: 6,
+                        zIndex: 20,
+                      }}
+                    >
+                      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 4 }}>
+                        {overflow.map((a) => {
+                          const isDanger = a.tone === 'danger' && !a.disabled;
+                          return (
+                            <Pressable
+                              key={a.label}
+                              accessibilityRole="button"
+                              aria-disabled={!!a.disabled}
+                              accessibilityLabel={a.sub ? `${a.label}. ${a.sub}` : a.label}
+                              onPress={a.disabled ? undefined : () => { setMenuOpen(false); a.onPress(); }}
+                              className="active:opacity-75"
+                              style={{
+                                minHeight: LAYOUT.touch,
+                                justifyContent: 'center',
+                                paddingHorizontal: 10,
+                                paddingVertical: 6,
+                                borderRadius: 9,
+                                backgroundColor: COLORS.surface,
+                                opacity: a.disabled ? 0.55 : 1,
+                              }}
+                            >
+                              <Text style={{ fontFamily: FONT.cond800, fontSize: 14, letterSpacing: 0.9, color: isDanger ? COLORS.bad : COLORS.text, textTransform: 'uppercase' }}>
+                                {a.label}
+                              </Text>
+                              {a.sub ? <BodyText size={12} color={COLORS.dim} style={{ marginTop: 1 }}>{a.sub}</BodyText> : null}
+                            </Pressable>
+                          );
+                        })}
+                      </ScrollView>
+                    </View>
+                  ) : null}
+
+                  {primaryAction ? (
+                    <CtaButton
+                      label={primaryAction.label}
+                      onPress={primaryAction.onPress}
+                      disabled={primaryAction.disabled}
+                      size={14}
+                      style={{ minHeight: LAYOUT.touch, borderRadius: 10, paddingHorizontal: 10 }}
+                    />
+                  ) : null}
+
+                  {compareAction || overflow.length > 0 ? (
+                    <View style={{ flexDirection: 'row', gap: 6 }}>
+                      {compareAction ? (
+                        <GhostButton
+                          label="Comparar"
+                          onPress={compareAction.onPress}
+                          size={13}
+                          padding={8}
+                          style={{ flex: 1, minHeight: LAYOUT.touch }}
+                        />
+                      ) : null}
+                      {overflow.length > 0 ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={menuOpen ? 'Fechar mais ações' : 'Mais ações'}
+                          aria-expanded={menuOpen}
+                          onPress={() => setMenuOpen((o) => !o)}
+                          className="active:opacity-75"
+                          style={{
+                            width: LAYOUT.touch,
+                            height: LAYOUT.touch,
+                            borderRadius: 10,
+                            borderWidth: 1,
+                            borderColor: COLORS.ghostBorder,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            backgroundColor: menuOpen ? COLORS.surface2 : 'transparent',
+                          }}
+                        >
+                          <Text style={{ fontFamily: FONT.cond800, fontSize: 20, lineHeight: 22, color: COLORS.text }}>⋯</Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
+            </View>
+
+            {/* Right column: pinned stat strip + scrollable details */}
+            <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+              <View style={{ paddingRight: LAYOUT.touch + 4 }}>
+                {seasonStrip}
+              </View>
+              <ScrollView
+                style={{ flex: 1 }}
+                contentContainerStyle={{ padding: 14, gap: 14, paddingBottom: 18 }}
+                showsVerticalScrollIndicator={false}
+              >
+                {s && s.gp > 0 ? (
+                  <BodyText size={12.5} color={COLORS.dim}>
+                    Temporada · {s.gp} {s.gp === 1 ? 'jogo' : 'jogos'} · {s.mpg.toFixed(1)} min · {s.bpg.toFixed(1)} tocos · {s.tpg.toFixed(1)} erros
+                  </BodyText>
+                ) : null}
+                <View style={{ flexDirection: narrow ? 'column' : 'row', gap: 10 }}>
+                  <View style={narrow ? undefined : { flex: 1, minWidth: 0 }}>{contractCard}</View>
+                  <View style={narrow ? undefined : { flex: 1, minWidth: 0 }}>{moraleCard}</View>
+                </View>
+                {attributes}
+                {developmentPanel}
+                {draftLine}
+                {career}
+                {honorTags}
+                {position}
+              </ScrollView>
+            </View>
+
+            {/* Always-visible 44x44 close button */}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Fechar"
+              onPress={onClose}
+              className="active:opacity-70"
+              style={{
+                position: 'absolute',
+                top: 4,
+                right: 4,
+                width: LAYOUT.touch,
+                height: LAYOUT.touch,
+                alignItems: 'center',
+                justifyContent: 'center',
+                zIndex: 15,
+              }}
+            >
+              <View
+                style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: 16,
+                  backgroundColor: COLORS.surface2,
+                  borderWidth: 1,
+                  borderColor: COLORS.lineStrong,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Text style={{ fontFamily: FONT.cond700, color: COLORS.text, fontSize: 20, lineHeight: 22 }}>×</Text>
+              </View>
+            </Pressable>
           </View>
         </View>
       </Modal>

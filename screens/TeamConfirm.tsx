@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, Pressable } from 'react-native';
+import { View, Text, Pressable, ScrollView, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Team, Player } from '../types';
@@ -9,11 +9,13 @@ import {
 import { buildSeasonOwner, MANDATE_META } from '../services/ownerService';
 import { PICK_WINDOW } from '../services/draftService';
 import { teamRating } from '../services/formService';
-import { COLORS, FONT, withAlpha, onAccent, ovrColor } from '../src/theme/tokens';
+import { COLORS, FONT, LAYOUT, withAlpha, onAccent, ovrColor } from '../src/theme/tokens';
 import Screen, { HeroBackdrop, Body } from '../components/ui/Screen';
 import { Panel, CtaButton, StatStrip, SectionLabel, BodyText, Name, Dock, TeamLogo, PlayerFace } from '../components/ui/kit';
 import { useDesktop } from '../components/desktop/useDesktop';
 import { DPage, DDock, DCta, BackLink, Cols, Col } from '../components/desktop/kit';
+import { useLandscape } from '../components/ui/useLandscape';
+import { LandscapeFrame, LandscapeColumns, LandscapeCol } from '../components/ui/landscape';
 
 // Design 2c ("Transmissão"). The team color arrives here, as the reward for the
 // choice: a 300px flat block with the crest as a giant watermark, then the
@@ -36,6 +38,8 @@ const TeamConfirm: React.FC<TeamConfirmProps> = ({ team, players, teams, onBack,
   const ctaSub = replacesSave ? 'Substitui a carreira salva' : undefined;
   const insets = useSafeAreaInsets();
   const desktop = useDesktop();
+  const landscape = useLandscape();
+  const { width: windowWidth } = useWindowDimensions();
   const accent = getTeamAccent(team.id);
   const ink = onAccent(accent.primary);
   const inkA = (a: number) => withAlpha(ink === '#ffffff' ? '#ffffff' : '#000000', a);
@@ -117,6 +121,126 @@ const TeamConfirm: React.FC<TeamConfirmProps> = ({ team, players, teams, onBack,
           </Col>
         </Cols>
       </DPage>
+    );
+  }
+
+  // Phone landscape: franchise color block with crest and name on the left;
+  // scrollable details on the right with "Assinar como GM" pinned at foot.
+  if (landscape) {
+    const narrow = windowWidth < 760;
+    return (
+      <LandscapeFrame>
+        <LandscapeColumns
+          gap={12}
+          style={{ paddingTop: Math.max(10, insets.top), paddingBottom: 14 }}
+        >
+          <LandscapeCol
+            flex={narrow ? 0.9 : 0.95}
+            gap={0}
+            style={{ borderRadius: 16, overflow: 'hidden', backgroundColor: accent.primary }}
+          >
+            <View style={{ flex: 1, paddingHorizontal: 16, paddingTop: 6, paddingBottom: 18, justifyContent: 'space-between', overflow: 'hidden' }}>
+              <TeamLogo teamId={team.id} size={narrow ? 190 : 230} style={{ position: 'absolute', right: -36, bottom: -24, opacity: 0.16 }} />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Voltar à escolha de franquia"
+                onPress={onBack}
+                className="active:opacity-65"
+                style={{ minHeight: LAYOUT.touch, alignSelf: 'flex-start', justifyContent: 'center', paddingRight: 16 }}
+              >
+                <Text style={{ fontFamily: FONT.cond700, fontSize: 14, letterSpacing: 1.4, color: ink }}>‹ VOLTAR</Text>
+              </Pressable>
+
+              <View style={{ gap: 6 }}>
+                <TeamLogo teamId={team.id} size={narrow ? 50 : 62} />
+                <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 2, color: inkA(0.85), textTransform: 'uppercase' }}>
+                  {getTeamCity(team)} · {team.conference === 'East' ? 'Leste' : 'Oeste'}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.55}
+                  style={{ fontFamily: FONT.cond800, fontSize: narrow ? 38 : 48, lineHeight: narrow ? 37 : 46, color: ink, textTransform: 'uppercase' }}
+                >
+                  {getTeamNickname(team)}
+                </Text>
+                <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 13.5, color: inkA(0.9) }}>
+                  {titles} {titles === 1 ? 'título' : 'títulos'}
+                </Text>
+              </View>
+            </View>
+            <View style={{ height: 5, backgroundColor: accent.secondary, flexShrink: 0 }} />
+          </LandscapeCol>
+
+          <LandscapeCol flex={1.15} gap={10}>
+            <ScrollView
+              style={{ flex: 1, minHeight: 0 }}
+              contentContainerStyle={{ gap: 10, paddingBottom: 4 }}
+              showsVerticalScrollIndicator={false}
+            >
+              <Panel padding={10} radius={14}>
+                <StatStrip
+                  size={narrow ? 22 : 26}
+                  items={[
+                    { label: `Força · ${rank}º`, value: rating },
+                    { label: 'Folha', value: money(salary), color: salary > SALARY_CAP ? COLORS.warn : COLORS.text },
+                    { label: 'Escolhas', value: PICK_WINDOW },
+                  ]}
+                />
+              </Panel>
+
+              <Panel bar={COLORS.gold} padding={12} radius={14} style={{ gap: 5 }}>
+                <SectionLabel color={COLORS.gold}>Mandato da diretoria</SectionLabel>
+                <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 21, lineHeight: 22, color: COLORS.text, textTransform: 'uppercase' }}>
+                  {mandate.label}
+                </Text>
+                <BodyText size={13}>Meta de {owner.targetWins} vitórias. {mandate.blurb}</BodyText>
+              </Panel>
+
+              <Panel padding={12} radius={14} style={{ gap: 2 }}>
+                <SectionLabel>Peças principais</SectionLabel>
+                {core.map((p, i) => (
+                  <View
+                    key={p.id}
+                    style={{
+                      minHeight: LAYOUT.touch,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 10,
+                      borderBottomWidth: i < core.length - 1 ? 1 : 0,
+                      borderBottomColor: COLORS.lineSoft,
+                    }}
+                  >
+                    <Text style={{ width: 24, fontFamily: FONT.cond800, fontSize: 12, color: COLORS.dim }}>{p.pos}</Text>
+                    <PlayerFace player={p} teamId={team.id} size={30} style={{ borderRadius: 15 }} />
+                    <Name size={16} style={{ flex: 1 }}>{p.name}</Name>
+                    <Text style={{ fontFamily: FONT.cond800, fontSize: 20, color: ovrColor(p.ovr), fontVariant: ['tabular-nums'] }}>{p.ovr}</Text>
+                  </View>
+                ))}
+              </Panel>
+
+              {knownCoach ? (
+                <Panel padding={12} radius={14}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                    <SectionLabel>Técnico</SectionLabel>
+                    <Name size={15} style={{ flexShrink: 1 }}>{knownCoach}</Name>
+                  </View>
+                </Panel>
+              ) : null}
+            </ScrollView>
+
+            <View style={{ flexShrink: 0 }}>
+              <CtaButton
+                label="Assinar como GM"
+                sub={ctaSub}
+                onPress={onConfirm}
+                size={narrow ? 16 : 18}
+                style={{ minHeight: LAYOUT.touch, height: 48, borderRadius: 12 }}
+              />
+            </View>
+          </LandscapeCol>
+        </LandscapeColumns>
+      </LandscapeFrame>
     );
   }
 

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { View, Text, Pressable } from 'react-native';
+import { View, Text, Pressable, ScrollView, FlatList, useWindowDimensions } from 'react-native';
 
 import { SeasonState, ScoutReport } from '../types';
 import { formatPositions, getTeamAccent, playerLastName, tricodeOf } from '../constants';
@@ -10,6 +10,8 @@ import Screen, { Body } from '../components/ui/Screen';
 import {
   Panel, MonoLabel, CtaButton, GhostButton, FilterRow, SectionLabel, Tag, TeamBadge, BodyText, Name, Dock, Well,
 } from '../components/ui/kit';
+import { useLandscape } from '../components/ui/useLandscape';
+import { LandscapeColumns, LandscapeCol, LandscapeScrollCol } from '../components/ui/landscape';
 import { useDesktop } from '../components/desktop/useDesktop';
 import { DPage, DDock, DCta, DStep, DTitle, Cols, Col } from '../components/desktop/kit';
 import { seasonStartYearOf } from '../src/eraYear';
@@ -48,7 +50,7 @@ const bandText = (r: ScoutReport) => (r.uncertainty === 0 ? `${r.estimate}` : `$
 const pct = (v: number) => Math.max(0, Math.min(1, (v - RAIL_MIN) / (RAIL_MAX - RAIL_MIN)));
 
 /** The 60→99 rail, gridded every 10, with the projected range lit on it. */
-const ProjectionRail: React.FC<{ report: ScoutReport }> = ({ report }) => {
+const ProjectionRail: React.FC<{ report: ScoutReport; tickSize?: number }> = ({ report, tickSize = 11 }) => {
   const conf = CONFIDENCE(report.uncertainty);
   const l = pct(lo(report));
   const w = Math.max(0.025, pct(hi(report)) - l);
@@ -68,7 +70,7 @@ const ProjectionRail: React.FC<{ report: ScoutReport }> = ({ report }) => {
       </View>
       <View className="flex-row justify-between">
         {[RAIL_MIN, 70, 80, 90, RAIL_MAX].map((t) => (
-          <Text key={t} style={{ fontFamily: FONT.cond600, fontSize: 11, color: COLORS.faint }}>{t}</Text>
+          <Text key={t} style={{ fontFamily: FONT.cond600, fontSize: tickSize, color: COLORS.faint }}>{t}</Text>
         ))}
       </View>
     </View>
@@ -90,6 +92,8 @@ const MiniRail: React.FC<{ report?: ScoutReport }> = ({ report }) => {
 
 const Draft: React.FC<DraftProps> = ({ season, onPick, onAutoPick, onFinish, onScout }) => {
   const desktop = useDesktop();
+  const landscape = useLandscape();
+  const { width: windowWidth } = useWindowDimensions();
   const [posFilter, setPosFilter] = useState('TODOS');
   const [focusId, setFocusId] = useState<string | null>(null);
   const { teams, players, userTeamId, draft } = season;
@@ -351,6 +355,378 @@ const Draft: React.FC<DraftProps> = ({ season, onPick, onAutoPick, onFinish, onS
           </Col>
         </Cols>
       </DPage>
+    );
+  }
+
+  // Phone landscape: scrollable prospect board on the left; ~270dp right column
+  // with current pick, focused prospect/scout, pick order, and pinned main CTA.
+  if (landscape) {
+    const narrow = windowWidth < 760;
+    const rightWidth = narrow ? 236 : 270;
+    const rankById = new Map<string, number>();
+    available.forEach((p, idx) => rankById.set(p.id, idx + 1));
+    const userAccent = getTeamAccent(userTeamId).primary;
+    const scoutNote = (
+      <BodyText size={12} color={COLORS.dim}>
+        Ninguém sabe o que esses garotos vão virar — o número é projeção, não verdade. Cada relatório de olheiro
+        ({scoutBudgetFor(draft.scoutRating ?? NEUTRAL_RATING)} por draft com o seu olheiro-chefe nota {draft.scoutRating ?? NEUTRAL_RATING}{draft.scoutTrait ? `, ${TRAITS[draft.scoutTrait].label.toLowerCase()}` : ''}) estreita a faixa de um recruta, e é nos nebulosos que moram os achados e as furadas.
+      </BodyText>
+    );
+
+    const landscapePicksList = (
+      <View style={{ gap: 4 }}>
+        <SectionLabel>Escolhas · {draft.picks.length}/{draft.order.length}</SectionLabel>
+        <View style={{ marginTop: 2 }}>
+          {[...draft.picks].reverse().map((pick) => {
+            const p = players[pick.playerId];
+            const mine = pick.teamId === userTeamId;
+            const surprise = p?.draftInfo ? draftVerdict(p.ovr, p.draftInfo.projected, p.draftInfo.band) : null;
+            return (
+              <View
+                key={pick.pick}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  minHeight: 46,
+                  gap: 8,
+                  paddingHorizontal: 4,
+                  borderBottomWidth: 1,
+                  borderBottomColor: COLORS.lineSoft,
+                  backgroundColor: mine ? withAlpha(userAccent, 0.14) : 'transparent',
+                }}
+              >
+                <Text style={{ width: 20, textAlign: 'right', fontFamily: FONT.cond800, fontSize: 13.5, color: COLORS.dim }}>{pick.pick}</Text>
+                <TeamBadge teamId={pick.teamId} width={34} height={20} />
+                <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                  <Name size={14.5}>{p?.name}</Name>
+                  <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 12, color: COLORS.dim }}>
+                    {p ? formatPositions(p) : ''}{p?.draftInfo ? ` · proj. ${p.draftInfo.projected}` : ''}{pick.viaTeamId ? ` · via ${tricodeOf(pick.viaTeamId)}` : ''}
+                  </Text>
+                </View>
+                {surprise === 'steal' ? <Tag color={COLORS.good}>Achado</Tag> : surprise === 'bust' ? <Tag color={COLORS.bad}>Furada</Tag> : null}
+                <Text style={{ width: 28, textAlign: 'right', fontFamily: FONT.cond800, fontSize: 18, color: COLORS.text, fontVariant: ['tabular-nums'] }}>{p?.ovr}</Text>
+              </View>
+            );
+          })}
+          {draft.picks.length === 0 ? <BodyText size={12.5} color={COLORS.dim} style={{ paddingVertical: 8 }}>O draft ainda não começou.</BodyText> : null}
+        </View>
+      </View>
+    );
+
+    if (draft.complete) {
+      const myPicks = draft.picks.filter((pk) => pk.teamId === userTeamId);
+      return (
+        <LandscapeColumns>
+          <LandscapeScrollCol flex={1} gap={10}>
+            <Panel padding={12} radius={14}>
+              {landscapePicksList}
+            </Panel>
+            {scoutNote}
+          </LandscapeScrollCol>
+
+          <LandscapeCol width={rightWidth} gap={8}>
+            <ScrollView
+              style={{ flex: 1, minHeight: 0 }}
+              contentContainerStyle={{ gap: 10, paddingBottom: 4 }}
+              showsVerticalScrollIndicator={false}
+            >
+              <Panel padding={12} radius={14} bar={COLORS.gold} style={{ gap: 4 }}>
+                <Text numberOfLines={1} style={[TYPE.label, { color: COLORS.muted }]}>
+                  Draft de {seasonStartYearOf(season)}
+                </Text>
+                <Text style={{ fontFamily: FONT.cond800, fontSize: 18, lineHeight: 20, color: COLORS.text }}>
+                  {subtitle}
+                </Text>
+              </Panel>
+
+              <Panel padding={12} radius={14} style={{ gap: 8 }}>
+                <Text style={[TYPE.label, { color: COLORS.muted }]}>
+                  Suas escolhas · {myPicks.length}
+                </Text>
+                {myPicks.length === 0 ? (
+                  <BodyText size={12.5} color={COLORS.dim}>Você não teve escolhas neste draft.</BodyText>
+                ) : (
+                  myPicks.map((pick) => {
+                    const p = players[pick.playerId];
+                    const surprise = p?.draftInfo ? draftVerdict(p.ovr, p.draftInfo.projected, p.draftInfo.band) : null;
+                    return (
+                      <View
+                        key={pick.pick}
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 8,
+                          paddingVertical: 6,
+                          borderTopWidth: 1,
+                          borderTopColor: COLORS.lineSoft,
+                        }}
+                      >
+                        <Text style={{ width: 22, fontFamily: FONT.cond800, fontSize: 14, color: COLORS.muted }}>#{pick.pick}</Text>
+                        <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                          <Name size={14.5}>{p?.name}</Name>
+                          <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 12, color: COLORS.dim }}>
+                            {p ? formatPositions(p) : ''}{p?.draftInfo ? ` · proj. ${p.draftInfo.projected}` : ''}
+                          </Text>
+                        </View>
+                        {surprise === 'steal' ? <Tag color={COLORS.good}>Achado</Tag> : surprise === 'bust' ? <Tag color={COLORS.bad}>Furada</Tag> : null}
+                        <Text style={{ fontFamily: FONT.cond800, fontSize: 18, color: COLORS.text, fontVariant: ['tabular-nums'] }}>{p?.ovr}</Text>
+                      </View>
+                    );
+                  })
+                )}
+              </Panel>
+            </ScrollView>
+
+            <View style={{ flexShrink: 0 }}>
+              <CtaButton
+                label="Agência livre"
+                sub="Próxima fase"
+                onPress={onFinish}
+                size={narrow ? 14 : 15}
+                style={{ minHeight: LAYOUT.touch, borderRadius: 12, paddingHorizontal: 12 }}
+              />
+            </View>
+          </LandscapeCol>
+        </LandscapeColumns>
+      );
+    }
+
+    const canScoutFocus = !!focus && draft.scoutBudget > 0 && !focusReport?.potentialKnown;
+    return (
+      <LandscapeColumns>
+        {/* Left: position filters + scrollable prospect board */}
+        <LandscapeCol flex={1} gap={6}>
+          <View style={{ flexShrink: 0, gap: 4 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <Text numberOfLines={1} style={[TYPE.label, { color: COLORS.textSoft }]}>
+                Board da liga · {available.length}
+              </Text>
+              <Text numberOfLines={1} style={[TYPE.label, { color: COLORS.muted }]}>
+                Draft de {seasonStartYearOf(season)}
+              </Text>
+            </View>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 5, rowGap: 0 }}>
+              {POSITION_FILTERS.map((it) => {
+                const active = it.id === posFilter;
+                return (
+                  <Pressable
+                    key={it.id}
+                    accessibilityRole="tab"
+                    accessibilityLabel={`Posição: ${it.label}`}
+                    aria-selected={active}
+                    onPress={() => setPosFilter(it.id)}
+                    className="active:opacity-75"
+                    style={{ minHeight: LAYOUT.touch, justifyContent: 'center' }}
+                  >
+                    <View
+                      style={{
+                        height: 32,
+                        paddingHorizontal: 10,
+                        borderRadius: 9,
+                        justifyContent: 'center',
+                        backgroundColor: active ? COLORS.ctaFill : COLORS.surface2,
+                      }}
+                    >
+                      <Text style={{ fontFamily: FONT.cond800, fontSize: 12.5, color: active ? COLORS.ctaInk : COLORS.muted, textTransform: 'uppercase' }}>
+                        {it.label}
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <View style={{ flex: 1, minHeight: 0, backgroundColor: COLORS.surface, borderRadius: 14, overflow: 'hidden' }}>
+            <FlatList
+              data={filtered}
+              keyExtractor={(item) => item.id}
+              style={{ flex: 1 }}
+              contentContainerStyle={{ paddingBottom: 8 }}
+              initialNumToRender={16}
+              windowSize={8}
+              showsVerticalScrollIndicator={false}
+              renderItem={({ item: p }) => {
+                const r = draft.reports[p.id];
+                const on = p.id === focus?.id;
+                const rank = rankById.get(p.id) ?? 0;
+                return (
+                  <Pressable
+                    accessibilityRole="button"
+                    aria-selected={on}
+                    accessibilityLabel={`#${rank} ${p.name}, ${formatPositions(p)}, ${p.age} anos, projeção ${r ? bandText(r) : 'indefinida'}`}
+                    onPress={() => setFocusId(p.id)}
+                    className="active:opacity-75"
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      minHeight: 48,
+                      gap: narrow ? 6 : 8,
+                      paddingHorizontal: narrow ? 8 : 10,
+                      borderBottomWidth: 1,
+                      borderBottomColor: COLORS.lineSoft,
+                      backgroundColor: on ? COLORS.surface2 : 'transparent',
+                    }}
+                  >
+                    {on ? <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 3, backgroundColor: userAccent }} /> : null}
+                    <Text style={{ width: 22, textAlign: 'right', fontFamily: FONT.cond800, fontSize: 13.5, color: COLORS.dim, fontVariant: ['tabular-nums'] }}>
+                      {rank}
+                    </Text>
+                    <View style={{ flex: 1.4, minWidth: 92, gap: 1 }}>
+                      <Name size={narrow ? 14 : 15}>{p.name}</Name>
+                      <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 12, color: COLORS.dim }}>
+                        {formatPositions(p)} · {p.age}a
+                      </Text>
+                    </View>
+                    <View style={{ flex: 0.8, minWidth: 44 }}>
+                      <MiniRail report={r} />
+                    </View>
+                    <Text style={{ width: 44, textAlign: 'right', fontFamily: FONT.cond700, fontSize: 13.5, color: COLORS.textSoft, fontVariant: ['tabular-nums'] }}>
+                      {r ? bandText(r) : '—'}
+                    </Text>
+                  </Pressable>
+                );
+              }}
+              ListEmptyComponent={<BodyText color={COLORS.dim} style={{ padding: 12 }}>Nenhum recruta nessa posição.</BodyText>}
+              ListFooterComponent={<View style={{ padding: 10 }}>{scoutNote}</View>}
+            />
+          </View>
+        </LandscapeCol>
+
+        {/* Right: current pick, focused prospect & scouting, pick order, pinned primary CTA */}
+        <LandscapeCol width={rightWidth} gap={8}>
+          <ScrollView
+            style={{ flex: 1, minHeight: 0 }}
+            contentContainerStyle={{ gap: 8, paddingBottom: 4 }}
+            showsVerticalScrollIndicator={false}
+          >
+            <Panel padding={10} radius={12} bar={userOnClock ? COLORS.good : COLORS.gold}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Text numberOfLines={1} style={[TYPE.label, { color: COLORS.muted }]}>
+                    {userOnClock ? 'No relógio' : 'Sua escolha'}
+                  </Text>
+                  <Text numberOfLines={2} style={{ fontFamily: FONT.cond700, fontSize: 15, lineHeight: 18, color: userOnClock ? COLORS.good : COLORS.text }}>
+                    {subtitle}
+                  </Text>
+                </View>
+                <View style={{ alignItems: 'flex-end', flexShrink: 0 }}>
+                  <Text style={{ fontFamily: FONT.cond800, fontSize: 22, lineHeight: 24, color: draft.scoutBudget > 0 ? COLORS.text : COLORS.bad, fontVariant: ['tabular-nums'] }}>
+                    {draft.scoutBudget}
+                  </Text>
+                  <Text style={[TYPE.label, { color: COLORS.muted }]}>Relatórios</Text>
+                </View>
+              </View>
+            </Panel>
+
+            {focus ? (
+              <Panel padding={12} radius={14} style={{ gap: 8 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 6 }}>
+                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <Text numberOfLines={1} style={[TYPE.label, { color: COLORS.muted }]}>
+                      #{focusRank} · {formatPositions(focus)} · {focus.age}a
+                    </Text>
+                    <Text numberOfLines={2} style={{ fontFamily: FONT.cond800, fontSize: narrow ? 20 : 22, lineHeight: narrow ? 21 : 23, color: COLORS.text, textTransform: 'uppercase' }}>
+                      {focus.name}
+                    </Text>
+                    <BodyText size={12.5}>
+                      Potencial {focusReport?.potentialGuess ?? '?'}{focusReport?.potentialKnown ? '' : '?'}
+                    </BodyText>
+                  </View>
+                  <Tag color={conf.color}>{conf.label}</Tag>
+                </View>
+
+                {focusReport ? (
+                  <View style={{ gap: 4 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' }}>
+                      <Text style={[TYPE.label, { color: COLORS.muted }]}>Projeção</Text>
+                      <Text style={{ fontFamily: FONT.cond800, fontSize: 20, color: COLORS.text, fontVariant: ['tabular-nums'] }}>
+                        {bandText(focusReport)}
+                      </Text>
+                    </View>
+                    <ProjectionRail report={focusReport} tickSize={12} />
+                  </View>
+                ) : null}
+
+                {focusReport?.notes.length ? (
+                  <Well style={{ gap: 3 }}>
+                    {focusReport.notes.map((n, i) => (
+                      <BodyText key={i} size={12} color={COLORS.textSoft}>“{n}”</BodyText>
+                    ))}
+                  </Well>
+                ) : (
+                  <BodyText size={12} color={COLORS.dim}>Nenhum olheiro foi vê-lo ainda. A faixa é o palpite do consenso.</BodyText>
+                )}
+
+                {!canScoutFocus ? (
+                  <GhostButton
+                    label={focusReport?.potentialKnown ? 'Avaliado ✓' : 'Sem olheiros'}
+                    onPress={() => {}}
+                    disabled
+                    size={13}
+                    style={{ minHeight: LAYOUT.touch }}
+                  />
+                ) : null}
+
+                {userOnClock ? (
+                  <GhostButton
+                    filled
+                    label="Deixar o staff escolher"
+                    onPress={onAutoPick}
+                    size={13}
+                    style={{ minHeight: LAYOUT.touch }}
+                  />
+                ) : null}
+              </Panel>
+            ) : (
+              <Panel padding={12} radius={14}>
+                <BodyText size={12.5} color={COLORS.dim}>Nenhum recruta nessa posição.</BodyText>
+              </Panel>
+            )}
+
+            <Panel padding={10} radius={12} style={{ gap: 6 }}>
+              <Text style={[TYPE.label, { color: COLORS.muted }]}>Ordem das escolhas</Text>
+              {queueChips}
+            </Panel>
+
+            {draft.picks.length > 0 ? (
+              <Panel padding={10} radius={12}>
+                {landscapePicksList}
+              </Panel>
+            ) : null}
+          </ScrollView>
+
+          <View style={{ flexShrink: 0, gap: 6 }}>
+            {canScoutFocus && focus ? (
+              <GhostButton
+                label="Observar (–1)"
+                onPress={() => { setFocusId(focus.id); onScout(focus.id); }}
+                size={13}
+                padding={8}
+                style={{ minHeight: LAYOUT.touch }}
+              />
+            ) : null}
+            {userOnClock ? (
+              <CtaButton
+                label={focus ? `Escolher ${playerLastName(focus.name)}` : 'Sem prospecto'}
+                onPress={() => { if (focus) onPick(focus.id); }}
+                disabled={!focus}
+                size={narrow ? 14 : 15}
+                style={{ minHeight: LAYOUT.touch, borderRadius: 12, paddingHorizontal: 12 }}
+              />
+            ) : (
+              <CtaButton
+                label="Aguarde a vez"
+                sub={picksAway > 0 ? `Faltam ${picksAway}` : undefined}
+                onPress={() => {}}
+                disabled
+                size={narrow ? 14 : 15}
+                style={{ minHeight: LAYOUT.touch, borderRadius: 12, paddingHorizontal: 12 }}
+              />
+            )}
+          </View>
+        </LandscapeCol>
+      </LandscapeColumns>
     );
   }
 

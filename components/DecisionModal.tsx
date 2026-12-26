@@ -1,11 +1,12 @@
 import React from 'react';
-import { View, Text, Pressable, ScrollView, Modal } from 'react-native';
+import { View, Text, Pressable, ScrollView, Modal, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { Decision, DecisionOption, DecisionKind, Player } from '../types';
 import { personalityOf } from '../services/personalityService';
 import { COLORS, FONT, ovrColor } from '../src/theme/tokens';
 import { useDesktop } from './desktop/useDesktop';
+import { useLandscape } from './ui/useLandscape';
 import PlayerPhoto from './ui/PlayerPhoto';
 
 // Design 5d ("Transmissão"). The decision queue's one screen, as an
@@ -32,7 +33,9 @@ const CATEGORY: Record<DecisionKind, string> = {
   press_conference: 'Coletiva de imprensa',
 };
 
-const OptionRow: React.FC<{ option: DecisionOption; onPress: () => void }> = ({ option, onPress }) => {
+const OptionRow: React.FC<{ option: DecisionOption; onPress: () => void; landscape?: boolean; narrow?: boolean }> = ({
+  option, onPress, landscape = false, narrow = false,
+}) => {
   const off = !!option.disabled;
   return (
     <Pressable
@@ -40,18 +43,27 @@ const OptionRow: React.FC<{ option: DecisionOption; onPress: () => void }> = ({ 
       accessibilityRole="button"
       aria-disabled={off}
       className={off ? '' : 'active:opacity-75'}
-      style={{ borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, backgroundColor: COLORS.surface2, gap: 4, opacity: off ? 0.5 : 1 }}
+      style={{
+        borderRadius: landscape ? 12 : 14,
+        minHeight: landscape ? 48 : undefined,
+        paddingHorizontal: landscape ? (narrow ? 12 : 14) : 14,
+        paddingVertical: landscape ? 9 : 12,
+        justifyContent: landscape ? 'center' : undefined,
+        backgroundColor: COLORS.surface2,
+        gap: landscape ? 2 : 4,
+        opacity: off ? 0.5 : 1,
+      }}
     >
-      <Text style={{ fontFamily: FONT.cond800, fontSize: 17, lineHeight: 18, color: off ? COLORS.dim : COLORS.text, textTransform: 'uppercase' }}>
+      <Text style={{ fontFamily: FONT.cond800, fontSize: landscape && narrow ? 15.5 : 17, lineHeight: landscape && narrow ? 17 : 18, color: off ? COLORS.dim : COLORS.text, textTransform: 'uppercase' }}>
         {option.label}
       </Text>
       {/* A disabled option always says WHY. A dead button with no explanation
           reads as a bug, and here it is usually information. */}
-      <Text style={{ fontFamily: FONT.body500, fontSize: 12.5, lineHeight: 17, color: COLORS.muted }}>
+      <Text style={{ fontFamily: FONT.body500, fontSize: 12.5, lineHeight: landscape ? 16 : 17, color: COLORS.muted }}>
         {off ? (option.disabledReason ?? option.detail) : option.detail}
       </Text>
       {!off && option.consequence ? (
-        <Text style={{ fontFamily: FONT.body600, fontSize: 12.5, lineHeight: 17, color: COLORS.warn }}>{option.consequence}</Text>
+        <Text style={{ fontFamily: FONT.body600, fontSize: 12.5, lineHeight: landscape ? 16 : 17, color: COLORS.warn }}>{option.consequence}</Text>
       ) : null}
     </Pressable>
   );
@@ -61,7 +73,101 @@ const DecisionModal: React.FC<DecisionModalProps> = ({ decision, players, remain
   const insets = useSafeAreaInsets();
   // PC: a 640px card centered over the season instead of pinned to the foot.
   const desktop = useDesktop();
+  const landscape = useLandscape();
+  const { width: windowWidth } = useWindowDimensions();
   const subject = decision?.subjectId ? players[decision.subjectId] : undefined;
+
+  if (landscape) {
+    const narrow = windowWidth < 760;
+    return (
+      <Modal visible={!!decision} animationType="fade" transparent statusBarTranslucent>
+        {decision ? (
+          <View
+            style={{
+              flex: 1,
+              justifyContent: 'center',
+              alignItems: 'center',
+              backgroundColor: 'rgba(5,5,6,0.72)',
+              paddingTop: Math.max(10, insets.top + 6),
+              paddingBottom: Math.max(10, insets.bottom + 6),
+              paddingLeft: Math.max(14, insets.left + 8),
+              paddingRight: Math.max(14, insets.right + 8),
+            }}
+          >
+            <View
+              style={{
+                width: '100%',
+                maxWidth: 760,
+                maxHeight: '100%',
+                flexDirection: 'row',
+                backgroundColor: COLORS.surface,
+                borderRadius: 20,
+                borderWidth: 1,
+                borderColor: COLORS.lineStrong,
+                overflow: 'hidden',
+              }}
+            >
+              <ScrollView
+                style={{ flex: narrow ? 0.92 : 1, minWidth: 0, minHeight: 0, maxHeight: '100%', borderRightWidth: 1, borderRightColor: COLORS.line }}
+                contentContainerStyle={{ padding: narrow ? 14 : 18, gap: 10 }}
+                showsVerticalScrollIndicator={false}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.3, color: COLORS.warn, textTransform: 'uppercase' }}>
+                    {CATEGORY[decision.kind] ?? 'Decisão'} · dia {decision.day}
+                  </Text>
+                  <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.3, color: COLORS.dim }}>
+                    1 DE {remaining + 1}
+                  </Text>
+                </View>
+
+                <Text style={{ fontFamily: FONT.cond800, fontSize: narrow ? 22 : 26, lineHeight: narrow ? 23 : 27, color: COLORS.text, textTransform: 'uppercase' }}>
+                  {decision.headline}
+                </Text>
+
+                {subject ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <PlayerPhoto
+                      player={subject}
+                      style={{ width: 40, height: 40, borderRadius: 10, backgroundColor: COLORS.surface2 }}
+                      contentFit="cover"
+                      contentPosition="top"
+                    />
+                    <Text style={{ fontFamily: FONT.cond800, fontSize: 20, color: ovrColor(subject.ovr), fontVariant: ['tabular-nums'] }}>
+                      {subject.ovr}
+                    </Text>
+                    <Text style={{ flex: 1, minWidth: 0, fontFamily: FONT.body500, fontSize: 12.5, color: COLORS.muted }} numberOfLines={1}>
+                      {subject.pos} · {subject.age} anos · {personalityOf(subject).label}
+                    </Text>
+                  </View>
+                ) : null}
+
+                <Text style={{ fontFamily: FONT.body500, fontSize: 13.5, lineHeight: 19, color: COLORS.muted }}>
+                  {decision.body}
+                </Text>
+              </ScrollView>
+
+              <ScrollView
+                style={{ flex: 1.08, minWidth: 0, minHeight: 0, maxHeight: '100%' }}
+                contentContainerStyle={{ padding: narrow ? 10 : 12, gap: 7, justifyContent: 'center', flexGrow: 1 }}
+                showsVerticalScrollIndicator={false}
+              >
+                {decision.options.map((o) => (
+                  <OptionRow
+                    key={o.id}
+                    option={o}
+                    onPress={() => onChoose(decision.id, o.id)}
+                    landscape
+                    narrow={narrow}
+                  />
+                ))}
+              </ScrollView>
+            </View>
+          </View>
+        ) : null}
+      </Modal>
+    );
+  }
 
   return (
     <Modal visible={!!decision} animationType="fade" transparent statusBarTranslucent>

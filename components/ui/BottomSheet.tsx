@@ -94,7 +94,7 @@ const BottomSheet: React.FC<{
                 <Text style={{ fontFamily: FONT.cond700, fontSize: 22, lineHeight: 24, color: COLORS.muted }}>×</Text>
               </Pressable>
             </View>
-            <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 8, paddingBottom: 8 }} showsVerticalScrollIndicator>
+            <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 8, paddingBottom: 8 }} showsVerticalScrollIndicator={false}>
               {children}
             </ScrollView>
             {footer ? <View style={{ paddingTop: 10 }}>{footer}</View> : null}

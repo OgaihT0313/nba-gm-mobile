@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { View, Text, Pressable } from 'react-native';
+import { View, Text, Pressable, useWindowDimensions } from 'react-native';
 
 import { SeasonState, Player } from '../types';
 import { formatPositions, getTeamSalary } from '../constants';
@@ -9,6 +9,8 @@ import { COLORS, SPACE, FONT, ovrColor } from '../src/theme/tokens';
 import HubShell, { type HubTabItem } from '../components/ui/HubTabs';
 import Screen, { Body } from '../components/ui/Screen';
 import { Panel, TabHeader, SectionLabel, BodyText, Name, PlayerFace, GhostButton, Tag } from '../components/ui/kit';
+import { useLandscape } from '../components/ui/useLandscape';
+import { LandscapeColumns, LandscapeScrollCol } from '../components/ui/landscape';
 import { useDesktop } from '../components/desktop/useDesktop';
 import { DPage, DTitle, Hover, Cols, Col } from '../components/desktop/kit';
 import { useLeague } from '../components/LeagueContext';
@@ -70,6 +72,9 @@ const MarketHub: React.FC<MarketHubProps> = ({
   onStartSeason,
 }) => {
   const desktop = useDesktop();
+  const landscape = useLandscape();
+  const { width: windowWidth } = useWindowDimensions();
+  const narrow = windowWidth < 760;
   const league = useLeague();
   const offersCount = season.gamesPlayed < tradeDeadlineGame() && season.status === 'active'
     ? (season.tradeOffers?.length ?? 0)
@@ -99,9 +104,9 @@ const MarketHub: React.FC<MarketHubProps> = ({
           <BodyText style={{ marginTop: 6 }}>
             As contratações na agência livre abrem na offseason, logo após o Draft. Enquanto isso, você pode acompanhar os jogadores sem contrato abaixo e marcar quem quer observar.
           </BodyText>
-          <View className="flex-row" style={{ gap: 8, marginTop: 12 }}>
-            <GhostButton filled label="Ir para Trocas" onPress={() => onChangeTab('trade')} style={{ flex: 1 }} />
-            <GhostButton filled label="Abrir Scout" onPress={() => onChangeTab('scout')} style={{ flex: 1 }} />
+          <View style={{ flexDirection: landscape ? 'column' : 'row', gap: 8, marginTop: 12 }}>
+            <GhostButton filled label="Ir para Trocas" onPress={() => onChangeTab('trade')} style={landscape ? undefined : { flex: 1 }} />
+            <GhostButton filled label="Abrir Scout" onPress={() => onChangeTab('scout')} style={landscape ? undefined : { flex: 1 }} />
           </View>
         </Panel>
 
@@ -162,6 +167,14 @@ const MarketHub: React.FC<MarketHubProps> = ({
         </DPage>
       );
     }
+    if (landscape) {
+      return (
+        <LandscapeColumns>
+          <LandscapeScrollCol flex={1}>{faList}</LandscapeScrollCol>
+          <LandscapeScrollCol width={narrow ? 225 : 260}>{intro}</LandscapeScrollCol>
+        </LandscapeColumns>
+      );
+    }
     return (
       <Screen>
         <TabHeader eyebrow="Agência livre" title="Abre na offseason" />
@@ -179,7 +192,42 @@ const MarketHub: React.FC<MarketHubProps> = ({
             O Draft abre na offseason, assim que a temporada e os prêmios forem encerrados. Abaixo está o seu capital atual de escolhas de 1ª rodada para planejar trocas ou reconstrução.
           </BodyText>
           <View className="flex-row" style={{ gap: 8, marginTop: 12 }}>
-            <GhostButton filled label="Negociar escolhas em Trocas" onPress={() => onChangeTab('trade')} style={{ flex: 1 }} />
+            {landscape ? (
+              // Shorter label fits the 225-260dp side column while preserving the full a11y label.
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Negociar escolhas em Trocas"
+                onPress={() => onChangeTab('trade')}
+                className="active:opacity-75"
+                style={{
+                  flex: 1,
+                  minHeight: 46,
+                  borderRadius: 12,
+                  paddingVertical: 12,
+                  paddingHorizontal: 12,
+                  backgroundColor: COLORS.surface2,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.7}
+                  style={{
+                    fontFamily: FONT.cond700,
+                    fontSize: 16.675,
+                    letterSpacing: 1.1,
+                    color: COLORS.text,
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  Ir para Trocas
+                </Text>
+              </Pressable>
+            ) : (
+              <GhostButton filled label="Negociar escolhas em Trocas" onPress={() => onChangeTab('trade')} style={{ flex: 1 }} />
+            )}
           </View>
         </Panel>
 
@@ -208,6 +256,18 @@ const MarketHub: React.FC<MarketHubProps> = ({
             <Col width={380}>{nextDraft}</Col>
           </Cols>
         </DPage>
+      );
+    }
+    if (landscape) {
+      return (
+        <LandscapeColumns>
+          <LandscapeScrollCol flex={1}>
+            {userTeam ? (
+              <Panel padding={14}>{picks}</Panel>
+            ) : null}
+          </LandscapeScrollCol>
+          <LandscapeScrollCol width={narrow ? 225 : 260}>{nextDraft}</LandscapeScrollCol>
+        </LandscapeColumns>
       );
     }
     return (

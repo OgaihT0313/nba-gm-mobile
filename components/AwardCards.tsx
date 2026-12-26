@@ -3,10 +3,11 @@ import { View, Text, Pressable } from 'react-native';
 
 import { getTeamAccent, getTeamNickname } from '../constants';
 import { Player, Team } from '../types';
-import { COLORS, FONT, visibleTeamColor } from '../src/theme/tokens';
+import { COLORS, FONT, LAYOUT, visibleTeamColor } from '../src/theme/tokens';
 import { Panel, TeamBadge } from './ui/kit';
 import { useLeague } from './LeagueContext';
 import PlayerPhoto from './ui/PlayerPhoto';
+import { useLandscape } from './ui/useLandscape';
 
 // The award cards in the "Transmissão" register: flat surface, a colored stroke
 // on the left, condensed caps. Gold is the system's trophy color and appears
@@ -26,8 +27,8 @@ interface AwardCardProps {
   themed?: boolean;
 }
 
-const Kicker: React.FC<{ color: string; children: React.ReactNode }> = ({ color, children }) => (
-  <Text style={{ fontFamily: FONT.cond700, fontSize: 11, letterSpacing: 1.5, color, textTransform: 'uppercase' }}>{children}</Text>
+const Kicker: React.FC<{ color: string; landscape?: boolean; children: React.ReactNode }> = ({ color, landscape, children }) => (
+  <Text style={{ fontFamily: FONT.cond700, fontSize: landscape ? 12 : 11, letterSpacing: 1.5, color, textTransform: 'uppercase' }}>{children}</Text>
 );
 
 const Headshot: React.FC<{ p: Player; size: number }> = ({ p, size }) => (
@@ -41,6 +42,7 @@ const Headshot: React.FC<{ p: Player; size: number }> = ({ p, size }) => (
 
 export const AwardCard: React.FC<AwardCardProps> = ({ title, winnerId, players, teams, themed }) => {
   const league = useLeague();
+  const landscape = useLandscape();
   const p = players[winnerId];
   const t = teams.find((team) => team.roster.includes(winnerId) || team.sixthMan === winnerId);
   const tint = themed && t ? (({ primary, secondary }) => visibleTeamColor(primary, secondary))(getTeamAccent(t.id)) : COLORS.gold;
@@ -51,28 +53,35 @@ export const AwardCard: React.FC<AwardCardProps> = ({ title, winnerId, players, 
     : ([['OVR', String(p.ovr)], ['OFF', String(p.off)], ['DEF', String(p.def)]] as [string, string][]);
 
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={p.name} onPress={league?.openPlayer ? () => league.openPlayer!(p.id) : undefined} disabled={!league?.openPlayer} className="active:opacity-80">
-    <Panel bar={tint} padding={14}>
-      <Kicker color={tint}>{title}</Kicker>
+    <Pressable accessibilityRole="button" accessibilityLabel={p.name} onPress={league?.openPlayer ? () => league.openPlayer!(p.id) : undefined} disabled={!league?.openPlayer} className="active:opacity-80" style={landscape ? { minHeight: LAYOUT.touch } : undefined}>
+    <Panel bar={tint} padding={landscape ? 12 : 14} radius={landscape ? 14 : undefined}>
+      <Kicker color={tint} landscape={landscape}>{title}</Kicker>
 
-      <View className="flex-row items-center" style={{ gap: 12, marginTop: 10 }}>
-        <Headshot p={p} size={52} />
-        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-          <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 21, lineHeight: 22, color: COLORS.text, textTransform: 'uppercase' }}>{p.name}</Text>
+      <View className="flex-row items-center" style={{ gap: 12, marginTop: landscape ? 8 : 10 }}>
+        <Headshot p={p} size={landscape ? 46 : 52} />
+        <View style={landscape ? { flex: 1, minWidth: 0, gap: 4 } : { flex: 1, gap: 4 }}>
+          <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: landscape ? 19 : 21, lineHeight: landscape ? 21 : 22, color: COLORS.text, textTransform: 'uppercase' }}>{p.name}</Text>
           {t ? (
             <View className="flex-row items-center" style={{ gap: 6 }}>
               <TeamBadge teamId={t.id} />
-              <Text style={{ fontFamily: FONT.body500, fontSize: 12.5, color: COLORS.muted }}>{getTeamNickname(t)}</Text>
+              <Text
+                numberOfLines={landscape ? 1 : undefined}
+                style={landscape
+                  ? { flex: 1, minWidth: 0, fontFamily: FONT.body500, fontSize: 12.5, color: COLORS.muted }
+                  : { fontFamily: FONT.body500, fontSize: 12.5, color: COLORS.muted }}
+              >
+                {getTeamNickname(t)}
+              </Text>
             </View>
           ) : null}
         </View>
       </View>
 
-      <View className="flex-row" style={{ gap: 22, marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: COLORS.line }}>
+      <View className="flex-row" style={{ gap: 22, marginTop: landscape ? 10 : 12, paddingTop: landscape ? 8 : 10, borderTopWidth: 1, borderTopColor: COLORS.line }}>
         {stats.map(([label, val], i) => (
           <View key={label}>
-            <Text style={{ fontFamily: FONT.cond800, fontSize: 20, lineHeight: 21, color: i === 0 ? tint : COLORS.text }}>{val}</Text>
-            <Text style={{ fontFamily: FONT.cond700, fontSize: 10.5, letterSpacing: 1.3, color: COLORS.dim }}>{label}</Text>
+            <Text style={{ fontFamily: FONT.cond800, fontSize: landscape ? 19 : 20, lineHeight: landscape ? 20 : 21, color: i === 0 ? tint : COLORS.text, fontVariant: landscape ? ['tabular-nums'] : undefined }}>{val}</Text>
+            <Text style={{ fontFamily: FONT.cond700, fontSize: landscape ? 12 : 10.5, letterSpacing: 1.3, color: COLORS.dim }}>{label}</Text>
           </View>
         ))}
       </View>
@@ -87,27 +96,30 @@ interface FinalsAwardCardProps {
   players: { [key: string]: Player };
   subtitle?: string;
   accentColor?: string;
+  fill?: string;
+  metaColor?: string;
 }
 
 /** The Finals MVP, in the champion screen's gold register. */
 export const FinalsAwardCard: React.FC<FinalsAwardCardProps> = ({
-  title, pId, players, subtitle = 'Campeão da NBA', accentColor = COLORS.gold,
+  title, pId, players, subtitle = 'Campeão da NBA', accentColor = COLORS.gold, fill, metaColor,
 }) => {
   const league = useLeague();
+  const landscape = useLandscape();
   const p = pId ? players[pId] : null;
   if (!pId || !p) return null;
 
   const s = p.seasonStats;
 
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={p.name} onPress={league?.openPlayer ? () => league.openPlayer!(p.id) : undefined} disabled={!league?.openPlayer} className="active:opacity-80">
-    <Panel bar={accentColor} padding={16}>
-      <Kicker color={accentColor}>{title}</Kicker>
-      <View className="flex-row items-center" style={{ gap: 12, marginTop: 10 }}>
-        <Headshot p={p} size={50} />
-        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-          <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 21, lineHeight: 22, color: COLORS.text, textTransform: 'uppercase' }}>{p.name}</Text>
-          <Text style={{ fontFamily: FONT.body500, fontSize: 12.5, color: COLORS.muted }}>
+    <Pressable accessibilityRole="button" accessibilityLabel={p.name} onPress={league?.openPlayer ? () => league.openPlayer!(p.id) : undefined} disabled={!league?.openPlayer} className="active:opacity-80" style={landscape ? { minHeight: LAYOUT.touch } : undefined}>
+    <Panel bar={accentColor} fill={fill} padding={landscape ? 12 : 16} radius={landscape ? 14 : undefined}>
+      <Kicker color={accentColor} landscape={landscape}>{title}</Kicker>
+      <View className="flex-row items-center" style={{ gap: 12, marginTop: landscape ? 8 : 10 }}>
+        <Headshot p={p} size={landscape ? 46 : 50} />
+        <View style={landscape ? { flex: 1, minWidth: 0, gap: 3 } : { flex: 1, gap: 3 }}>
+          <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: landscape ? 19 : 21, lineHeight: landscape ? 21 : 22, color: COLORS.text, textTransform: 'uppercase' }}>{p.name}</Text>
+          <Text numberOfLines={landscape ? 1 : undefined} style={{ fontFamily: FONT.body500, fontSize: 12.5, color: metaColor ?? COLORS.muted }}>
             {s && s.gp > 0
               ? `${s.ppg.toFixed(1)} pts · ${s.apg.toFixed(1)} ast · ${s.rpg.toFixed(1)} reb`
               : subtitle}
@@ -125,19 +137,22 @@ interface ChampionHeroProps {
 }
 
 /** Used only outside the champion screen (which paints its own hero). */
-export const ChampionHero: React.FC<ChampionHeroProps> = ({ team, gmTitles }) => (
-  <Panel bar={COLORS.gold} padding={16}>
-    <Kicker color={COLORS.gold}>Campeão da NBA</Kicker>
-    <View className="flex-row items-center" style={{ gap: 12, marginTop: 10 }}>
-      <TeamBadge teamId={team.id} width={52} height={52} />
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 28, lineHeight: 28, color: COLORS.text, textTransform: 'uppercase' }}>{getTeamNickname(team)}</Text>
-        {typeof gmTitles === 'number' ? (
-          <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.2, color: COLORS.gold, marginTop: 3, textTransform: 'uppercase' }}>
-            Seu {gmTitles}º título como GM
-          </Text>
-        ) : null}
+export const ChampionHero: React.FC<ChampionHeroProps> = ({ team, gmTitles }) => {
+  const landscape = useLandscape();
+  return (
+    <Panel bar={COLORS.gold} padding={landscape ? 14 : 16}>
+      <Kicker color={COLORS.gold} landscape={landscape}>Campeão da NBA</Kicker>
+      <View className="flex-row items-center" style={{ gap: 12, marginTop: 10 }}>
+        <TeamBadge teamId={team.id} width={52} height={52} />
+        <View style={landscape ? { flex: 1, minWidth: 0 } : { flex: 1 }}>
+          <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 28, lineHeight: 28, color: COLORS.text, textTransform: 'uppercase' }}>{getTeamNickname(team)}</Text>
+          {typeof gmTitles === 'number' ? (
+            <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.2, color: COLORS.gold, marginTop: 3, textTransform: 'uppercase' }}>
+              Seu {gmTitles}º título como GM
+            </Text>
+          ) : null}
+        </View>
       </View>
-    </View>
-  </Panel>
-);
+    </Panel>
+  );
+};
