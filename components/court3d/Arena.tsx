@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber/native';
 import * as THREE from 'three';
 
 import type { CourtState } from '../../services/watchDirector';
+import { getCachedCourtsideModel, loadCourtsideModel, type CourtsideModelGeometries } from './courtsideModel';
 import { useDisposeOnChange } from './dispose';
 import Hoop3D, { RIM_X } from './Hoop3D';
 import { QUALITY_PROFILES, type QualityProfile } from './quality';
@@ -645,6 +646,19 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
 }) {
   const { pbr, shadows, courtsideDetail } = quality;
 
+  // Session-cached courtside GLB; stays null while loading or after failure (procedural fallback).
+  const [glb, setGlb] = useState<CourtsideModelGeometries | null>(() => getCachedCourtsideModel());
+  useEffect(() => {
+    if (glb) return;
+    let live = true;
+    void loadCourtsideModel().then((loaded) => {
+      if (live && loaded) setGlb(loaded);
+    });
+    return () => {
+      live = false;
+    };
+  }, [glb]);
+
   const flare = useRef({ until: 0, last: scored ?? 0 });
   useEffect(() => {
     if (scored !== undefined && scored > flare.current.last) flare.current.until = nowS() + LED_HOLD;
@@ -658,19 +672,25 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
     sharedLedTex.offset.x = (sharedLedTex.offset.x + dt * (lit ? 0.24 : 0.065)) % 1;
   });
 
-  const furniture = useMemo(() => {
+  // Materials depend only on PBR tier, never on team colors, so match color changes never rebuild them.
+  const mats = useMemo(() => {
     const darkMetal = pbr
       ? new THREE.MeshStandardMaterial({ color: '#161922', roughness: 0.42, metalness: 0.65 })
       : new THREE.MeshLambertMaterial({ color: '#161922' });
     const leather = pbr
       ? new THREE.MeshStandardMaterial({ color: '#1c1f28', roughness: 0.58, metalness: 0.05 })
       : new THREE.MeshLambertMaterial({ color: '#1c1f28' });
-    const homePad = pbr
-      ? new THREE.MeshStandardMaterial({ color: primary, roughness: 0.54, metalness: 0.04 })
-      : new THREE.MeshLambertMaterial({ color: primary });
-    const awayPad = pbr
-      ? new THREE.MeshStandardMaterial({ color: awayPrimary ?? secondary, roughness: 0.54, metalness: 0.04 })
-      : new THREE.MeshLambertMaterial({ color: awayPrimary ?? secondary });
+    const chairMat = pbr
+      ? new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.62, metalness: 0.08, envMapIntensity: 0.6 })
+      : new THREE.MeshLambertMaterial({ color: '#ffffff', vertexColors: true });
+    const tableMat = pbr
+      ? new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.56, metalness: 0.16, envMapIntensity: 0.72 })
+      : new THREE.MeshLambertMaterial({ color: '#ffffff', vertexColors: true });
+    const cameraMat = pbr
+      ? new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.40, metalness: 0.45, envMapIntensity: 0.95 })
+      : new THREE.MeshLambertMaterial({ color: '#ffffff', vertexColors: true });
+    const fallbackChairMat = new THREE.MeshLambertMaterial({ color: '#ffffff' });
+    const seatedMat = new THREE.MeshLambertMaterial({ color: '#ffffff' });
     const screenGlow = new THREE.MeshBasicMaterial({ color: '#7dd3fc' });
     const tallyRed = new THREE.MeshBasicMaterial({ color: '#ff2b20' });
     const coolerMat = pbr
@@ -679,8 +699,117 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
     const coachSuit = pbr
       ? new THREE.MeshStandardMaterial({ color: '#1e222c', roughness: 0.72, metalness: 0.04 })
       : new THREE.MeshLambertMaterial({ color: '#1e222c' });
+    return {
+      darkMetal, leather, chairMat, tableMat, cameraMat, fallbackChairMat,
+      seatedMat, screenGlow, tallyRed, coolerMat, coachSuit,
+    };
+  }, [pbr]);
+  useDisposeOnChange(mats);
 
-    // Bench & VIP armchairs (cushioned seat + angled backrest + armrests, instanced!)
+  // Team-independent GLB InstancedMeshes (VIP chairs + 4 baseline TV cameras & tally lights).
+  // Disposed explicitly via InstancedMesh.dispose() so shared GLB geometries are never disposed.
+  const staticGlb = useMemo(() => {
+    if (!glb || !courtsideDetail) return null;
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const up = new THREE.Vector3(0, 1, 0);
+    const one = new THREE.Vector3(1, 1, 1);
+    const col = new THREE.Color('#3a4152');
+
+    const vipChairs = new THREE.InstancedMesh(glb.vip_chair, mats.chairMat, 29);
+    q.setFromAxisAngle(up, Math.PI);
+    for (let i = 0; i < 29; i++) {
+      m.compose(new THREE.Vector3((i - 14) * 2.4, 0, HALF_W + 7.6), q, one);
+      vipChairs.setMatrixAt(i, m);
+      vipChairs.setColorAt(i, col);
+    }
+    vipChairs.instanceMatrix.needsUpdate = true;
+    if (vipChairs.instanceColor) vipChairs.instanceColor.needsUpdate = true;
+    vipChairs.castShadow = shadows;
+    vipChairs.receiveShadow = shadows;
+    vipChairs.frustumCulled = false;
+
+    const camPlacements: readonly [number, number, number][] = [
+      [HALF_L + 6.5, 11.5, -Math.PI / 2 - 0.2],
+      [HALF_L + 6.5, -11.5, -Math.PI / 2 + 0.2],
+      [-(HALF_L + 6.5), 11.5, Math.PI / 2 + 0.2],
+      [-(HALF_L + 6.5), -11.5, Math.PI / 2 - 0.2],
+    ];
+    const tvCameras = new THREE.InstancedMesh(glb.tv_camera, mats.cameraMat, camPlacements.length);
+    const tvTallies = new THREE.InstancedMesh(glb.tv_tally, mats.tallyRed, camPlacements.length);
+    camPlacements.forEach(([bx, bz, ry], i) => {
+      q.setFromAxisAngle(up, ry);
+      m.compose(new THREE.Vector3(bx, 0, bz), q, one);
+      tvCameras.setMatrixAt(i, m);
+      tvTallies.setMatrixAt(i, m);
+    });
+    tvCameras.instanceMatrix.needsUpdate = true;
+    tvTallies.instanceMatrix.needsUpdate = true;
+    tvCameras.castShadow = shadows;
+    tvCameras.receiveShadow = shadows;
+    tvCameras.frustumCulled = false;
+    tvTallies.frustumCulled = false;
+
+    return { vipChairs, tvCameras, tvTallies };
+  }, [glb, mats.chairMat, mats.cameraMat, mats.tallyRed, shadows, courtsideDetail]);
+  useEffect(() => () => {
+    staticGlb?.vipChairs.dispose();
+    staticGlb?.tvCameras.dispose();
+    staticGlb?.tvTallies.dispose();
+  }, [staticGlb]);
+
+  // Color-dependent GLB bench chairs (20 team seats + 4 dark scorer's table official seats).
+  const glbBenchChairs = useMemo(() => {
+    if (!glb) return null;
+    const officialXs = [-7.6, -2.7, 2.7, 7.6];
+    const officialZ = -(HALF_W + 9.9);
+    const count = courtsideDetail ? 20 + officialXs.length : 20;
+    const benchChairs = new THREE.InstancedMesh(glb.bench_chair, mats.chairMat, count);
+    const m = new THREE.Matrix4();
+    const col = new THREE.Color();
+    const awayColor = awayPrimary ?? secondary;
+    let idx = 0;
+
+    for (let i = 0; i < 10; i++) {
+      m.makeTranslation(-12.5 - i * 2.1, 0, -(HALF_W + 7.5));
+      benchChairs.setMatrixAt(idx, m);
+      col.set(primary);
+      benchChairs.setColorAt(idx, col);
+      idx++;
+
+      m.makeTranslation(12.5 + i * 2.1, 0, -(HALF_W + 7.5));
+      benchChairs.setMatrixAt(idx, m);
+      col.set(awayColor);
+      benchChairs.setColorAt(idx, col);
+      idx++;
+    }
+
+    if (courtsideDetail) {
+      col.set('#2b3140');
+      for (const ox of officialXs) {
+        m.makeTranslation(ox, 0, officialZ);
+        benchChairs.setMatrixAt(idx, m);
+        benchChairs.setColorAt(idx, col);
+        idx++;
+      }
+    }
+
+    benchChairs.instanceMatrix.needsUpdate = true;
+    if (benchChairs.instanceColor) benchChairs.instanceColor.needsUpdate = true;
+    benchChairs.castShadow = shadows;
+    benchChairs.receiveShadow = shadows;
+    benchChairs.frustumCulled = false;
+    return benchChairs;
+  }, [glb, mats.chairMat, primary, secondary, awayPrimary, shadows, courtsideDetail]);
+  useEffect(() => () => {
+    glbBenchChairs?.dispose();
+  }, [glbBenchChairs]);
+
+  // Procedural fallback instanced chairs (used only while courtside.glb loads or on error).
+  const fallbackChairs = useMemo(() => {
+    if (glb) return null;
+    const officialXs = [-7.6, -2.7, 2.7, 7.6];
+    const officialZ = -(HALF_W + 9.9);
     const chairGeo = mergeParts([
       new THREE.BoxGeometry(1.75, 0.28, 1.55).translate(0, 1.35, 0),
       new THREE.BoxGeometry(1.75, 1.75, 0.26).translate(0, 2.25, -0.66),
@@ -693,26 +822,28 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
     ], ['position', 'normal', 'uv']);
 
     const chairPlacements: { x: number; z: number; ry: number; color: string }[] = [];
-    // Far sideline team benches: 10 seats home (-x), 10 seats away (+x)
     for (let i = 0; i < 10; i++) {
       chairPlacements.push({ x: -12.5 - i * 2.1, z: -(HALF_W + 7.5), ry: 0, color: primary });
       chairPlacements.push({ x: 12.5 + i * 2.1, z: -(HALF_W + 7.5), ry: 0, color: awayPrimary ?? secondary });
     }
-    // Near sideline VIP courtside armchairs
     if (courtsideDetail) {
+      for (const ox of officialXs) {
+        chairPlacements.push({ x: ox, z: officialZ, ry: 0, color: '#2b3140' });
+      }
       for (let i = -14; i <= 14; i++) {
-        chairPlacements.push({ x: i * 2.4, z: HALF_W + 7.6, ry: Math.PI, color: '#20242f' });
+        chairPlacements.push({ x: i * 2.4, z: HALF_W + 7.6, ry: Math.PI, color: '#3a4152' });
       }
     }
 
-    const chairs = new THREE.InstancedMesh(chairGeo, new THREE.MeshLambertMaterial({ color: '#ffffff' }), chairPlacements.length);
+    const chairs = new THREE.InstancedMesh(chairGeo, mats.fallbackChairMat, chairPlacements.length);
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
+    const one = new THREE.Vector3(1, 1, 1);
     const col = new THREE.Color();
     chairPlacements.forEach((cp, i) => {
       q.setFromAxisAngle(up, cp.ry);
-      m.compose(new THREE.Vector3(cp.x, 0, cp.z), q, new THREE.Vector3(1, 1, 1));
+      m.compose(new THREE.Vector3(cp.x, 0, cp.z), q, one);
       chairs.setMatrixAt(i, m);
       col.set(cp.color);
       chairs.setColorAt(i, col);
@@ -721,8 +852,20 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
     if (chairs.instanceColor) chairs.instanceColor.needsUpdate = true;
     chairs.castShadow = shadows;
     chairs.receiveShadow = shadows;
+    chairs.frustumCulled = false;
+    return chairs;
+  }, [glb, mats.fallbackChairMat, primary, secondary, awayPrimary, shadows, courtsideDetail]);
+  useEffect(() => () => {
+    if (!fallbackChairs) return;
+    fallbackChairs.geometry.dispose();
+    fallbackChairs.dispose();
+  }, [fallbackChairs]);
 
-    // Seated reserve players on both benches (7 home + 7 away + 4 scorer table officials)
+  // Seated reserve players on both benches (7 home + 7 away) + 4 officials behind scorer's table.
+  const seated = useMemo(() => {
+    if (!courtsideDetail) return null;
+    const officialXs = [-7.6, -2.7, 2.7, 7.6];
+    const officialZ = -(HALF_W + 9.9);
     const seatedTorsoGeo = mergeParts([
       new THREE.CylinderGeometry(0.46, 0.38, 1.75, 8).translate(0, 2.35, -0.15),
       new THREE.CylinderGeometry(0.20, 0.16, 1.25, 6).rotateX(Math.PI / 2).translate(-0.24, 1.55, 0.45),
@@ -734,54 +877,62 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
 
     const seatedList: { x: number; z: number; shirt: string; skin: string }[] = [];
     const skins = ['#f1c7a3', '#c88b62', '#8d5a3b', '#6b4029', '#b97a52', '#4a2c1d'];
-    if (courtsideDetail) {
-      for (let i = 0; i < 7; i++) {
-        seatedList.push({ x: -14.6 - i * 2.1, z: -(HALF_W + 7.5), shirt: primary, skin: skins[i % skins.length] });
-        seatedList.push({ x: 14.6 + i * 2.1, z: -(HALF_W + 7.5), shirt: awayPrimary ?? '#eaeaea', skin: skins[(i + 2) % skins.length] });
-      }
-      // 4 officials at the scorer's table
-      for (let i = 0; i < 4; i++) {
-        seatedList.push({ x: -6.0 + i * 4.0, z: -(HALF_W + 8.6), shirt: '#232836', skin: skins[(i + 1) % skins.length] });
-      }
+    for (let i = 0; i < 7; i++) {
+      seatedList.push({ x: -14.6 - i * 2.1, z: -(HALF_W + 7.5), shirt: primary, skin: skins[i % skins.length] });
+      seatedList.push({ x: 14.6 + i * 2.1, z: -(HALF_W + 7.5), shirt: awayPrimary ?? '#eaeaea', skin: skins[(i + 2) % skins.length] });
     }
-    const seatedBodies = new THREE.InstancedMesh(seatedTorsoGeo, new THREE.MeshLambertMaterial({ color: '#ffffff' }), Math.max(1, seatedList.length));
-    const seatedHeads = new THREE.InstancedMesh(seatedHeadGeo, new THREE.MeshLambertMaterial({ color: '#ffffff' }), Math.max(1, seatedList.length));
-    if (seatedList.length === 0) {
-      m.makeScale(0, 0, 0);
-      seatedBodies.setMatrixAt(0, m);
-      seatedHeads.setMatrixAt(0, m);
-    } else {
-      seatedList.forEach((sp, i) => {
-        m.makeTranslation(sp.x, 0, sp.z);
-        seatedBodies.setMatrixAt(i, m);
-        col.set(sp.shirt);
-        seatedBodies.setColorAt(i, col);
-        m.makeTranslation(sp.x, 3.55, sp.z - 0.15);
-        seatedHeads.setMatrixAt(i, m);
-        col.set(sp.skin);
-        seatedHeads.setColorAt(i, col);
-      });
-    }
-    seatedBodies.instanceMatrix.needsUpdate = true;
-    seatedHeads.instanceMatrix.needsUpdate = true;
-    if (seatedBodies.instanceColor) seatedBodies.instanceColor.needsUpdate = true;
-    if (seatedHeads.instanceColor) seatedHeads.instanceColor.needsUpdate = true;
+    officialXs.forEach((ox, i) => {
+      seatedList.push({ x: ox, z: officialZ, shirt: '#232836', skin: skins[(i + 1) % skins.length] });
+    });
 
-    return {
-      darkMetal, leather, homePad, awayPad, screenGlow, tallyRed, coolerMat, coachSuit,
-      chairs, seatedBodies, seatedHeads,
-    };
-  }, [primary, secondary, awayPrimary, pbr, shadows, courtsideDetail]);
-  useDisposeOnChange(furniture);
+    const bodies = new THREE.InstancedMesh(seatedTorsoGeo, mats.seatedMat, seatedList.length);
+    const heads = new THREE.InstancedMesh(seatedHeadGeo, mats.seatedMat, seatedList.length);
+    const m = new THREE.Matrix4();
+    const col = new THREE.Color();
+    // Slight forward/upward offset so seated torsos clear the reclined backrest and thighs rest on the y~1.48 cushion.
+    const seatDy = 0.05;
+    const seatDz = 0.10;
+    seatedList.forEach((sp, i) => {
+      m.makeTranslation(sp.x, seatDy, sp.z + seatDz);
+      bodies.setMatrixAt(i, m);
+      col.set(sp.shirt);
+      bodies.setColorAt(i, col);
+      m.makeTranslation(sp.x, 3.55 + seatDy, sp.z - 0.15 + seatDz);
+      heads.setMatrixAt(i, m);
+      col.set(sp.skin);
+      heads.setColorAt(i, col);
+    });
+    bodies.instanceMatrix.needsUpdate = true;
+    heads.instanceMatrix.needsUpdate = true;
+    if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true;
+    if (heads.instanceColor) heads.instanceColor.needsUpdate = true;
+    bodies.frustumCulled = false;
+    heads.frustumCulled = false;
+
+    return { bodies, heads };
+  }, [mats.seatedMat, primary, awayPrimary, courtsideDetail]);
+  useEffect(() => () => {
+    if (!seated) return;
+    seated.bodies.geometry.dispose();
+    seated.bodies.dispose();
+    seated.heads.geometry.dispose();
+    seated.heads.dispose();
+  }, [seated]);
 
   const sideLedZ = -(HALF_W + 5.6);
   const endLedX = HALF_L + 11.4;
+  const fallbackCamPlacements: readonly [number, number, number][] = [
+    [HALF_L + 6.5, 11.5, -Math.PI / 2 - 0.2],
+    [HALF_L + 6.5, -11.5, -Math.PI / 2 + 0.2],
+    [-(HALF_L + 6.5), 11.5, Math.PI / 2 + 0.2],
+    [-(HALF_L + 6.5), -11.5, Math.PI / 2 - 0.2],
+  ];
 
   return (
     <group>
       {/* Far sideline LED board with beveled matte-black hardware frame */}
       <group position={[0, 1.35, sideLedZ]}>
-        <mesh position={[0, 0, -0.35]} material={furniture.darkMetal}>
+        <mesh position={[0, 0, -0.35]} material={mats.darkMetal}>
           <boxGeometry args={[100.8, 2.86, 0.65]} />
         </mesh>
         <mesh material={sharedLedMat}>
@@ -792,7 +943,7 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
       {/* Baseline LED boards behind both hoops */}
       {[1, -1].map((s) => (
         <group key={s} position={[s * endLedX, 1.35, 0]} rotation={[0, s > 0 ? -Math.PI / 2 : Math.PI / 2, 0]}>
-          <mesh position={[0, 0, -0.35]} material={furniture.darkMetal}>
+          <mesh position={[0, 0, -0.35]} material={mats.darkMetal}>
             <boxGeometry args={[52.8, 2.86, 0.65]} />
           </mesh>
           <mesh material={sharedLedMat}>
@@ -801,34 +952,54 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
         </group>
       ))}
 
-      {/* Pro Scorer's Table at midcourt behind the LED fascia, with 3 glowing stat monitors */}
+      {/* Pro Scorer's Table at midcourt behind the LED fascia (GLB when loaded, procedural fallback otherwise) */}
       <group position={[0, 0, -(HALF_W + 7.6)]}>
-        <mesh position={[0, 1.45, 0]} material={furniture.darkMetal} castShadow={shadows} receiveShadow={shadows}>
-          <boxGeometry args={[20.5, 2.9, 3.0]} />
-        </mesh>
-        <mesh position={[0, 2.95, 0]} material={furniture.leather}>
-          <boxGeometry args={[21.0, 0.16, 3.4]} />
-        </mesh>
-        {courtsideDetail ? (
+        {glb ? (
           <>
-            {[-5.5, 0, 5.5].map((mx, i) => (
-              <group key={i} position={[mx, 3.05, -0.2]}>
-                <mesh position={[0, 0.45, -0.25]} rotation={[-0.25, 0, 0]} material={furniture.darkMetal}>
-                  <boxGeometry args={[1.6, 1.0, 0.1]} />
-                </mesh>
-                <mesh position={[0, 0.45, -0.19]} rotation={[-0.25, 0, 0]} material={furniture.screenGlow}>
-                  <planeGeometry args={[1.45, 0.85]} />
-                </mesh>
-              </group>
-            ))}
+            <mesh geometry={glb.table_body} material={mats.tableMat} castShadow={shadows} receiveShadow={shadows} />
+            <mesh geometry={glb.table_screens} material={mats.screenGlow} />
           </>
-        ) : null}
+        ) : (
+          <>
+            <mesh position={[0, 1.45, 0]} material={mats.darkMetal} castShadow={shadows} receiveShadow={shadows}>
+              <boxGeometry args={[20.5, 2.9, 3.0]} />
+            </mesh>
+            <mesh position={[0, 2.95, 0]} material={mats.leather}>
+              <boxGeometry args={[21.0, 0.16, 3.4]} />
+            </mesh>
+            {courtsideDetail ? (
+              <>
+                {[-5.5, 0, 5.5].map((mx, i) => (
+                  <group key={i} position={[mx, 3.05, -0.2]}>
+                    <mesh position={[0, 0.45, -0.25]} rotation={[-0.25, 0, 0]} material={mats.darkMetal}>
+                      <boxGeometry args={[1.6, 1.0, 0.1]} />
+                    </mesh>
+                    <mesh position={[0, 0.45, -0.19]} rotation={[-0.25, 0, 0]} material={mats.screenGlow}>
+                      <planeGeometry args={[1.45, 0.85]} />
+                    </mesh>
+                  </group>
+                ))}
+              </>
+            ) : null}
+          </>
+        )}
       </group>
 
-      {/* Team bench chairs + VIP courtside armchairs + seated reserves */}
-      <primitive object={furniture.chairs} />
-      <primitive object={furniture.seatedBodies} />
-      <primitive object={furniture.seatedHeads} />
+      {/* Team bench chairs + official chairs + VIP courtside armchairs + seated reserves */}
+      {glb ? (
+        <>
+          {glbBenchChairs ? <primitive object={glbBenchChairs} /> : null}
+          {staticGlb ? <primitive object={staticGlb.vipChairs} /> : null}
+        </>
+      ) : (
+        fallbackChairs ? <primitive object={fallbackChairs} /> : null
+      )}
+      {seated ? (
+        <>
+          <primitive object={seated.bodies} />
+          <primitive object={seated.heads} />
+        </>
+      ) : null}
 
       {/* Standing Head Coaches & Gatorade Coolers on each team sideline */}
       {courtsideDetail ? (
@@ -836,10 +1007,10 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
           {[-12.2, 12.2].map((cx, i) => (
             <group key={i} position={[cx, 0, -(HALF_W + 5.8)]}>
               {/* Standing Head Coach in dark blazer */}
-              <mesh position={[0, 1.4, 0]} material={furniture.coachSuit} castShadow={shadows}>
+              <mesh position={[0, 1.4, 0]} material={mats.coachSuit} castShadow={shadows}>
                 <cylinderGeometry args={[0.38, 0.34, 2.8, 8]} />
               </mesh>
-              <mesh position={[0, 3.9, 0]} material={furniture.coachSuit} castShadow={shadows}>
+              <mesh position={[0, 3.9, 0]} material={mats.coachSuit} castShadow={shadows}>
                 <cylinderGeometry args={[0.50, 0.42, 2.1, 8]} />
               </mesh>
               <mesh position={[0, 5.3, 0]}>
@@ -851,36 +1022,38 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
           {/* Sideline Gatorade coolers beside each bench */}
           {[-34.5, 34.5].map((gx, i) => (
             <group key={i} position={[gx, 0, -(HALF_W + 7.2)]}>
-              <mesh position={[0, 1.2, 0]} material={furniture.darkMetal}>
+              <mesh position={[0, 1.2, 0]} material={mats.darkMetal}>
                 <boxGeometry args={[1.8, 2.4, 1.8]} />
               </mesh>
-              <mesh position={[0, 3.1, 0]} material={furniture.coolerMat}>
+              <mesh position={[0, 3.1, 0]} material={mats.coolerMat}>
                 <cylinderGeometry args={[0.72, 0.68, 1.7, 12]} />
               </mesh>
             </group>
           ))}
-          {/* 4 Baseline Broadcast TV Cameras with tally lights */}
-          {[
-            [HALF_L + 6.5, 11.5, -Math.PI / 2 - 0.2],
-            [HALF_L + 6.5, -11.5, -Math.PI / 2 + 0.2],
-            [-(HALF_L + 6.5), 11.5, Math.PI / 2 + 0.2],
-            [-(HALF_L + 6.5), -11.5, Math.PI / 2 - 0.2],
-          ].map(([bx, bz, ry], i) => (
-            <group key={i} position={[bx, 0, bz]} rotation={[0, ry, 0]}>
-              <mesh position={[0, 1.6, 0]} material={furniture.darkMetal}>
-                <cylinderGeometry args={[0.12, 0.55, 3.2, 6]} />
-              </mesh>
-              <mesh position={[0, 3.4, 0.2]} material={furniture.darkMetal}>
-                <boxGeometry args={[0.9, 0.85, 1.9]} />
-              </mesh>
-              <mesh position={[0, 3.4, 1.35]} rotation={[Math.PI / 2, 0, 0]} material={furniture.darkMetal}>
-                <cylinderGeometry args={[0.34, 0.24, 0.75, 10]} />
-              </mesh>
-              <mesh position={[0, 3.92, 0.85]} material={furniture.tallyRed}>
-                <sphereGeometry args={[0.09, 6, 6]} />
-              </mesh>
-            </group>
-          ))}
+          {/* 4 Baseline Broadcast TV Cameras with tally lights (GLB instanced or procedural fallback) */}
+          {glb && staticGlb ? (
+            <>
+              <primitive object={staticGlb.tvCameras} />
+              <primitive object={staticGlb.tvTallies} />
+            </>
+          ) : (
+            fallbackCamPlacements.map(([bx, bz, ry], i) => (
+              <group key={i} position={[bx, 0, bz]} rotation={[0, ry, 0]}>
+                <mesh position={[0, 1.6, 0]} material={mats.darkMetal}>
+                  <cylinderGeometry args={[0.12, 0.55, 3.2, 6]} />
+                </mesh>
+                <mesh position={[0, 3.4, 0.2]} material={mats.darkMetal}>
+                  <boxGeometry args={[0.9, 0.85, 1.9]} />
+                </mesh>
+                <mesh position={[0, 3.4, 1.35]} rotation={[Math.PI / 2, 0, 0]} material={mats.darkMetal}>
+                  <cylinderGeometry args={[0.34, 0.24, 0.75, 10]} />
+                </mesh>
+                <mesh position={[0, 3.92, 0.85]} material={mats.tallyRed}>
+                  <sphereGeometry args={[0.09, 6, 6]} />
+                </mesh>
+              </group>
+            ))
+          )}
         </>
       ) : null}
     </group>

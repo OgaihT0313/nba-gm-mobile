@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber/native';
 import * as THREE from 'three';
 
 import type { CourtState } from '../../services/watchDirector';
 import type { QualityProfile } from './quality';
 import { useDisposeOnChange } from './dispose';
+import { getCachedHoopModel, loadHoopModel, type HoopModelGeometries } from './hoopModel';
 import { buildNetTexture } from './textures';
 
 const HALF_L = 47;
@@ -13,12 +14,20 @@ export const RIM_X = 41.75;
 const RIM_Y = 10;
 const NET_SETTLE = 0.78;
 
-/** Merge an array of indexed BufferGeometries into one draw call (disposes inputs). */
-function mergeGeos(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  const clean = parts.map((g) => (g.index ? g : g.toNonIndexed()));
-  const hasIndex = clean.every((g) => !!g.index);
+/** Merge BufferGeometries into one draw call (disposes inputs). Handles mixed indexed/non-indexed parts. */
+function mergeGeos(parts: THREE.BufferGeometry[], includeUv = false): THREE.BufferGeometry {
+  const allIndexed = parts.every((g) => g.index !== null);
+  const owned: THREE.BufferGeometry[] = [];
+  const clean = parts.map((g) => {
+    if (allIndexed || !g.index) return g;
+    const nonIdx = g.toNonIndexed();
+    owned.push(nonIdx);
+    return nonIdx;
+  });
+
   const posList: Float32Array[] = [];
   const normList: Float32Array[] = [];
+  const uvList: Float32Array[] = [];
   let totalVerts = 0;
 
   for (const g of clean) {
@@ -27,37 +36,54 @@ function mergeGeos(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
     const n = g.getAttribute('normal');
     posList.push(p.array as Float32Array);
     normList.push(n.array as Float32Array);
+    if (includeUv) {
+      const uv = g.getAttribute('uv');
+      uvList.push(uv.array as Float32Array);
+    }
     totalVerts += p.count;
   }
 
   const posOut = new Float32Array(totalVerts * 3);
   const normOut = new Float32Array(totalVerts * 3);
-  let off = 0;
+  const uvOut = includeUv ? new Float32Array(totalVerts * 2) : null;
+  let off3 = 0;
+  let off2 = 0;
   for (let i = 0; i < clean.length; i++) {
-    posOut.set(posList[i], off);
-    normOut.set(normList[i], off);
-    off += posList[i].length;
+    posOut.set(posList[i], off3);
+    normOut.set(normList[i], off3);
+    off3 += posList[i].length;
+    if (uvOut) {
+      uvOut.set(uvList[i], off2);
+      off2 += uvList[i].length;
+    }
   }
 
   const merged = new THREE.BufferGeometry();
   merged.setAttribute('position', new THREE.BufferAttribute(posOut, 3));
   merged.setAttribute('normal', new THREE.BufferAttribute(normOut, 3));
+  if (uvOut) {
+    merged.setAttribute('uv', new THREE.BufferAttribute(uvOut, 2));
+  }
 
-  if (hasIndex) {
+  if (allIndexed) {
     const idx: number[] = [];
     let base = 0;
     for (const g of clean) {
-      const gi = g.index!;
-      for (let k = 0; k < gi.count; k++) idx.push(gi.getX(k) + base);
+      const gi = g.index;
+      if (gi) {
+        for (let k = 0; k < gi.count; k++) idx.push(gi.getX(k) + base);
+      }
       base += g.getAttribute('position').count;
     }
     merged.setIndex(idx);
   }
-  parts.forEach((g) => g.dispose());
+
+  for (const g of owned) g.dispose();
+  for (const g of parts) g.dispose();
   return merged;
 }
 
-/** Build a cylinder segment connecting two 3D points (great for struts, pistons, net cords). */
+/** Build a cylinder segment connecting two 3D points (used by procedural net and fallback stanchion). */
 function strutBetween(a: THREE.Vector3, b: THREE.Vector3, rTop: number, rBot: number, segs = 8): THREE.BufferGeometry {
   const dir = new THREE.Vector3().subVectors(b, a);
   const len = dir.length();
@@ -72,7 +98,7 @@ function strutBetween(a: THREE.Vector3, b: THREE.Vector3, rTop: number, rBot: nu
 /**
  * Real 3D woven basketball net: 12 clockwise + 12 counter-clockwise helical
  * braided nylon cords with realistic waist pinch and bottom flare, merged into
- * one single BufferGeometry (1 draw call!).
+ * one single BufferGeometry (1 draw call).
  */
 let cachedWovenNetGeo: THREE.BufferGeometry | null = null;
 function getWovenNetGeometry(): THREE.BufferGeometry {
@@ -120,10 +146,81 @@ function getWovenNetGeometry(): THREE.BufferGeometry {
   return cachedWovenNetGeo;
 }
 
-/** Sculpted NBA padded stanchion base (tapered, beveled pro silhouette in local +x away from court). */
-let cachedBasePadGeo: THREE.BufferGeometry | null = null;
-function getBasePadGeometry(): THREE.BufferGeometry {
-  if (cachedBasePadGeo) return cachedBasePadGeo;
+/* ------------------------------------------------------------------ */
+/* Code-driven backboard glass, official lines, LEDs & shot screens.   */
+/* ------------------------------------------------------------------ */
+
+let cachedGlassGeo: THREE.BufferGeometry | null = null;
+function getGlassGeometry(): THREE.BufferGeometry {
+  if (cachedGlassGeo) return cachedGlassGeo;
+  cachedGlassGeo = new THREE.BoxGeometry(0.11, 3.5, 6.0).translate(BOARD_FACE, 10.75, 0);
+  return cachedGlassGeo;
+}
+
+/** White inner border + official 24 x 18 in shooter's square painted onto the glass face. */
+let cachedBoardLinesGeo: THREE.BufferGeometry | null = null;
+function getBoardLinesGeometry(): THREE.BufferGeometry {
+  if (cachedBoardLinesGeo) return cachedBoardLinesGeo;
+  const bx = BOARD_FACE - 0.08;
+  const lines: [number, number, number, number][] = [
+    // Outer white frame inset
+    [12.42, 0, 0.13, 5.88], [9.08, 0, 0.13, 5.88],
+    [10.75, 2.92, 3.38, 0.13], [10.75, -2.92, 3.38, 0.13],
+    // Official 24x18 in shooter's square
+    [11.50, 0, 0.12, 2.04], [10.00, 0, 0.12, 2.04],
+    [10.75, 0.98, 1.54, 0.12], [10.75, -0.98, 1.54, 0.12],
+  ];
+  cachedBoardLinesGeo = mergeGeos(
+    lines.map(([y, z, h, w]) => new THREE.BoxGeometry(0.025, h, w).translate(bx, y, z)),
+  );
+  return cachedBoardLinesGeo;
+}
+
+/** Red perimeter LED strip around the backboard glass. */
+let cachedLedEdgeGeo: THREE.BufferGeometry | null = null;
+function getLedEdgeGeometry(): THREE.BufferGeometry {
+  if (cachedLedEdgeGeo) return cachedLedEdgeGeo;
+  const t = 0.085;
+  const bx = BOARD_FACE - 0.02;
+  cachedLedEdgeGeo = mergeGeos([
+    new THREE.BoxGeometry(0.11, t, 6.02).translate(bx, 12.5 + t / 2, 0),
+    new THREE.BoxGeometry(0.11, t, 6.02).translate(bx, 9.0 - t / 2, 0),
+    new THREE.BoxGeometry(0.11, 3.5 + 2 * t, t).translate(bx, 10.75, 3.0 + t / 2),
+    new THREE.BoxGeometry(0.11, 3.5 + 2 * t, t).translate(bx, 10.75, -3.0 - t / 2),
+  ]);
+  return cachedLedEdgeGeo;
+}
+
+/** Top shot-clock LED status bar (turns bright red on violation). */
+let cachedClockTopLedGeo: THREE.BufferGeometry | null = null;
+function getClockTopLedGeometry(): THREE.BufferGeometry {
+  if (cachedClockTopLedGeo) return cachedClockTopLedGeo;
+  cachedClockTopLedGeo = new THREE.BoxGeometry(0.26, 0.10, 2.6).translate(BOARD_FACE, 14.38, 0);
+  return cachedClockTopLedGeo;
+}
+
+/** Front and rear 24-second display faces merged into one draw call with UVs preserved. */
+let cachedShotClockScreensGeo: THREE.BufferGeometry | null = null;
+function getShotClockScreensGeometry(): THREE.BufferGeometry {
+  if (cachedShotClockScreensGeo) return cachedShotClockScreensGeo;
+  const front = new THREE.PlaneGeometry(2.55, 0.92)
+    .rotateY(-Math.PI / 2)
+    .translate(BOARD_FACE - 0.49, 13.65, 0);
+  const back = new THREE.PlaneGeometry(2.55, 0.92)
+    .rotateY(Math.PI / 2)
+    .translate(BOARD_FACE + 0.49, 13.65, 0);
+  cachedShotClockScreensGeo = mergeGeos([front, back], true);
+  return cachedShotClockScreensGeo;
+}
+
+/* ------------------------------------------------------------------ */
+/* Procedural fallback geometries (used while hoop.glb loads or fails).*/
+/* ------------------------------------------------------------------ */
+
+let cachedFallbackPadGeo: THREE.BufferGeometry | null = null;
+function getFallbackPadGeometry(): THREE.BufferGeometry {
+  if (cachedFallbackPadGeo) return cachedFallbackPadGeo;
+  const baseFront = HALF_L + 2.8;
   const shape = new THREE.Shape();
   // Profile in XY (x = 0 at court-facing front pad, x = 6.2 at rear, y = 0.25..4.8)
   shape.moveTo(0.0, 0.28);
@@ -134,32 +231,34 @@ function getBasePadGeometry(): THREE.BufferGeometry {
   shape.lineTo(6.35, 0.28);
   shape.closePath();
 
-  const geo = new THREE.ExtrudeGeometry(shape, {
+  const basePad = new THREE.ExtrudeGeometry(shape, {
     depth: 5.4,
     bevelEnabled: true,
     bevelThickness: 0.28,
     bevelSize: 0.24,
     bevelSegments: 4,
   });
-  geo.translate(0, 0, -2.7);
-  cachedBasePadGeo = geo;
-  return geo;
+  basePad.translate(baseFront, 0, -2.7);
+
+  const boomPad = new THREE.BoxGeometry(5.4, 1.02, 1.06)
+    .rotateZ(0.19)
+    .translate(BOARD_FACE + 3.4, 11.88, 0);
+
+  // U-shaped wrap around bottom & lower sides of the 6 ft wide backboard
+  const boardBot = new THREE.BoxGeometry(0.36, 0.34, 6.32).translate(BOARD_FACE, 8.83, 0);
+  const boardL = new THREE.BoxGeometry(0.36, 1.15, 0.26).translate(BOARD_FACE, 9.40, 3.06);
+  const boardR = new THREE.BoxGeometry(0.36, 1.15, 0.26).translate(BOARD_FACE, 9.40, -3.06);
+
+  cachedFallbackPadGeo = mergeGeos([basePad, boomPad, boardBot, boardL, boardR]);
+  return cachedFallbackPadGeo;
 }
 
-/** Molded bottom corner-wrap safety pad under the glass backboard. */
-let cachedBoardPadGeo: THREE.BufferGeometry | null = null;
-function getBoardPadGeometry(): THREE.BufferGeometry {
-  if (cachedBoardPadGeo) return cachedBoardPadGeo;
-  // U-shaped wrap around bottom & lower sides of the 6 ft wide backboard (z in [-3.15, 3.15])
-  const parts = [
-    // Bottom horizontal cushion
-    new THREE.BoxGeometry(0.36, 0.34, 6.32).translate(0, 8.83, 0),
-    // Left & right corner up-wraps (real NBA boards wrap ~14 in up the sides)
-    new THREE.BoxGeometry(0.36, 1.15, 0.26).translate(0, 9.40, 3.06),
-    new THREE.BoxGeometry(0.36, 1.15, 0.26).translate(0, 9.40, -3.06),
-  ];
-  cachedBoardPadGeo = mergeGeos(parts);
-  return cachedBoardPadGeo;
+let cachedFallbackTrimGeo: THREE.BufferGeometry | null = null;
+function getFallbackTrimGeometry(): THREE.BufferGeometry {
+  if (cachedFallbackTrimGeo) return cachedFallbackTrimGeo;
+  const baseFront = HALF_L + 2.8;
+  cachedFallbackTrimGeo = new THREE.BoxGeometry(0.10, 0.55, 5.45).translate(baseFront - 0.26, 2.35, 0);
+  return cachedFallbackTrimGeo;
 }
 
 /** Merged structural dark-steel stanchion frame, boom arm, H-spider, and shot clock brackets. */
@@ -240,33 +339,16 @@ function getAluminumFrameGeometry(): THREE.BufferGeometry {
   return cachedAluminumFrameGeo;
 }
 
-/** White inner border + official 24 x 18 in shooter's square painted onto the glass face. */
-let cachedBoardLinesGeo: THREE.BufferGeometry | null = null;
-function getBoardLinesGeometry(): THREE.BufferGeometry {
-  if (cachedBoardLinesGeo) return cachedBoardLinesGeo;
-  const bx = BOARD_FACE - 0.08;
-  const lines: [number, number, number, number][] = [
-    // Outer white frame inset
-    [12.42, 0, 0.13, 5.88], [9.08, 0, 0.13, 5.88],
-    [10.75, 2.92, 3.38, 0.13], [10.75, -2.92, 3.38, 0.13],
-    // Official 24x18 in shooter's square
-    [11.50, 0, 0.12, 2.04], [10.00, 0, 0.12, 2.04],
-    [10.75, 0.98, 1.54, 0.12], [10.75, -0.98, 1.54, 0.12],
-  ];
-  cachedBoardLinesGeo = mergeGeos(
-    lines.map(([y, z, h, w]) => new THREE.BoxGeometry(0.025, h, w).translate(bx, y, z)),
-  );
-  return cachedBoardLinesGeo;
-}
-
-/** Rim breakaway bracket, spring box, and 12 under-rim wire hooks (in rim local space, +x toward glass). */
-let cachedRimMountGeo: THREE.BufferGeometry | null = null;
-function getRimMountGeometry(): THREE.BufferGeometry {
-  if (cachedRimMountGeo) return cachedRimMountGeo;
+/** Fallback breakaway rim ring, bracket, spring box, and 12 under-rim wire hooks (rim local space). */
+let cachedFallbackRimGeo: THREE.BufferGeometry | null = null;
+function getFallbackRimGeometry(): THREE.BufferGeometry {
+  if (cachedFallbackRimGeo) return cachedFallbackRimGeo;
   const toBoard = BOARD_FACE - RIM_X; // 1.25 ft
   const arm = toBoard - 0.72;
   const parts: THREE.BufferGeometry[] = [
-    // Heavy steel backboard mounting plate + 4 bolt bosses
+    // Rim ring
+    new THREE.TorusGeometry(0.75, 0.056, 12, 36).rotateX(Math.PI / 2),
+    // Heavy steel backboard mounting plate
     new THREE.BoxGeometry(0.11, 0.96, 1.08).translate(toBoard - 0.10, -0.22, 0),
     // Breakaway spring housing box
     new THREE.BoxGeometry(arm + 0.14, 0.24, 0.56).translate(0.70 + arm / 2, -0.06, 0),
@@ -284,8 +366,8 @@ function getRimMountGeometry(): THREE.BufferGeometry {
         .translate(Math.cos(a) * 0.75, -0.055, Math.sin(a) * 0.75),
     );
   }
-  cachedRimMountGeo = mergeGeos(parts);
-  return cachedRimMountGeo;
+  cachedFallbackRimGeo = mergeGeos(parts);
+  return cachedFallbackRimGeo;
 }
 
 export interface Hoop3DProps {
@@ -303,23 +385,36 @@ export default function Hoop3D({
 }: Hoop3DProps) {
   const { pbr, shadows, wovenNet3D } = quality;
 
-  // Materials — PBR with arena envMap on Ultra/High, Lambert fallback on Low.
+  // Shared GLB geometries loaded once per session; stays null on fallback while loading or on error.
+  const [glb, setGlb] = useState<HoopModelGeometries | null>(() => getCachedHoopModel());
+  useEffect(() => {
+    if (glb) return;
+    let live = true;
+    void loadHoopModel().then((loaded) => {
+      if (live && loaded) setGlb(loaded);
+    });
+    return () => {
+      live = false;
+    };
+  }, [glb]);
+
+  // Materials — PBR with arena envMap on Ultra/High, Lambert on Low (shared by GLB and fallback).
   const mats = useMemo(() => {
     const pad = pbr
-      ? new THREE.MeshStandardMaterial({ color: primary, roughness: 0.52, metalness: 0.04, envMapIntensity: 0.65 })
+      ? new THREE.MeshStandardMaterial({ color: primary, roughness: 0.74, metalness: 0.02, envMapIntensity: 0.42 })
       : new THREE.MeshLambertMaterial({ color: primary });
     const trim = pbr
-      ? new THREE.MeshStandardMaterial({ color: secondary, roughness: 0.44, metalness: 0.08, envMapIntensity: 0.8 })
+      ? new THREE.MeshStandardMaterial({ color: secondary, roughness: 0.62, metalness: 0.04, envMapIntensity: 0.52 })
       : new THREE.MeshLambertMaterial({ color: secondary });
     const steel = pbr
-      ? new THREE.MeshStandardMaterial({ color: '#1a1d24', roughness: 0.36, metalness: 0.72, envMapIntensity: 1.1 })
-      : new THREE.MeshLambertMaterial({ color: '#1a1d24' });
+      ? new THREE.MeshStandardMaterial({ color: '#2c323e', roughness: 0.42, metalness: 0.58, envMapIntensity: 1.15 })
+      : new THREE.MeshLambertMaterial({ color: '#323846' });
     const chrome = pbr
-      ? new THREE.MeshStandardMaterial({ color: '#d8dee8', roughness: 0.14, metalness: 0.94, envMapIntensity: 1.5 })
-      : new THREE.MeshLambertMaterial({ color: '#b4bcc8' });
+      ? new THREE.MeshStandardMaterial({ color: '#dce2ec', roughness: 0.14, metalness: 0.94, envMapIntensity: 1.55 })
+      : new THREE.MeshLambertMaterial({ color: '#bcc4d0' });
     const alum = pbr
-      ? new THREE.MeshStandardMaterial({ color: '#aeb6c2', roughness: 0.24, metalness: 0.86, envMapIntensity: 1.3 })
-      : new THREE.MeshLambertMaterial({ color: '#9ca4b0' });
+      ? new THREE.MeshStandardMaterial({ color: '#b4bcc8', roughness: 0.26, metalness: 0.85, envMapIntensity: 1.3 })
+      : new THREE.MeshLambertMaterial({ color: '#a2aab6' });
     const glass = pbr
       ? new THREE.MeshStandardMaterial({
           color: '#dcebf7', roughness: 0.05, metalness: 0.12,
@@ -328,7 +423,7 @@ export default function Hoop3D({
       : new THREE.MeshPhongMaterial({ color: '#d8e6f2', transparent: true, opacity: 0.22, shininess: 90, depthWrite: false });
     const white = new THREE.MeshBasicMaterial({ color: '#f6f7fa' });
     const rim = pbr
-      ? new THREE.MeshStandardMaterial({ color: '#ff4b12', roughness: 0.26, metalness: 0.62, envMapIntensity: 1.25 })
+      ? new THREE.MeshStandardMaterial({ color: '#ff4b12', roughness: 0.28, metalness: 0.58, envMapIntensity: 1.25 })
       : new THREE.MeshLambertMaterial({ color: '#ff4f12' });
     const netMat = wovenNet3D
       ? (pbr
@@ -368,18 +463,6 @@ export default function Hoop3D({
   // The woven geometry is cached for every hoop; only the lathe is this one's.
   useEffect(() => () => { if (!wovenNet3D) netMesh.geometry.dispose(); }, [netMesh, wovenNet3D]);
 
-  // Red perimeter LED strip around the backboard glass.
-  const ledEdgeGeo = useMemo(() => {
-    const t = 0.085;
-    const bx = BOARD_FACE - 0.02;
-    return mergeGeos([
-      new THREE.BoxGeometry(0.11, t, 6.02).translate(bx, 12.5 + t / 2, 0),
-      new THREE.BoxGeometry(0.11, t, 6.02).translate(bx, 9.0 - t / 2, 0),
-      new THREE.BoxGeometry(0.11, 3.5 + 2 * t, t).translate(bx, 10.75, 3.0 + t / 2),
-      new THREE.BoxGeometry(0.11, 3.5 + 2 * t, t).translate(bx, 10.75, -3.0 - t / 2),
-    ]);
-  }, []);
-
   const pivot = useMemo(() => new THREE.Group(), []);
   const ripple = useRef({ t: NET_SETTLE, lastY: 20 });
   const kick = useRef(0);
@@ -412,66 +495,43 @@ export default function Hoop3D({
     pivot.rotation.z = 0.16 * kick.current * Math.cos((1 - kick.current) * 18);
   });
 
-  // Build everything once for +x hoop, then mirror cleanly via rotationY = Math.PI for -x hoop!
-  const baseFront = HALF_L + 2.8;
+  // Select GLB geometries when ready, otherwise procedural fallback (never both visible).
+  const padGeo = glb ? glb.pad : getFallbackPadGeometry();
+  const trimGeo = glb ? glb.trim : getFallbackTrimGeometry();
+  const steelGeo = glb ? glb.steel : getSteelFrameGeometry();
+  const chromeGeo = glb ? glb.chrome : getChromeGeometry();
+  const alumGeo = glb ? glb.alum : getAluminumFrameGeometry();
+  const rimGeo = glb ? glb.rim : getFallbackRimGeometry();
+
+  // Build everything once for +x hoop, then mirror cleanly via rotationY = Math.PI for -x hoop.
   return (
     <group rotation={[0, side > 0 ? 0 : Math.PI, 0]}>
-      {/* Sculpted beveled padded stanchion base */}
-      <mesh
-        geometry={getBasePadGeometry()}
-        material={mats.pad}
-        position={[baseFront, 0, 0]}
-        castShadow={shadows}
-        receiveShadow={shadows}
-      />
-      {/* Front secondary-color accent chevron band on the stanchion padding */}
-      <mesh position={[baseFront - 0.26, 2.35, 0]} material={mats.trim} castShadow={shadows}>
-        <boxGeometry args={[0.10, 0.55, 5.45]} />
-      </mesh>
-      {/* Thick protective foam wrap on upper boom arm */}
-      <mesh position={[BOARD_FACE + 3.4, 11.88, 0]} rotation={[0, 0, 0.19]} material={mats.pad} castShadow={shadows}>
-        <boxGeometry args={[5.4, 1.02, 1.06]} />
-      </mesh>
-      {/* Heavy dark-steel hydraulic column, braces, boom, H-spider, and shot clock housing */}
-      <mesh
-        geometry={getSteelFrameGeometry()}
-        material={mats.steel}
-        castShadow={shadows}
-        receiveShadow={shadows}
-      />
-      {/* Twin polished chrome hydraulic lift cylinders & rods */}
-      <mesh geometry={getChromeGeometry()} material={mats.chrome} castShadow={shadows} />
-      {/* Brushed aluminum outer frame around tempered glass */}
-      <mesh geometry={getAluminumFrameGeometry()} material={mats.alum} castShadow={shadows} />
-      {/* Molded corner-wrapping safety pad on bottom of backboard */}
-      <mesh geometry={getBoardPadGeometry()} material={mats.pad} position={[BOARD_FACE, 0, 0]} castShadow={shadows} />
-      {/* Tempered glass backboard */}
-      <mesh position={[BOARD_FACE, 10.75, 0]} material={mats.glass} renderOrder={2}>
-        <boxGeometry args={[0.11, 3.5, 6.0]} />
-      </mesh>
-      {/* Crisp white inner border & shooter's square */}
+      {/* Team-colored vinyl stanchion base padding, boom sleeve, and bottom backboard U-pad */}
+      <mesh geometry={padGeo} material={mats.pad} castShadow={shadows} receiveShadow={shadows} />
+      {/* Secondary-color inlaid accent trim band */}
+      <mesh geometry={trimGeo} material={mats.trim} castShadow={shadows} />
+      {/* Graphite steel chassis, mast, parallelogram boom, H-spider, shot-clock housing & cable */}
+      <mesh geometry={steelGeo} material={mats.steel} castShadow={shadows} receiveShadow={shadows} />
+      {/* Polished chrome hydraulic lift cylinders, rods, hinge pins, and bolt heads */}
+      <mesh geometry={chromeGeo} material={mats.chrome} castShadow={shadows} />
+      {/* Brushed aluminum mitered U-channel backboard frame */}
+      <mesh geometry={alumGeo} material={mats.alum} castShadow={shadows} />
+
+      {/* Tempered glass backboard (code-driven) */}
+      <mesh geometry={getGlassGeometry()} material={mats.glass} renderOrder={2} />
+      {/* Official white inner border & 24x18 in shooter's square */}
       <mesh geometry={getBoardLinesGeometry()} material={mats.white} />
       {/* Red perimeter shot-clock violation LED strip */}
-      <mesh geometry={ledEdgeGeo} material={mats.ledEdge} name="shotClockEdge" />
+      <mesh geometry={getLedEdgeGeometry()} material={mats.ledEdge} name="shotClockEdge" />
       {/* Shot clock top LED status bar + front & rear live display faces */}
-      <mesh position={[BOARD_FACE, 14.38, 0]} material={mats.clockTopLed}>
-        <boxGeometry args={[0.26, 0.10, 2.6]} />
-      </mesh>
-      <mesh position={[BOARD_FACE - 0.49, 13.65, 0]} rotation={[0, -Math.PI / 2, 0]} material={shotClockMat}>
-        <planeGeometry args={[2.55, 0.92]} />
-      </mesh>
-      <mesh position={[BOARD_FACE + 0.49, 13.65, 0]} rotation={[0, Math.PI / 2, 0]} material={shotClockMat}>
-        <planeGeometry args={[2.55, 0.92]} />
-      </mesh>
+      <mesh geometry={getClockTopLedGeometry()} material={mats.clockTopLed} />
+      <mesh geometry={getShotClockScreensGeometry()} material={shotClockMat} />
 
-      {/* Spring-loaded breakaway rim + 12 hooks + real 3D woven net */}
+      {/* Spring-loaded breakaway rim (pivots on glass face) + 3D woven net */}
       <group position={[BOARD_FACE, RIM_Y, 0]}>
         <primitive object={pivot}>
           <group position={[-(BOARD_FACE - RIM_X), 0, 0]}>
-            <mesh rotation={[Math.PI / 2, 0, 0]} material={mats.rim} castShadow={shadows}>
-              <torusGeometry args={[0.75, 0.056, 12, 36]} />
-            </mesh>
-            <mesh geometry={getRimMountGeometry()} material={mats.rim} castShadow={shadows} />
+            <mesh geometry={rimGeo} material={mats.rim} castShadow={shadows} />
             <primitive object={netMesh} />
           </group>
         </primitive>
