@@ -162,12 +162,25 @@ const guard = (off: Spot[], ballIdx: number): Spot[] => {
 };
 
 /** The shooter's man closing out: a step and a half off him, toward the rim. */
-const closeout = (shooter: Spot): Spot => {
+const closeout = (shooter: Spot, rimFinish = false): Spot => {
     const dx = HOOP_AX - shooter.ax;
     const dz = -shooter.az;
     const len = Math.hypot(dx, dz) || 1;
+    const ux = dx / len;
+    const uz = dz / len;
     const gap = Math.min(len * 0.5, 2.4);
-    return { ax: shooter.ax + (dx / len) * gap, az: shooter.az + (dz / len) * gap };
+    let ax = shooter.ax + ux * gap;
+    let az = shooter.az + uz * gap;
+    if (rimFinish) {
+        // Step beside the drive lane (toward center) so the contester challenges
+        // from the hip instead of standing inside the shooter's glide path.
+        let px = -uz;
+        let pz = ux;
+        if (shooter.az * pz > 0) { px = -px; pz = -pz; }
+        ax = Math.min(45.5, ax + px * 1.9);
+        az += pz * 1.9;
+    }
+    return { ax, az };
 };
 
 /* ------------------------------------------------------------------ */
@@ -464,6 +477,8 @@ export interface Possession {
      * outside ~8 ft), a layup, or a dunk. Absent on plans from before this
      * field existed -- read as 'shot'. */
     finish?: Finish;
+    /** Style sub-variant for the finish (chosen deterministically in buildPossession). */
+    style?: ShotStyle;
     /** A trip that is a free throw: nobody contests it. */
     freeThrow?: boolean;
     /** Who was on the floor for this trip, both sides, and how fresh. */
@@ -485,6 +500,23 @@ export interface QuarterPlan {
 }
 
 export type Finish = 'shot' | 'layup' | 'dunk';
+
+export type ShotStyle =
+    | 'catch_shoot' | 'pull_up' | 'step_back' | 'free_throw'
+    | 'right' | 'left' | 'reverse' | 'floater'
+    | 'one_hand' | 'two_hand' | 'hang';
+
+export type CelebrateVariant = 'three' | 'flex' | 'fist' | 'point' | 'clap' | 'ft_calm';
+export type DejectedVariant = 'hips' | 'head' | 'drop';
+export type ActionVariant = ShotStyle | CelebrateVariant | DejectedVariant;
+
+/** Deterministic float in [0, 1) keyed by trip/player identity — avoids extra Math.random calls. */
+const detUnit = (start: number, side: CourtSide, shooter: number, id: string, salt = ''): number => {
+    const key = `${Math.round(start * 100)}|${side}|${shooter}|${id}|${salt}`;
+    let h = 2166136261;
+    for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
+    return (h >>> 0) / 4294967296;
+};
 
 /** Closer than this to the rim, a two is finished at the rim, not as a jumper. */
 const RIM_RANGE = 8;
@@ -509,8 +541,8 @@ const RELEASE: Record<Finish, { y: number; arc: (distance: number) => number }> 
 // the rim in a third of a second. A real one hangs about a second.
 const flightReal = (finish: Finish, distance: number) =>
     (finish === 'dunk' ? 0.28 : finish === 'layup' ? 0.45 : 0.5 + 0.024 * distance);
-/** The gather before the release, real seconds. A free throw takes its time. */
-const gatherReal = (finish: Finish, freeThrow: boolean) => (freeThrow ? 0.7 : finish === 'shot' ? 0.34 : 0.3);
+/** The gather before the release, real seconds. A free throw takes time for its routine. */
+const gatherReal = (finish: Finish, freeThrow: boolean) => (freeThrow ? 1.45 : finish === 'shot' ? 0.34 : 0.3);
 /** A pass: ~42 ft/s, plus the windup. */
 const passReal = (distance: number) => 0.15 + distance / 42;
 
@@ -694,6 +726,7 @@ interface BuildArgs {
     points: number;
     shotKind: 1 | 2 | 3;
     shooter: number;
+    shooterId?: string;
     scorerName: string;
     /** A made finish at the rim is a dunk (dunkChance, rolled by the caller). */
     dunk: boolean;
@@ -701,6 +734,7 @@ interface BuildArgs {
 
 const buildPossession = (args: BuildArgs): Possession & { assistable: boolean } => {
     const { side, play, start, duration, made, points, shotKind, shooter, scorerName } = args;
+    const shooterKey = args.shooterId ?? scorerName;
     const freeThrow = shotKind === 1;
     const w = (s: Spot) => toWorld(side, s);
     const at = (frac: number) => start + duration * frac;
@@ -731,8 +765,9 @@ const buildPossession = (args: BuildArgs): Possession & { assistable: boolean } 
         { f: 0.34, off: BASE_SET, handler: 0 },
     );
     const last = steps[steps.length - 1];
+    const lastIsPassToShooter = last.handler !== shooter;
     let passer: number | null = null;
-    if (last.handler !== shooter) {
+    if (lastIsPassToShooter) {
         // Whoever has it hits the shooter on his spot.
         last.pass = true;
         passer = last.handler;
@@ -741,6 +776,33 @@ const buildPossession = (args: BuildArgs): Possession & { assistable: boolean } 
             if (steps[k].pass && steps[k + 1].handler === shooter) { passer = steps[k].handler; break; }
         }
     }
+
+    // Choose finish style deterministically from geometry and trip identity.
+    let style: ShotStyle;
+    if (finish === 'shot') {
+        if (freeThrow) style = 'free_throw';
+        else if ((play === 'iso' && shotKind === 3) || (!lastIsPassToShooter && spot.ax < from.ax - 1.2)) style = 'step_back';
+        else if (lastIsPassToShooter) style = 'catch_shoot';
+        else style = 'pull_up';
+    } else if (finish === 'layup') {
+        const hRev = detUnit(start, side, shooter, shooterKey, 'rev');
+        if (spot.ax >= 38.0 && Math.abs(spot.az) >= 2.8 && (spot.ax >= 38.5 || hRev < 0.5)) {
+            style = 'reverse';
+        } else if (rimDist >= 6.3) {
+            style = 'floater';
+        } else {
+            // In attack frame, az <= 0 sits on the attacker's +X ("right") hand side.
+            const sideAz = Math.abs(spot.az) >= 0.5 ? spot.az : from.az;
+            style = sideAz <= 0 ? 'right' : 'left';
+        }
+    } else {
+        const hDunk = detUnit(start, side, shooter, shooterKey, 'dunk');
+        const isBig = shooter >= 3;
+        const hangCut = isBig ? 0.28 : 0.15;
+        const twoCut = isBig ? 0.65 : 0.45;
+        style = hDunk < hangCut ? 'hang' : hDunk < twoCut ? 'two_hand' : 'one_hand';
+    }
+
     steps.push({ f: 0.78, off: place(last.off, { [shooter]: spot }), handler: shooter, def: last.def });
 
     // --- the beats: the steps with their defense ---
@@ -756,7 +818,7 @@ const buildPossession = (args: BuildArgs): Possession & { assistable: boolean } 
                 : d));
         }
         const isGather = k === steps.length - 1;
-        if (isGather && !freeThrow) def = place(def, { [shooter]: closeout(spot) });
+        if (isGather && !freeThrow) def = place(def, { [shooter]: closeout(spot, finish !== 'shot') });
         prevDef = def;
         const holder = w(st.off[st.handler]);
         const next = steps[k + 1];
@@ -850,7 +912,7 @@ const buildPossession = (args: BuildArgs): Possession & { assistable: boolean } 
 
     return {
         side, play, start, end: start + duration, made, points,
-        shooter, passer, scorerName, assistName: null, shotAt, beats, finish,
+        shooter, passer, scorerName, assistName: null, shotAt, beats, finish, style,
         freeThrow: freeThrow || undefined,
         assistable: assistable && passer !== null && passer !== shooter,
     };
@@ -1181,6 +1243,7 @@ export const planQuarter = (args: PlanQuarterArgs): QuarterPlan => {
             const { assistable, ...poss } = buildPossession({
                 side: s, play: sidePlay, start: slot.start, duration: slot.duration, made,
                 points: basket ? basket.points : 0, shotKind, shooter,
+                shooterId: five.players[shooter]?.playerId,
                 scorerName: basket?.playerName ?? five.players[shooter]?.name ?? '',
                 // A make at the rim is a dunk as often as the shooter's legs allow.
                 dunk: made && Math.random() < dunkChance(players[five.players[shooter]?.playerId]),
@@ -1295,6 +1358,7 @@ export const restagePossession = (
     const built = buildPossession({
         side: r.side, play: r.play, start: old.start, duration: old.end - old.start,
         made: r.made, points: r.made ? r.points : 0, shotKind: r.shotKind, shooter,
+        shooterId: scorer?.playerId,
         scorerName: scorer?.name ?? old.scorerName,
         dunk: r.made && r.shotKind === 2 && Math.random() < dunkChance(players[scorer?.playerId ?? '']),
     });
@@ -1317,7 +1381,9 @@ export const restagePossession = (
 /* Reading the plan at a point in time.                                */
 /* ------------------------------------------------------------------ */
 /** What a body is doing this instant -- the 3D picks the animation from it. */
-export type PlayerAction = 'dribble' | 'pass' | 'shot' | 'layup' | 'dunk' | 'contest' | 'screen' | 'rebound' | 'idle';
+export type PlayerAction =
+    | 'dribble' | 'pass' | 'catch' | 'shot' | 'layup' | 'dunk' | 'hang'
+    | 'contest' | 'screen' | 'rebound' | 'celebrate' | 'dejected' | 'idle';
 
 export interface PlayerState {
     playerId: string;
@@ -1331,6 +1397,8 @@ export interface PlayerState {
     /** Optional (PLANO-3D Etapa 4): the action, and how far into it (0-1). */
     action?: PlayerAction;
     actionT?: number;
+    /** Optional sub-style for the current action (shot style, celebration or dejected). */
+    variant?: ActionVariant;
 }
 
 export interface BallState {
@@ -1668,20 +1736,102 @@ export const courtStateAt = (
     //    0-0.4 gathering and rising, 0.4 the release, 0.4-1 the ball to the rim;
     //  - the man guarding the shooter contests over the same window (not on a
     //    free throw);
-    //  - a pass, a screen and the rebound are the legs that carry them.
+    //  - a pass, a catch (last 65% of pass flight), a screen and the rebound
+    //    are the legs that carry them;
+    //  - after shotAt: follow-through hold / rim hang, then celebrations and
+    //    dejected reactions keyed deterministically off the trip.
     const releaseIdx = beats.findIndex((bt) => bt.release);
     const shotT = i === releaseIdx - 1 ? 0.4 * u : i === releaseIdx ? 0.4 + 0.6 * u : -1;
     const finish: Finish = poss.finish ?? 'shot';
-    const actionOf = (idx: number, isOffense: boolean, hasBall: boolean): [PlayerAction, number] => {
-        if (shotT >= 0 && idx === poss.shooter) {
-            if (isOffense) return [finish, shotT];
-            if (!poss.freeThrow) return ['contest', shotT];
+    const style: ShotStyle | undefined = poss.style;
+    const afterShot = seconds >= poss.shotAt;
+    const afterT = afterShot ? u : -1;
+
+    // Resolve assist partner and clapping teammates once per courtStateAt call (for made field goals).
+    let assistIdx = -1;
+    let clapA = -1;
+    let clapB = -1;
+    if (afterShot && poss.made && !poss.freeThrow) {
+        if (poss.assistName) {
+            if (poss.passer !== null && poss.passer !== poss.shooter && offFive.players[poss.passer]?.name === poss.assistName) {
+                assistIdx = poss.passer;
+            } else {
+                assistIdx = offFive.players.findIndex((pl, k) => k !== poss.shooter && pl.name === poss.assistName);
+            }
         }
-        if (isOffense && a.pass && idx === a.handler) return ['pass', u];
-        if (isOffense && a.screener === idx) return ['screen', u];
-        if (!isOffense && a.rebounder === idx) return ['rebound', u];
-        if (isOffense && hasBall) return ['dribble', u];
-        return ['idle', 0];
+        const others: number[] = [];
+        for (let k = 0; k < 5; k++) if (k !== poss.shooter && k !== assistIdx) others.push(k);
+        if (others.length > 0) {
+            const shooterPid = offFive.players[poss.shooter]?.playerId ?? '';
+            const nClap = detUnit(poss.start, poss.side, poss.shooter, shooterPid, 'clapN') < 0.55 ? 2 : 1;
+            const i1 = Math.floor(detUnit(poss.start, poss.side, poss.shooter, shooterPid, 'clap1') * others.length);
+            clapA = others[i1];
+            if (nClap >= 2 && others.length > 1) {
+                const step = 1 + Math.floor(detUnit(poss.start, poss.side, poss.shooter, shooterPid, 'clap2') * (others.length - 1));
+                clapB = others[(i1 + step) % others.length];
+            }
+        }
+    }
+
+    const actionOf = (
+        idx: number, isOffense: boolean, hasBall: boolean, playerId: string,
+    ): [PlayerAction, number, ActionVariant | undefined] => {
+        if (shotT >= 0 && idx === poss.shooter) {
+            if (isOffense) return [finish, shotT, style];
+            if (!poss.freeThrow) return ['contest', shotT, undefined];
+        }
+        if (afterShot) {
+            if (poss.made) {
+                if (poss.freeThrow) {
+                    if (isOffense && idx === poss.shooter) {
+                        if (afterT < 0.35) return ['shot', 1, style ?? 'free_throw'];
+                        return ['celebrate', (afterT - 0.35) / 0.65, 'ft_calm'];
+                    }
+                } else {
+                    if (isOffense && idx === poss.shooter) {
+                        if (style === 'hang') {
+                            // Longer hang window so the release-to-floor drop lasts >= 0.3 s on screen.
+                            if (afterT < 0.62) return ['hang', afterT / 0.62, 'hang'];
+                            const v: CelebrateVariant = assistIdx >= 0 ? 'point' : 'flex';
+                            return ['celebrate', (afterT - 0.62) / 0.38, v];
+                        }
+                        if (afterT < 0.35) return [finish, 1, style];
+                        const v: CelebrateVariant = assistIdx >= 0
+                            ? 'point'
+                            : finish === 'dunk' ? 'flex' : poss.points >= 3 ? 'three' : 'fist';
+                        return ['celebrate', (afterT - 0.35) / 0.65, v];
+                    }
+                    if (isOffense && idx === assistIdx && afterT >= 0.25) {
+                        return ['celebrate', (afterT - 0.25) / 0.75, 'point'];
+                    }
+                    if (isOffense && (idx === clapA || idx === clapB) && afterT >= 0.20) {
+                        return ['celebrate', (afterT - 0.20) / 0.80, 'clap'];
+                    }
+                    if (!isOffense && idx === poss.shooter && afterT >= 0.20) {
+                        return ['dejected', (afterT - 0.20) / 0.80, 'hips'];
+                    }
+                }
+            } else {
+                if (!isOffense && a.rebounder === idx) return ['rebound', u, undefined];
+                if (isOffense && idx === poss.shooter) {
+                    if (afterT < 0.15) return [finish, 1, style];
+                    const v: DejectedVariant = poss.freeThrow
+                        ? 'drop'
+                        : detUnit(poss.start, poss.side, poss.shooter, playerId, 'miss') < 0.5 ? 'head' : 'drop';
+                    return ['dejected', (afterT - 0.15) / 0.85, v];
+                }
+            }
+        }
+        if (isOffense && a.pass) {
+            if (idx === a.handler) return ['pass', u, undefined];
+            if (b.handler !== null && b.handler !== a.handler && idx === b.handler && u >= 0.35) {
+                return ['catch', (u - 0.35) / 0.65, undefined];
+            }
+        }
+        if (isOffense && a.screener === idx) return ['screen', u, undefined];
+        if (!isOffense && a.rebounder === idx) return ['rebound', u, undefined];
+        if (isOffense && hasBall) return ['dribble', u, undefined];
+        return ['idle', 0, undefined];
     };
 
     const hoopX = dirOf(poss.side) * HOOP_AX;
@@ -1689,11 +1839,21 @@ export const courtStateAt = (
         five.players.map((p, idx) => {
             const { x, z } = pos[idx];
             const hasBall = isOffense && holder === idx;
-            // The ball handler squares up to the rim he's attacking; everyone
-            // else -- teammates and defenders alike -- turns to the ball.
-            const face = hasBall ? { x: hoopX, z: 0 } : { x: ball.x, z: ball.z };
-            const [action, actionT] = actionOf(idx, isOffense, hasBall);
-            return {
+            const [action, actionT, variant] = actionOf(idx, isOffense, hasBall, p.playerId);
+            // Facing: shooters and rim-hangers stay squared to the hoop, assisted
+            // point-gestures face each other, handlers face the hoop, others watch the ball.
+            let face: Vec2;
+            if (action === 'celebrate' && variant === 'point' && assistIdx >= 0) {
+                face = idx === poss.shooter ? offPos[assistIdx] : offPos[poss.shooter];
+            } else if (
+                hasBall
+                || (isOffense && idx === poss.shooter && (action === 'shot' || action === 'layup' || action === 'dunk' || action === 'hang'))
+            ) {
+                face = { x: hoopX, z: 0 };
+            } else {
+                face = { x: ball.x, z: ball.z };
+            }
+            const state: PlayerState = {
                 playerId: p.playerId,
                 name: p.name,
                 slot: p.slot,
@@ -1705,6 +1865,8 @@ export const courtStateAt = (
                 action,
                 actionT,
             };
+            if (variant !== undefined) state.variant = variant;
+            return state;
         });
 
     const offense = build(offFive, offPos, true);

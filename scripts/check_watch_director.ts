@@ -12,7 +12,7 @@
 //   cp -r data .check/data && node .check/scripts/check_watch_director.js
 import './harness';
 import { teamsData, playersData } from '../constants';
-import { buildFive, planQuarter, courtStateAt, quarterSeconds, breakRecovery, rotationAt, advanceClock, playMatchup, SCREEN_SPRINT, type Energy, type FiveOnCourt } from '../services/watchDirector';
+import { buildFive, planQuarter, courtStateAt, quarterSeconds, breakRecovery, rotationAt, advanceClock, playMatchup, SCREEN_SPRINT, type Energy, type FiveOnCourt, type ShotStyle } from '../services/watchDirector';
 import type { WatchPlay, Player, LiveTactic } from '../types';
 import { simulationEngine, getRotationWeights, TIMEOUT_BONUS, TIMEOUT_RUN } from '../services/simulationService';
 
@@ -31,6 +31,17 @@ const check = (label: string, ok: boolean, detail = '') => {
   if (!ok) { failures++; console.log(`  FAIL ${label} ${detail}`); }
 };
 
+const ALL_STYLES: ShotStyle[] = [
+  'catch_shoot', 'pull_up', 'step_back', 'free_throw',
+  'right', 'left', 'reverse', 'floater',
+  'one_hand', 'two_hand', 'hang',
+];
+const styleCounts: Record<ShotStyle, number> = {
+  catch_shoot: 0, pull_up: 0, step_back: 0, free_throw: 0,
+  right: 0, left: 0, reverse: 0, floater: 0,
+  one_hand: 0, two_hand: 0, hang: 0,
+};
+
 for (const play of PLAYS) {
   // 40 quarters per play so the random pieces get exercised.
   const totals: number[] = [];
@@ -41,6 +52,7 @@ for (const play of PLAYS) {
       userSide: 'home', play, timeout: false, quarter: 1, from: 0,
     });
     const total = quarterSeconds(1);
+    for (const p of plan.possessions) if (p.style) styleCounts[p.style]++;
 
     // Coverage: possessions tile the quarter with no hole bigger than a
     // possession, and none run past the buzzer.
@@ -99,6 +111,9 @@ for (const play of PLAYS) {
   console.log(`${play.padEnd(10)} avg Q pts ${avg.toFixed(1)} (min ${Math.min(...totals)}, max ${Math.max(...totals)})`);
   console.log(`           top scorers: ${top.map(([n, p]) => `${n} ${(p / 40).toFixed(1)}`).join(', ')}`);
 }
+check('every shot style appears in sample', ALL_STYLES.every((s) => styleCounts[s] > 0),
+  ALL_STYLES.filter((s) => styleCounts[s] === 0).join(','));
+console.log('styles (160 Q): ' + ALL_STYLES.map((s) => `${s}=${styleCounts[s]}`).join(' '));
 
 // Screen pacing (PLANO-3D Etapa 4b), driven the way WatchGameScreen drives it:
 // 60 fps frames through advanceClock. Between cuts nobody may move faster on
@@ -161,9 +176,12 @@ for (const play of PLAYS) {
 // Actions (PLANO-3D Etapa 4): every basket has its finish on screen before the
 // ball reaches the rim -- the shooter in a shot/layup/dunk and his defender
 // contesting -- and every assisted-shape trip shows the pass. Also prints how
-// the made twos at the rim split between dunks and layups.
+// the made twos at the rim split between dunks and layups, and verifies post-shot
+// reactions, pass catches, rim hangs, and courtStateAt determinism.
 {
-  let baskets = 0, finished = 0, contested = 0, passTrips = 0, passShown = 0, misses = 0, rebounded = 0;
+  let baskets = 0, finished = 0, contested = 0, passTrips = 0, passShown = 0, catchShown = 0, misses = 0, rebounded = 0;
+  let reacted = 0, defDejected = 0, nonFtBaskets = 0, hangs = 0, hangShown = 0;
+  let detChecked = false, detOk = true;
   const finishes: Record<string, number> = { shot: 0, layup: 0, dunk: 0 };
   for (const play of PLAYS) {
     for (let n = 0; n < 10; n++) {
@@ -171,6 +189,23 @@ for (const play of PLAYS) {
         home, away, players, coaches: {}, fiveHome, fiveAway,
         userSide: 'home', play, timeout: false, quarter: 1, from: 0,
       });
+      // Determinism: reading the exact same instant twice must produce the exact same CourtState.
+      if (!detChecked) {
+        detChecked = true;
+        for (const p of plan.possessions.slice(0, 12)) {
+          const samples = [
+            p.start + (p.end - p.start) * 0.55,
+            p.shotAt - 0.15,
+            p.shotAt + (p.end - p.shotAt) * 0.25,
+            p.shotAt + (p.end - p.shotAt) * 0.70,
+          ];
+          for (const ts of samples) {
+            const s1 = courtStateAt(plan, ts, fiveHome, fiveAway);
+            const s2 = courtStateAt(plan, ts, fiveHome, fiveAway);
+            if (JSON.stringify(s1) !== JSON.stringify(s2)) detOk = false;
+          }
+        }
+      }
       for (const p of plan.possessions) {
         const ri = p.beats.findIndex((b) => b.release);
         const release = p.beats[ri].t;
@@ -190,14 +225,34 @@ for (const play of PLAYS) {
           const st = courtStateAt(plan, at[1], fiveHome, fiveAway)!;
           // Free throws go up uncontested.
           if (p.freeThrow || st.players[defIdx].action === 'contest') contested++;
+          // Post-shot reactions after shotAt (past the follow-through hold / hang window).
+          const after = p.shotAt + (p.end - p.shotAt) * 0.7;
+          const stAfter = courtStateAt(plan, after, fiveHome, fiveAway)!;
+          if (stAfter.players[shooterIdx].action === 'celebrate') reacted++;
+          if (!p.freeThrow) {
+            nonFtBaskets++;
+            if (stAfter.players[defIdx].action === 'dejected') defDejected++;
+          }
+          if (p.style === 'hang') {
+            hangs++;
+            const stHang = courtStateAt(plan, p.shotAt + (p.end - p.shotAt) * 0.2, fiveHome, fiveAway)!;
+            if (stHang.players[shooterIdx].action === 'hang') hangShown++;
+          }
         }
-        // Every pass in the trip shows the passer passing, mid-flight.
+        // Every pass in the trip shows the passer passing mid-flight and the receiver catching late-flight.
         p.beats.forEach((b, k) => {
           if (!b.pass || b.handler === null) return;
           passTrips++;
           const mid = b.t + (p.beats[k + 1].t - b.t) * 0.5;
           const st = courtStateAt(plan, mid, fiveHome, fiveAway)!;
           if (st.players[(p.side === 'home' ? 0 : 5) + b.handler].action === 'pass' && st.ball.inFlight) passShown++;
+          const recv = p.beats[k + 1].handler;
+          if (recv !== null && recv !== b.handler) {
+            const late = b.t + (p.beats[k + 1].t - b.t) * 0.7;
+            const stLate = courtStateAt(plan, late, fiveHome, fiveAway)!;
+            const rp = stLate.players[(p.side === 'home' ? 0 : 5) + recv];
+            if (rp.action === 'catch' && (rp.actionT ?? 0) > 0 && (rp.actionT ?? 0) < 1) catchShown++;
+          }
         });
         // A miss is rebounded: a defender is in the 'rebound' action on the way down.
         if (!p.made) {
@@ -213,10 +268,16 @@ for (const play of PLAYS) {
   }
   check('every basket shows its finish', finished === baskets, `${finished}/${baskets}`);
   check('every basket is contested', contested === baskets, `${contested}/${baskets}`);
+  check('every basket has a post-shot reaction', reacted === baskets, `${reacted}/${baskets}`);
+  check('defender reacts dejected on made FG', defDejected === nonFtBaskets, `${defDejected}/${nonFtBaskets}`);
+  check('hang dunks show rim hang', hangShown === hangs, `${hangShown}/${hangs}`);
   check('every pass is shown', passShown === passTrips, `${passShown}/${passTrips}`);
+  check('every pass has a catch', catchShown === passTrips, `${catchShown}/${passTrips}`);
   check('every miss is rebounded', rebounded === misses, `${rebounded}/${misses}`);
+  check('courtStateAt is deterministic for same instant', detOk);
   const rim = finishes.layup + finishes.dunk;
-  console.log(`actions: ${finished}/${baskets} baskets show their finish, ${passShown}/${passTrips} passes; `
+  console.log(`actions: ${finished}/${baskets} baskets show their finish, ${reacted}/${baskets} post-shot reactions, `
+    + `${passShown}/${passTrips} passes (${catchShown}/${passTrips} catches), ${hangShown}/${hangs} hangs; `
     + `made: ${finishes.shot} jumpers, ${finishes.layup} layups, ${finishes.dunk} dunks `
     + `(${rim ? Math.round((100 * finishes.dunk) / rim) : 0}% of finishes at the rim)`);
 }

@@ -9,6 +9,7 @@ import Arena, { RIM_X, type CrowdHype, type JumboData, type ScoreboardData } fro
 import { buildArenaEnvMap } from './arenaEnv';
 import { useDisposeOnChange } from './dispose';
 import { onPacedFrame } from './framePacer';
+import { freeThrowBallState, type FreeThrowBallOut } from './actionPoses';
 import { createRig, dribblePhase, type Rig, type RigPlayer } from './PlayerRig';
 import { loadPainterFont, painterReady } from './painter';
 import SkinnedSpike, { SPIKE_ENABLED, SpikeOverlay } from './SkinnedSpike';
@@ -266,7 +267,10 @@ function CameraRig({
           ax = holder.x * 0.7 + (px / n) * 0.3;
           az = holder.z * 0.7 + (pz / n) * 0.3;
         }
-        const shooter = court.players.find((pl) => (pl.action === 'shot' || pl.action === 'layup' || pl.action === 'dunk') && (pl.actionT ?? 0) >= 0.4);
+        const shooter = court.players.find((pl) =>
+          (pl.action === 'shot' || pl.action === 'layup' || pl.action === 'dunk' || pl.action === 'hang')
+          && (pl.action === 'hang' || (pl.actionT ?? 0) >= 0.4),
+        );
         if (shooter) {
           const rimX = (shooter.side === 'home' ? 1 : -1) * RIM_X;
           ax = shooter.x * 0.45 + rimX * 0.55;
@@ -530,6 +534,8 @@ const BACKSPIN = Math.PI * 4;
 const BALL_HANDOFF = 0.12;
 /** Closest two bodies' centers come on screen, ft (about shoulder to shoulder). */
 const MIN_GAP = 2.1;
+/** Extra clearance between a shooter and his contester so raised arms never clip. */
+const CONTEST_GAP = 2.45;
 /** A shoe squeak at most this often, anywhere on the floor. */
 const SQUEAK_EVERY = 0.35;
 
@@ -605,11 +611,13 @@ function PlayersAndBall({
   const lastBall = useRef(new THREE.Vector3());
   const lastCut = useRef<number | undefined>(undefined);
   const spin = useMemo(() => ({ axis: new THREE.Vector3(), q: new THREE.Quaternion(), move: new THREE.Vector3(), up: new THREE.Vector3(0, 1, 0) }), []);
-  // The ball in a player's hands: where it is, who has it, and the blend from
-  // its last place when it changes hands.
+  // The ball in a player's hands: where it is, who has it, hold mode, and the
+  // blend from its last place when owner or hold mode changes (all pre-allocated).
   const hold = useMemo(() => ({
     right: new THREE.Vector3(), left: new THREE.Vector3(), target: new THREE.Vector3(), from: new THREE.Vector3(),
-    owner: -2, blend: 1, lastY: 0, lastVy: 0, lastSqueak: 0,
+    handBall: new THREE.Vector3(), dirBall: new THREE.Vector3(),
+    ftBall: { mode: 'two_hands', bounceH: 1, twoHandBlend: 1 } as FreeThrowBallOut,
+    owner: -2, mode: 'loose' as string, blend: 1, blendDur: BALL_HANDOFF, lastY: 0, lastVy: 0, lastSqueak: 0,
   }), []);
 
   useFrame((_, realDt) => {
@@ -631,12 +639,19 @@ function PlayersAndBall({
         const dx = a.x - b.x;
         const dz = a.z - b.z;
         const d = Math.hypot(dx, dz);
-        if (d >= MIN_GAP) continue;
+        const aFinish = a.action === 'shot' || a.action === 'layup' || a.action === 'dunk' || a.action === 'hang';
+        const bFinish = b.action === 'shot' || b.action === 'layup' || b.action === 'dunk' || b.action === 'hang';
+        const contestPair = (aFinish && b.action === 'contest') || (bFinish && a.action === 'contest');
+        const gap = contestPair ? CONTEST_GAP : MIN_GAP;
+        if (d >= gap) continue;
         const ux = d > 1e-3 ? dx / d : (i % 2 ? 1 : -1);
         const uz = d > 1e-3 ? dz / d : 0;
-        const amt = (MIN_GAP - d) / 2;
-        push[i].x += ux * amt; push[i].z += uz * amt;
-        push[k].x -= ux * amt; push[k].z -= uz * amt;
+        const total = gap - d;
+        // Keep shooters/dunkers anchored to their rim alignment; push the contester clear instead.
+        const shareA = aFinish && !bFinish ? 0 : bFinish && !aFinish ? 1 : 0.5;
+        const shareB = 1 - shareA;
+        push[i].x += ux * total * shareA; push[i].z += uz * total * shareA;
+        push[k].x -= ux * total * shareB; push[k].z -= uz * total * shareB;
       }
     }
     const ease = snap ? 1 : Math.min(1, realDt * 10);
@@ -651,14 +666,20 @@ function PlayersAndBall({
         bound.current[i] = p.playerId;
         rig.setPlayer(p.playerId, bodies?.[p.playerId] ?? { number: null });
       }
+      const px = p.x + sep[i].x;
+      const pz = p.z + sep[i].z;
+      const rimX = (p.side === 'home' ? 1 : -1) * RIM_X;
+      const rimDist = p.action === 'dunk' || p.action === 'hang' ? Math.hypot(rimX - px, -pz) : undefined;
       if (rig.update({
-        x: p.x + sep[i].x, z: p.z + sep[i].z, rotY: p.rotY, dt, time: t,
+        x: px, z: pz, rotY: p.rotY, dt, time: t,
         hasBall: p.hasBall,
         onOffense: p.side === court.possession,
         ball: court.ball,
         snap,
         action: p.action,
         actionT: p.actionT,
+        variant: p.variant,
+        rimDist,
       })) squeaked = true;
     });
     if (squeaked && t - hold.lastSqueak > SQUEAK_EVERY) {
@@ -667,39 +688,125 @@ function PlayersAndBall({
     }
 
     // Where the ball is. In someone's hands it's in HIS hands: dribbled off
-    // the floor from his right hand, in time with the arm (dribblePhase), or
-    // held in both for a shot or a pass. Loose, it's wherever the director
-    // put it. A change of owner -- a catch, a release -- eases over a few
-    // frames instead of jumping from the body's center to the hand.
+    // the floor from his right hand (live dribble or free-throw bounces),
+    // carried in the finishing hand on layups/one-hand dunks, pinned to the
+    // dunker until the rim (blending smoothly into CourtState.ball by t = 1),
+    // or held in both for a jumper or pass. Loose, it follows the director.
     const b = court.ball;
     const owner = court.players.findIndex((p) => p.hasBall);
-    if (owner >= 0) {
+    const dunker = owner >= 0 && court.players[owner].action === 'dunk'
+      ? owner
+      : owner < 0
+        ? court.players.findIndex((p) => p.action === 'dunk' && (p.actionT ?? 0) < 0.999)
+        : -1;
+    const effectiveOwner = dunker >= 0 ? dunker : owner;
+    let holdMode = 'loose';
+
+    if (dunker >= 0) {
+      holdMode = 'dunk';
+      const rig = rigs[dunker];
+      rig.hands(hold.right, hold.left);
+      const pl = court.players[dunker];
+      const tAct = pl.actionT ?? 0;
+      const yaw = rig.yaw();
+      const fx = Math.sin(yaw);
+      const fz = Math.cos(yaw);
+      if (pl.variant === 'one_hand') {
+        const oneHand = tAct <= 0.18 ? 0 : smoothstep(Math.min(1, (tAct - 0.18) / 0.12));
+        hold.handBall.addVectors(hold.right, hold.left).multiplyScalar(0.5);
+        hold.handBall.x += fx * 0.18;
+        hold.handBall.z += fz * 0.18;
+        hold.dirBall.set(hold.right.x + fx * 0.16, hold.right.y + 0.14, hold.right.z + fz * 0.16);
+        hold.handBall.lerp(hold.dirBall, oneHand);
+      } else {
+        hold.handBall.addVectors(hold.right, hold.left).multiplyScalar(0.5);
+        hold.handBall.x += fx * 0.15;
+        hold.handBall.z += fz * 0.15;
+      }
+      // Keep the ball in the dunker's hand(s) until ~t = 0.9, then converge
+      // cleanly to CourtState.ball at t = 1.0 with zero jump into the rim drop.
+      hold.dirBall.set(b.x, Math.max(BALL_R, b.y), b.z);
+      const rimBlend = tAct <= 0.88 ? 0 : smoothstep(Math.min(1, (tAct - 0.88) / 0.12));
+      hold.target.lerpVectors(hold.handBall, hold.dirBall, rimBlend);
+    } else if (owner >= 0) {
       const rig = rigs[owner];
       rig.hands(hold.right, hold.left);
       const pl = court.players[owner];
       const yaw = rig.yaw();
       const fx = Math.sin(yaw);
       const fz = Math.cos(yaw);
-      if (pl.action === 'shot' || pl.action === 'layup' || pl.action === 'dunk' || pl.action === 'pass' || pl.action === 'screen') {
+      if (pl.action === 'shot' && pl.variant === 'free_throw') {
+        // Free-throw routine: two real bounces off the floor, smooth gather into two hands.
+        holdMode = 'free_throw';
+        freeThrowBallState(pl.actionT ?? 0, hold.ftBall);
+        if (hold.ftBall.mode === 'bounce') {
+          const handY = Math.max(BALL_R, hold.right.y - BALL_R);
+          hold.target.set(
+            hold.right.x + fx * 0.22,
+            BALL_R + (handY - BALL_R) * hold.ftBall.bounceH,
+            hold.right.z + fz * 0.22,
+          );
+        } else if (hold.ftBall.mode === 'gather') {
+          hold.dirBall.set(hold.right.x + fx * 0.22, Math.max(BALL_R, hold.right.y - BALL_R), hold.right.z + fz * 0.22);
+          hold.handBall.addVectors(hold.right, hold.left).multiplyScalar(0.5);
+          hold.handBall.x += fx * 0.18;
+          hold.handBall.z += fz * 0.18;
+          hold.target.lerpVectors(hold.dirBall, hold.handBall, hold.ftBall.twoHandBlend);
+        } else {
+          const liftY = 0.20 * smoothstep(Math.max(0, Math.min(1, ((pl.actionT ?? 0) - 0.28) / 0.12)));
+          hold.target.addVectors(hold.right, hold.left).multiplyScalar(0.5);
+          hold.target.x += fx * 0.18;
+          hold.target.y += liftY;
+          hold.target.z += fz * 0.18;
+        }
+      } else if (pl.action === 'layup') {
+        // Transfer from two-hand gather into the finishing hand from mid-rise onward.
+        holdMode = 'layup';
+        const tAct = pl.actionT ?? 0;
+        const finHand = pl.variant === 'left' ? hold.left : hold.right;
+        const oneHand = tAct <= 0.16 ? 0 : smoothstep(Math.min(1, (tAct - 0.16) / 0.08));
+        hold.handBall.addVectors(hold.right, hold.left).multiplyScalar(0.5);
+        hold.handBall.x += fx * 0.18;
+        hold.handBall.z += fz * 0.18;
+        hold.dirBall.set(finHand.x + fx * 0.16, finHand.y + 0.16, finHand.z + fz * 0.16);
+        hold.target.lerpVectors(hold.handBall, hold.dirBall, oneHand);
+      } else if (pl.action === 'shot' || pl.action === 'pass' || pl.action === 'screen') {
+        holdMode = 'two_hands';
+        const liftY = pl.action === 'shot'
+          ? 0.20 * smoothstep(Math.max(0, Math.min(1, ((pl.actionT ?? 0) - 0.22) / 0.16)))
+          : 0;
         hold.target.addVectors(hold.right, hold.left).multiplyScalar(0.5);
-        hold.target.x += fx * 0.35;
-        hold.target.z += fz * 0.35;
+        hold.target.x += fx * 0.18;
+        hold.target.y += liftY;
+        hold.target.z += fz * 0.18;
       } else {
+        holdMode = 'dribble';
         const f = dribblePhase(t);
         const handY = Math.max(BALL_R, hold.right.y - BALL_R);
-        hold.target.set(hold.right.x + fx * 0.3, BALL_R + (handY - BALL_R) * (2 * f - 1) ** 2, hold.right.z + fz * 0.3);
+        hold.target.set(hold.right.x + fx * 0.25, BALL_R + (handY - BALL_R) * (2 * f - 1) ** 2, hold.right.z + fz * 0.25);
       }
     } else {
       // Lift the ball by its radius so it rests on the floor instead of in it.
       hold.target.set(b.x, Math.max(BALL_R, b.y), b.z);
     }
-    if (owner !== hold.owner) {
+    if (effectiveOwner !== hold.owner || holdMode !== hold.mode) {
       hold.from.copy(ball.position);
+      const gap = hold.from.distanceTo(hold.target);
+      // Scale handoff duration when switching hold modes (e.g. floor dribble -> gather/FT)
+      // so the ball never leaps > 1.2 ft in a single frame at 1x speed.
+      if (effectiveOwner === hold.owner && holdMode !== hold.mode) {
+        hold.blendDur = holdMode === 'free_throw'
+          ? Math.min(0.12, Math.max(0.09, gap / 20))
+          : Math.min(0.18, Math.max(0.14, gap / 24));
+      } else {
+        hold.blendDur = BALL_HANDOFF;
+      }
       hold.blend = snap || hold.owner === -2 ? 1 : 0;
-      hold.owner = owner;
+      hold.owner = effectiveOwner;
+      hold.mode = holdMode;
     }
     if (hold.blend < 1) {
-      hold.blend = Math.min(1, hold.blend + dt / BALL_HANDOFF);
+      hold.blend = Math.min(1, hold.blend + dt / hold.blendDur);
       const e = hold.blend * hold.blend * (3 - 2 * hold.blend);
       ball.position.lerpVectors(hold.from, hold.target, e);
     } else {

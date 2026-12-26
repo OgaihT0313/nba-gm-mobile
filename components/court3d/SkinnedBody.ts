@@ -36,6 +36,7 @@ const ATLAS_SIZE = 1024;
 const BLEED = 6;
 
 const DOWN = new THREE.Vector3(0, -1, 0);
+const AXIS_X = new THREE.Vector3(1, 0, 0);
 const AXIS_Z = new THREE.Vector3(0, 0, 1);
 
 const BONE_NAMES = [
@@ -100,6 +101,8 @@ export interface DriverJoints {
   shoulderR: THREE.Group;
   elbowL: THREE.Group;
   elbowR: THREE.Group;
+  wristL?: THREE.Group;
+  wristR?: THREE.Group;
   hipL: THREE.Group;
   hipR: THREE.Group;
   kneeL: THREE.Group;
@@ -147,13 +150,15 @@ export interface SkinnedAppearance {
 
 export interface SkinnedBodyInstance {
   root: THREE.Group;
+  /** Standing overhead palm reach in unscaled feet (scale = 1.0), used to size dunk leaps. */
+  overheadReachFt: number;
   /** Applies appearance, accessories, bulk and paints the atlas.
    *  Returns false when createPainter is unavailable (caller keeps the old rig). */
   setAppearance: (a: SkinnedAppearance) => boolean;
   /** Repaints only the atlas (used once the jersey font finishes loading). */
   repaintAtlas: (a: SkinnedAppearance) => boolean;
   /** Transfers the driver's joint rotations & hips offset onto the skeleton. */
-  applyPose: (j: DriverJoints, jump: number, dt: number, snap?: boolean) => void;
+  applyPose: (j: DriverJoints, jump: number, dt: number, snap?: boolean, tiptoe?: number) => void;
   /** World-space palm centers: right = +X (hand_L), left = -X (hand_R). */
   hands: (right: THREE.Vector3, left: THREE.Vector3) => void;
   /** Sets castShadow on the skinned mesh and all attached accessories. */
@@ -175,6 +180,7 @@ interface PlayerBodyTemplate {
   hipsParentRestMatrixInv: THREE.Matrix4;
   restHipsYFt: number;
   legRatio: number;
+  overheadReachFt: number;
   headUpAxis: 'x' | 'y' | 'z';
   heelLocalL: THREE.Vector3;
   toeLocalL: THREE.Vector3;
@@ -324,6 +330,11 @@ const buildTemplate = (scene: THREE.Object3D): PlayerBodyTemplate | null => {
   const restHipsYFt = restPos.hips.y * M_TO_FT;
   const restThighYFt = restPos.thigh_L.y * M_TO_FT;
   const legRatio = restThighYFt / DRIVER_HIP_Y;
+  // Standing overhead reach to palm center (includes +0.35 rad clavicle lift).
+  const clavLen = restPos.upperarm_L.distanceTo(restPos.clavicle_L);
+  const upperLen = restPos.forearm_L.distanceTo(restPos.upperarm_L);
+  const foreLen = restPos.hand_L.distanceTo(restPos.forearm_L);
+  const overheadReachFt = (restPos.upperarm_L.y + clavLen * 0.30 + upperLen + foreLen + 0.085) * M_TO_FT;
 
   // Determine which local axis of the head bone points upward in rest pose so
   // counter-scaling body bulk leaves head height untouched.
@@ -367,6 +378,7 @@ const buildTemplate = (scene: THREE.Object3D): PlayerBodyTemplate | null => {
     hipsParentRestMatrixInv,
     restHipsYFt,
     legRatio,
+    overheadReachFt,
     headUpAxis,
     heelLocalL,
     toeLocalL,
@@ -856,8 +868,10 @@ const qSpineHalf = new THREE.Quaternion();
 const qNeckHalf = new THREE.Quaternion();
 const qShoulderL = new THREE.Quaternion();
 const qElbowL = new THREE.Quaternion();
+const qWristL = new THREE.Quaternion();
 const qShoulderR = new THREE.Quaternion();
 const qElbowR = new THREE.Quaternion();
+const qWristR = new THREE.Quaternion();
 const qHipL = new THREE.Quaternion();
 const qKneeL = new THREE.Quaternion();
 const qHipR = new THREE.Quaternion();
@@ -868,6 +882,7 @@ const qParentInv = new THREE.Quaternion();
 const qTemp = new THREE.Quaternion();
 const qFootShin = new THREE.Quaternion();
 const qFootTarget = new THREE.Quaternion();
+const qTiptoe = new THREE.Quaternion();
 
 const wHips = new THREE.Quaternion();
 const wSpine = new THREE.Quaternion();
@@ -1101,7 +1116,7 @@ export const createSkinnedBody = (
 
   const repaintAtlas = (a: SkinnedAppearance): boolean => paintPlayerAtlas(atlasTex, tpl, team, a);
 
-  const applyPose = (j: DriverJoints, jump: number, dt: number, snap = false) => {
+  const applyPose = (j: DriverJoints, jump: number, dt: number, snap = false, tiptoe = 0) => {
     // 1. Driver orientations in root space (pure quaternion chain, zero allocations).
     qBody.copy(j.body.quaternion);
     qHips.multiplyQuaternions(qBody, j.hips.quaternion);
@@ -1113,8 +1128,12 @@ export const createSkinnedBody = (
     // Geometric side mapping: driver L (-X) -> GLB _R; driver R (+X) -> GLB _L.
     qShoulderL.multiplyQuaternions(qSpine, j.shoulderL.quaternion);
     qElbowL.multiplyQuaternions(qShoulderL, j.elbowL.quaternion);
+    if (j.wristL) qWristL.multiplyQuaternions(qElbowL, j.wristL.quaternion);
+    else qWristL.copy(qElbowL);
     qShoulderR.multiplyQuaternions(qSpine, j.shoulderR.quaternion);
     qElbowR.multiplyQuaternions(qShoulderR, j.elbowR.quaternion);
+    if (j.wristR) qWristR.multiplyQuaternions(qElbowR, j.wristR.quaternion);
+    else qWristR.copy(qElbowR);
     qHipL.multiplyQuaternions(qHips, j.hipL.quaternion);
     qKneeL.multiplyQuaternions(qHipL, j.kneeL.quaternion);
     qHipR.multiplyQuaternions(qHips, j.hipR.quaternion);
@@ -1135,7 +1154,7 @@ export const createSkinnedBody = (
     setBoneFromDriver(bones.clavicle_L, wChest, qClavDriver, tpl.alignTimesRest.clavicle_L, wClavL);
     setBoneFromDriver(bones.upperarm_L, wClavL, qShoulderR, tpl.alignTimesRest.upperarm_L, wUpperL);
     setBoneFromDriver(bones.forearm_L, wUpperL, qElbowR, tpl.alignTimesRest.forearm_L, wForeL);
-    setBoneFromDriver(bones.hand_L, wForeL, qElbowR, tpl.alignTimesRest.hand_L, wHandL);
+    setBoneFromDriver(bones.hand_L, wForeL, qWristR, tpl.alignTimesRest.hand_L, wHandL);
 
     qTemp.copy(qSpine).invert().multiply(qShoulderL);
     vArmDir.set(0, -1, 0).applyQuaternion(qTemp);
@@ -1144,7 +1163,7 @@ export const createSkinnedBody = (
     setBoneFromDriver(bones.clavicle_R, wChest, qClavDriver, tpl.alignTimesRest.clavicle_R, wClavR);
     setBoneFromDriver(bones.upperarm_R, wClavR, qShoulderL, tpl.alignTimesRest.upperarm_R, wUpperR);
     setBoneFromDriver(bones.forearm_R, wUpperR, qElbowL, tpl.alignTimesRest.forearm_R, wForeR);
-    setBoneFromDriver(bones.hand_R, wForeR, qElbowL, tpl.alignTimesRest.hand_R, wHandR);
+    setBoneFromDriver(bones.hand_R, wForeR, qWristL, tpl.alignTimesRest.hand_R, wHandR);
 
     // 4. Thighs & shins.
     setBoneFromDriver(bones.thigh_L, wHips, qHipR, tpl.alignTimesRest.thigh_L, wThighL);
@@ -1152,13 +1171,15 @@ export const createSkinnedBody = (
     setBoneFromDriver(bones.thigh_R, wHips, qHipL, tpl.alignTimesRest.thigh_R, wThighR);
     setBoneFromDriver(bones.shin_R, wThighR, qKneeL, tpl.alignTimesRest.shin_R, wShinR);
 
-    // 5. Hips position from driver (bodyY, bank, lateral sway), compensated for leg length.
+    // 5. Hips position from driver (bodyY, bodyZ, bank, lateral sway). Keep bodyZ in
+    // unscaled local feet (like jump) so rim-hang / dunk reach lands on the exact rim edge.
     vHipsPos.copy(j.hips.position).applyQuaternion(qBody).add(j.body.position);
     const dxFt = vHipsPos.x * tpl.legRatio;
+    const dzFt = vHipsPos.z;
     const dyNonJump = vHipsPos.y - DRIVER_HIPS_Y - jump;
     const hipsYFt = tpl.restHipsYFt + dyNonJump * tpl.legRatio + jump;
     vHipsPos
-      .set(dxFt / (M_TO_FT * bodyBulk), hipsYFt / M_TO_FT, tpl.restPos.hips.z)
+      .set(dxFt / (M_TO_FT * bodyBulk), hipsYFt / M_TO_FT, tpl.restPos.hips.z + dzFt / (M_TO_FT * bodyBulk))
       .applyMatrix4(tpl.hipsParentRestMatrixInv);
     bones.hips.position.copy(vHipsPos);
 
@@ -1180,23 +1201,30 @@ export const createSkinnedBody = (
 
     const minAnkleY = Math.min(ankleYL, ankleYR);
     const airFactor = smoothstep01(jump / 0.45);
-    const targetFlatL = (1 - airFactor) * (1 - smoothstep01((ankleYL - minAnkleY - 0.08) / 0.42));
-    const targetFlatR = (1 - airFactor) * (1 - smoothstep01((ankleYR - minAnkleY - 0.08) / 0.42));
+    const tip = clamp01(tiptoe);
+    const targetFlatL = (1 - airFactor) * (1 - tip) * (1 - smoothstep01((ankleYL - minAnkleY - 0.08) / 0.42));
+    const targetFlatR = (1 - airFactor) * (1 - tip) * (1 - smoothstep01((ankleYR - minAnkleY - 0.08) / 0.42));
     const footAlpha = snap || firstPose ? 1 : 1 - Math.exp(-16 * dt);
     flatWeightL += (targetFlatL - flatWeightL) * footAlpha;
     flatWeightR += (targetFlatR - flatWeightR) * footAlpha;
 
-    qFootShin.multiplyQuaternions(qKneeR, tpl.alignTimesRest.foot_L);
+    // Plantar-flex feet slightly when rising on tiptoes (free throw, jump === 0):
+    // grounding then anchors the toes at y = 0 and lifts the heels cleanly.
+    qTiptoe.setFromAxisAngle(AXIS_X, 0.38 * tip);
+
+    qFootShin.multiplyQuaternions(qKneeR, qTiptoe).multiply(tpl.alignTimesRest.foot_L);
     qFootTarget.copy(qFootShin).slerp(tpl.restWorldQ.foot_L, flatWeightL);
     qParentInv.copy(wShinL).invert();
     bones.foot_L.quaternion.multiplyQuaternions(qParentInv, qFootTarget);
 
-    qFootShin.multiplyQuaternions(qKneeL, tpl.alignTimesRest.foot_R);
+    qFootShin.multiplyQuaternions(qKneeL, qTiptoe).multiply(tpl.alignTimesRest.foot_R);
     qFootTarget.copy(qFootShin).slerp(tpl.restWorldQ.foot_R, flatWeightR);
     qParentInv.copy(wShinR).invert();
     bones.foot_R.quaternion.multiplyQuaternions(qParentInv, qFootTarget);
 
-    // 7. Floor grounding: place the lowest sole point (heel/toe of both feet) at `jump`.
+    // 7. Floor grounding: on the ground anchor lowest sole to y = 0; in the air
+    // preserve hip/hand height so tucked knees during a dunk or rim hang do not
+    // pull the hands down below the rim.
     bones.foot_L.updateMatrix();
     mFootL.multiplyMatrices(mShinL, bones.foot_L.matrix);
     bones.foot_R.updateMatrix();
@@ -1208,15 +1236,16 @@ export const createSkinnedBody = (
     const yTR = vSole.copy(tpl.toeLocalR).applyMatrix4(mFootR).y * M_TO_FT;
     const minSoleY = Math.min(yHL, yTL, yHR, yTR);
 
-    const neededShift = jump - minSoleY;
+    const neededShift = (1 - airFactor) * (jump - minSoleY) + airFactor * Math.max(0, -minSoleY);
+    const floorMin = (1 - airFactor) * jump;
     if (snap || firstPose) {
       groundShift = neededShift;
     } else {
       const rate = neededShift > groundShift ? 34 : 20;
       groundShift += (neededShift - groundShift) * (1 - Math.exp(-rate * dt));
       // Prevent soles from dipping below the floor on sudden knee extensions.
-      if (minSoleY + groundShift < jump - 0.03) {
-        groundShift = jump - minSoleY - 0.03;
+      if (minSoleY + groundShift < floorMin - 0.03) {
+        groundShift = floorMin - minSoleY - 0.03;
       }
     }
     root.position.y = groundShift;
@@ -1235,5 +1264,14 @@ export const createSkinnedBody = (
     bodyMat.dispose();
   };
 
-  return { root, setAppearance, repaintAtlas, applyPose, hands, setCastShadow, dispose };
+  return {
+    root,
+    overheadReachFt: tpl.overheadReachFt,
+    setAppearance,
+    repaintAtlas,
+    applyPose,
+    hands,
+    setCastShadow,
+    dispose,
+  };
 };
