@@ -4,6 +4,19 @@ import * as THREE from 'three';
 
 import type { CourtState } from '../../services/watchDirector';
 import { getCachedCourtsideModel, loadCourtsideModel, type CourtsideModelGeometries } from './courtsideModel';
+import {
+  buildArmGeo,
+  buildFanGeo,
+  buildRiserGeo,
+  CROWD_LIFT_PAD_FT,
+  CROWD_LOD_NEAR_IN_FT,
+  CROWD_LOD_NEAR_OUT_FT,
+  CROWD_SECTORS,
+  CROWD_UPPER_SECTORS,
+  crowdSectorOf,
+  finalizeCrowdMesh,
+  withInstancedAttributes,
+} from './crowd';
 import { useDisposeOnChange } from './dispose';
 import Hoop3D, { RIM_X } from './Hoop3D';
 import { QUALITY_PROFILES, type QualityProfile } from './quality';
@@ -255,8 +268,18 @@ function crowdMaterial(kind: 'body' | 'arms' | 'seat'): THREE.MeshLambertMateria
     shader.uniforms.uCam = crowdUniforms.uCam;
     shader.vertexShader =
       (kind === 'seat' ? '' : 'attribute vec3 aFan;\n')
+      + (kind === 'body' ? 'attribute vec3 aSkin;\nattribute float aSkinMask;\n' : '')
       + 'uniform float uHome;\nuniform float uAway;\nuniform float uTime;\nuniform vec3 uCam;\n'
       + shader.vertexShader;
+    if (kind === 'body') {
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <color_vertex>',
+        `#include <color_vertex>
+#ifdef USE_INSTANCING_COLOR
+        vColor.rgb = mix(vColor.rgb, aSkin, aSkinMask);
+#endif`,
+      );
+    }
     const motion =
       kind === 'seat'
         ? ''
@@ -275,7 +298,7 @@ ${motion}
 ${CLEAR_GLSL}`,
     );
   };
-  mat.customProgramCacheKey = () => `crowd-${kind}-v2`;
+  mat.customProgramCacheKey = () => `crowd-${kind}-c${LENS_CLEAR_FT}-v3`;
   return mat;
 }
 
@@ -327,28 +350,15 @@ function Bowl({ primary, secondary, awayPrimary, hype, quality, upperLedMat }: A
       }
     }
 
-    const total = seats.length;
-    // Contoured concrete riser + seatback in one instanced mesh
-    const riserGeo = mergeParts([
-      new THREE.BoxGeometry(SEAT_PITCH + 0.14, ROW_RISE, ROW_DEPTH),
-      new THREE.BoxGeometry(SEAT_PITCH * 0.78, 1.35, 0.24).translate(0, ROW_RISE * 0.5 + 0.65, -0.58),
-    ], ['position', 'normal', 'uv']);
-    // Sculpted spectator torso (tapered chest/shoulders)
-    const fanGeo = new THREE.CylinderGeometry(0.46, 0.36, 1.72, 7);
-    const headGeo = new THREE.SphereGeometry(0.35, 7, 5);
-    const armGeo = mergeParts([
-      new THREE.CylinderGeometry(0.08, 0.11, 1.15, 5).rotateZ(0.24).translate(-0.46, 0.58, 0.05),
-      new THREE.CylinderGeometry(0.08, 0.11, 1.15, 5).rotateZ(-0.24).translate(0.46, 0.58, 0.05),
-    ], ['position', 'normal', 'uv']);
+    const riserGeo = buildRiserGeo(SEAT_PITCH, ROW_RISE, ROW_DEPTH);
+    const lowerNearFanGeo = buildFanGeo('high');
+    const lowerFarFanGeo = buildFanGeo('mid');
+    const upperFanGeo = upperBowl ? buildFanGeo('low') : null;
+    const armGeo = buildArmGeo();
 
     const seatMat = crowdMaterial('seat');
     const bodyMat = crowdMaterial('body');
     const armMat = crowdMaterial('arms');
-
-    const risers = new THREE.InstancedMesh(riserGeo, seatMat, total);
-    const fans = new THREE.InstancedMesh(fanGeo, bodyMat, total);
-    const heads = new THREE.InstancedMesh(headGeo, bodyMat, total);
-    const arms = new THREE.InstancedMesh(armGeo, armMat, total);
 
     // Illuminated stepped aisles (concrete stairs + warm amber LED riser lip)
     const stepGeo = new THREE.BoxGeometry(SEAT_PITCH + 0.12, ROW_RISE, ROW_DEPTH);
@@ -375,71 +385,214 @@ function Bowl({ primary, secondary, awayPrimary, hype, quality, upperLedMat }: A
       return [neutrals[Math.floor(rnd() * neutrals.length)], false];
     };
 
+    interface SeatEntry {
+      x: number;
+      y: number;
+      z: number;
+      yaw: number;
+      r: number;
+      g: number;
+      b: number;
+    }
+    interface FanEntry {
+      x: number;
+      top: number;
+      z: number;
+      yaw: number;
+      h: number;
+      sr: number;
+      sg: number;
+      sb: number;
+      kr: number;
+      kg: number;
+      kb: number;
+      ar: number;
+      ag: number;
+      ab: number;
+      phase: number;
+      isHome: number;
+      thresh: number;
+    }
+    interface SectorBucket {
+      upper: boolean;
+      seats: SeatEntry[];
+      fans: FanEntry[];
+    }
+
+    const bucketCount = upperBowl ? CROWD_SECTORS + CROWD_UPPER_SECTORS : CROWD_SECTORS;
+    const buckets: SectorBucket[] = Array.from({ length: bucketCount }, (_, bi) => ({
+      upper: bi >= CROWD_SECTORS,
+      seats: [],
+      fans: [],
+    }));
+
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
+    const pos = new THREE.Vector3();
+    const scale = new THREE.Vector3();
     const up = new THREE.Vector3(0, 1, 0);
     const c = new THREE.Color();
     const seatBaseColor = new THREE.Color(primary).multiplyScalar(0.18).add(new THREE.Color('#131722'));
-    const fanAttr = new Float32Array(total * 3);
     const flashSpots: THREE.Vector3[] = [];
     const maxRow = upperBowl ? LOWER_ROWS + UPPER_ROWS - 1 : LOWER_ROWS - 1;
 
-    seats.forEach((s, i) => {
+    seats.forEach((s) => {
       const yaw = Math.atan2(s.nx, s.nz);
-      q.setFromAxisAngle(up, yaw);
       const top = s.y + ROW_RISE;
-      m.compose(new THREE.Vector3(s.x, s.y + ROW_RISE / 2, s.z), q, new THREE.Vector3(1, 1, 1));
-      risers.setMatrixAt(i, m);
       const dusk = s.upper
         ? 0.34 - ((s.row - LOWER_ROWS) / Math.max(1, UPPER_ROWS)) * 0.14
         : 1.0 - (s.row / Math.max(1, LOWER_ROWS - 1)) * 0.52;
-      c.copy(seatBaseColor).multiplyScalar(0.75 + 0.35 * dusk);
-      risers.setColorAt(i, c);
+      const sector = crowdSectorOf(s.x, s.z);
+      const bucket = buckets[s.upper ? CROWD_SECTORS + (sector >> 1) : sector];
 
+      c.copy(seatBaseColor).multiplyScalar(0.75 + 0.35 * dusk);
+      bucket.seats.push({ x: s.x, y: s.y + ROW_RISE / 2, z: s.z, yaw, r: c.r, g: c.g, b: c.b });
+
+      // Keep the exact rnd() call count and order per seat so visual layout matches bit-for-bit.
       const empty = rnd() < (s.upper ? 0.14 : 0.06);
       const h = empty ? 0.001 : 0.88 + rnd() * 0.24;
-      m.compose(new THREE.Vector3(s.x, top + 0.88 * h, s.z), q, new THREE.Vector3(1, h, 1));
-      fans.setMatrixAt(i, m);
       const [shirt, visitor] = shirtFor();
-      c.set(shirt).multiplyScalar((0.40 + rnd() * 0.22) * dusk);
-      fans.setColorAt(i, c);
-
-      m.compose(new THREE.Vector3(s.x, top + 1.82 * h + 0.36, s.z), q, new THREE.Vector3(h, h, h));
-      heads.setMatrixAt(i, m);
-      c.set(skins[Math.floor(rnd() * skins.length)]).multiplyScalar(0.56 * dusk);
-      heads.setColorAt(i, c);
-
-      m.compose(new THREE.Vector3(s.x, top + 1.65 * h, s.z), q, new THREE.Vector3(h, h, h));
-      arms.setMatrixAt(i, m);
-      arms.setColorAt(i, c.multiplyScalar(1.4));
-
-      fanAttr[i * 3] = rnd();
-      fanAttr[i * 3 + 1] = visitor ? 0 : 1;
-      fanAttr[i * 3 + 2] = 0.55 + rnd() * 0.45;
+      const shirtShade = (0.40 + rnd() * 0.22) * dusk;
+      const skinHex = skins[Math.floor(rnd() * skins.length)];
+      const phase = rnd();
+      const thresh = 0.55 + rnd() * 0.45;
 
       if (!empty && flashSpots.length < FLASH_SPOTS && rnd() < (s.upper ? 0.008 : 0.012)) {
         flashSpots.push(new THREE.Vector3(s.x, top + 1.9 * h + 0.9, s.z));
       }
+
+      if (empty) return;
+
+      c.set(shirt).multiplyScalar(shirtShade);
+      const sr = c.r;
+      const sg = c.g;
+      const sb = c.b;
+      c.set(skinHex).multiplyScalar(0.56 * dusk);
+      const kr = c.r;
+      const kg = c.g;
+      const kb = c.b;
+      c.multiplyScalar(1.4);
+
+      bucket.fans.push({
+        x: s.x,
+        top,
+        z: s.z,
+        yaw,
+        h,
+        sr,
+        sg,
+        sb,
+        kr,
+        kg,
+        kb,
+        ar: c.r,
+        ag: c.g,
+        ab: c.b,
+        phase,
+        isHome: visitor ? 0 : 1,
+        thresh,
+      });
     });
+
+    const crowdGroup = new THREE.Group();
+    const armMeshes: THREE.InstancedMesh[] = [];
+    const lowerFanLods: {
+      mesh: THREE.InstancedMesh;
+      nearGeo: THREE.BufferGeometry;
+      farGeo: THREE.BufferGeometry;
+      near: boolean;
+    }[] = [];
+    // Keep both LOD geometries directly on `built` so disposeAll frees the inactive one too.
+    const lowerFanLodGeos: THREE.BufferGeometry[] = [];
+
+    for (const bucket of buckets) {
+      if (bucket.seats.length > 0) {
+        const seatMesh = new THREE.InstancedMesh(riserGeo, seatMat, bucket.seats.length);
+        scale.set(1, 1, 1);
+        for (let i = 0; i < bucket.seats.length; i++) {
+          const st = bucket.seats[i];
+          q.setFromAxisAngle(up, st.yaw);
+          m.compose(pos.set(st.x, st.y, st.z), q, scale);
+          seatMesh.setMatrixAt(i, m);
+          seatMesh.setColorAt(i, c.setRGB(st.r, st.g, st.b));
+        }
+        crowdGroup.add(finalizeCrowdMesh(seatMesh, 'crowd-seats', 0));
+      }
+
+      const fanCount = bucket.fans.length;
+      if (fanCount > 0) {
+        const fanAttr = new Float32Array(fanCount * 3);
+        const skinAttr = new Float32Array(fanCount * 3);
+        const sharedFanAttr = new THREE.InstancedBufferAttribute(fanAttr, 3);
+        const sharedSkinAttr = new THREE.InstancedBufferAttribute(skinAttr, 3);
+
+        let initialFanGeo: THREE.BufferGeometry;
+        let nearFanGeo: THREE.BufferGeometry | null = null;
+        let farFanGeo: THREE.BufferGeometry | null = null;
+
+        if (bucket.upper && upperFanGeo) {
+          initialFanGeo = withInstancedAttributes(upperFanGeo, { aFan: sharedFanAttr, aSkin: sharedSkinAttr });
+        } else {
+          nearFanGeo = withInstancedAttributes(lowerNearFanGeo, { aFan: sharedFanAttr, aSkin: sharedSkinAttr });
+          farFanGeo = withInstancedAttributes(lowerFarFanGeo, { aFan: sharedFanAttr, aSkin: sharedSkinAttr });
+          initialFanGeo = nearFanGeo;
+          lowerFanLodGeos.push(nearFanGeo, farFanGeo);
+        }
+        const sectorArmGeo = withInstancedAttributes(armGeo, { aFan: sharedFanAttr });
+
+        const fanMesh = new THREE.InstancedMesh(initialFanGeo, bodyMat, fanCount);
+        const armMesh = new THREE.InstancedMesh(sectorArmGeo, armMat, fanCount);
+
+        for (let i = 0; i < fanCount; i++) {
+          const f = bucket.fans[i];
+          q.setFromAxisAngle(up, f.yaw);
+
+          m.compose(pos.set(f.x, f.top + 0.88 * f.h, f.z), q, scale.set(1, f.h, 1));
+          fanMesh.setMatrixAt(i, m);
+          fanMesh.setColorAt(i, c.setRGB(f.sr, f.sg, f.sb));
+
+          m.compose(pos.set(f.x, f.top + 1.65 * f.h, f.z), q, scale.set(f.h, f.h, f.h));
+          armMesh.setMatrixAt(i, m);
+          armMesh.setColorAt(i, c.setRGB(f.ar, f.ag, f.ab));
+
+          const i3 = i * 3;
+          fanAttr[i3] = f.phase;
+          fanAttr[i3 + 1] = f.isHome;
+          fanAttr[i3 + 2] = f.thresh;
+          skinAttr[i3] = f.kr;
+          skinAttr[i3 + 1] = f.kg;
+          skinAttr[i3 + 2] = f.kb;
+        }
+
+        finalizeCrowdMesh(fanMesh, 'crowd-fans', CROWD_LIFT_PAD_FT);
+        if (nearFanGeo && farFanGeo) {
+          // Default to far LOD after boundingSphere is computed from the high-detail mesh.
+          fanMesh.geometry = farFanGeo;
+          lowerFanLods.push({ mesh: fanMesh, nearGeo: nearFanGeo, farGeo: farFanGeo, near: false });
+        }
+        crowdGroup.add(fanMesh);
+        finalizeCrowdMesh(armMesh, 'crowd-arms', CROWD_LIFT_PAD_FT, false);
+        crowdGroup.add(armMesh);
+        armMeshes.push(armMesh);
+      }
+    }
 
     aisleSteps.forEach((st, i) => {
       const yaw = Math.atan2(st.nx, st.nz);
       q.setFromAxisAngle(up, yaw);
-      m.compose(new THREE.Vector3(st.x, st.y + ROW_RISE / 2, st.z), q, new THREE.Vector3(1, 1, 1));
+      m.compose(pos.set(st.x, st.y + ROW_RISE / 2, st.z), q, scale.set(1, 1, 1));
       stairs.setMatrixAt(i, m);
       // Warm amber strip along the front edge of every aisle step
       m.compose(
-        new THREE.Vector3(st.x + st.nx * (ROW_DEPTH * 0.48), st.y + ROW_RISE - 0.10, st.z + st.nz * (ROW_DEPTH * 0.48)),
+        pos.set(st.x + st.nx * (ROW_DEPTH * 0.48), st.y + ROW_RISE - 0.10, st.z + st.nz * (ROW_DEPTH * 0.48)),
         q,
-        new THREE.Vector3(1, 1, 1),
+        scale,
       );
       stepLights.setMatrixAt(i, m);
     });
 
-    [fanGeo, headGeo, armGeo].forEach((g) => g.setAttribute('aFan', new THREE.InstancedBufferAttribute(fanAttr, 3)));
-    [risers, fans, heads, arms, stairs, stepLights].forEach((im) => {
+    [stairs, stepLights].forEach((im) => {
       im.instanceMatrix.needsUpdate = true;
-      if (im.instanceColor) im.instanceColor.needsUpdate = true;
       im.frustumCulled = false;
     });
 
@@ -495,7 +648,8 @@ function Bowl({ primary, secondary, awayPrimary, hype, quality, upperLedMat }: A
     });
 
     return {
-      risers, fans, heads, arms, stairs, stepLights, flashSpots,
+      crowdGroup, armMeshes, lowerFanLods, lowerFanLodGeos, crowdMats: [seatMat, bodyMat, armMat],
+      stairs, stepLights, flashSpots,
       glassRailGeo, railTopBarGeo, railBaseWallGeo,
       mezConcreteGeo, upperLedGeo, suiteGlassGeo, shellGeo,
       concreteMat, shellMat, alumMat, glassRailMat, suiteMat,
@@ -510,12 +664,37 @@ function Bowl({ primary, secondary, awayPrimary, hype, quality, upperLedMat }: A
     const h = hype?.current;
     const now = nowS();
     const lv = level.current;
-    const ease = (cur: number, target: number) => cur + (target - cur) * Math.min(1, dt * (target > cur ? 6 : 1.1));
-    lv.home = ease(lv.home, h && now < h.homeUntil ? h.home : 0);
-    lv.away = ease(lv.away, h && now < h.awayUntil ? h.away : 0);
+    const homeTarget = h && now < h.homeUntil ? h.home : 0;
+    const awayTarget = h && now < h.awayUntil ? h.away : 0;
+    // Exponential decay never hits 0 on its own; snap below 0.01 so arms can hide again.
+    const ease = (cur: number, target: number) => {
+      const next = cur + (target - cur) * Math.min(1, dt * (target > cur ? 6 : 1.1));
+      return target === 0 && next < 0.01 ? 0 : next;
+    };
+    lv.home = ease(lv.home, homeTarget);
+    lv.away = ease(lv.away, awayTarget);
     crowdUniforms.uHome.value = lv.home;
     crowdUniforms.uAway.value = lv.away;
     crowdUniforms.uTime.value = clock.getElapsedTime();
+
+    const cheering = lv.home > 0 || lv.away > 0 || homeTarget > 0 || awayTarget > 0;
+    const firstArm = built.armMeshes[0];
+    if (firstArm && firstArm.visible !== cheering) {
+      for (let i = 0; i < built.armMeshes.length; i++) built.armMeshes[i].visible = cheering;
+    }
+
+    // Per-sector lower-bowl LOD switch with hysteresis (at most 8 distance checks).
+    const camPos = camera.position;
+    for (let i = 0; i < built.lowerFanLods.length; i++) {
+      const lod = built.lowerFanLods[i];
+      const sphere = lod.mesh.boundingSphere;
+      if (!sphere) continue;
+      const surfDist = camPos.distanceTo(sphere.center) - sphere.radius;
+      if (lod.near ? surfDist > CROWD_LOD_NEAR_OUT_FT : surfDist < CROWD_LOD_NEAR_IN_FT) {
+        lod.near = !lod.near;
+        lod.mesh.geometry = lod.near ? lod.nearGeo : lod.farGeo;
+      }
+    }
   });
 
   // 4 corner vomitory tunnel portals cut into the lower concourse perimeter
@@ -528,10 +707,7 @@ function Bowl({ primary, secondary, awayPrimary, hype, quality, upperLedMat }: A
 
   return (
     <>
-      <primitive object={built.risers} />
-      <primitive object={built.fans} />
-      <primitive object={built.heads} />
-      <primitive object={built.arms} />
+      <primitive object={built.crowdGroup} />
       <primitive object={built.stairs} />
       <primitive object={built.stepLights} />
       {/* Front safety concourse knee-wall + glass railing + aluminum top bar */}
