@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, Pressable, ScrollView, AppState } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { View, Text, Pressable, ScrollView, AppState, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDesktop } from '../components/desktop/useDesktop';
+import { useLandscape } from '../components/ui/useLandscape';
 
 import { Team, Player, Coach, WatchPlay, LiveTactic } from '../types';
 import { getTeamAccent, getTeamCity, getTeamNickname, getTeamTricode, formatPositions, playerLastName } from '../constants';
@@ -43,6 +44,19 @@ import { eraYear } from '../src/eraIdentity';
 import { cheer, newCrowdHype } from '../components/court3d/Arena';
 import type { RigPlayer } from '../components/court3d/PlayerRig';
 import { createSoundEngine, type SoundEngine } from '../components/court3d/sound/soundEngine';
+import {
+  createWatchBox,
+  recordPossession,
+  recordFromPlan,
+  recordPeriodEnd,
+  periodLine,
+  topScorers,
+  gameLeader,
+  playerLine,
+  type WatchBox,
+} from '../services/watchBox';
+import LandscapeHud, { type ReplayCardInfo } from '../components/watch/LandscapeHud';
+import { landscapePanelWidth } from '../components/watch/ScoreTable';
 
 const CAMERA_VIEWS: { id: CameraView; label: string }[] = [
   { id: 'iso', label: 'Livre' },
@@ -95,8 +109,10 @@ const JUMBO_MOMENT = 3200;
 type Phase = 'huddle' | 'live' | 'final';
 
 // The camera the user last picked, kept for the next game this session: it
-// reset to the overview every time (phone playthrough, 2026-10-11).
-let lastCameraView: CameraView = 'iso';
+// reset to the overview every time (phone playthrough, 2026-10-11). Null until
+// the user explicitly picks one so landscape can default to TV and portrait/PC
+// stay on Livre.
+let lastCameraView: CameraView | null = null;
 type HuddleTab = 'play' | 'lineup';
 
 /** "Shai Gilgeous-Alexander" -> "Gilgeous-Alexander"; suffixes dropped. For the on-screen moment captions. */
@@ -155,6 +171,8 @@ interface WatchGameScreenProps {
   decider?: string;
   /** The home team's title years for the arena's rafters (historyService.bannerYears). */
   homeBanners?: number[];
+  /** Regular-season record before this game (omitted in playoffs) for the landscape final screen. */
+  userRecord?: { wins: number; losses: number };
   /** Minha Carreira: you are a player on `userTeamId`, not its coach. No play
    * calling, lineup or timeouts; the game stops at your moments instead
    * (services/career/careerMoments.ts) and your man is marked on the floor. */
@@ -167,10 +185,14 @@ interface WatchGameScreenProps {
 }
 
 const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
-  home, away, players, coaches, userTeamId, onFinish, eraId, decider, homeBanners, career,
+  home, away, players, coaches, userTeamId, onFinish, eraId, decider, homeBanners, userRecord, career,
 }) => {
   const insets = useSafeAreaInsets();
   const desktop = useDesktop();
+  const landscape = useLandscape();
+  const { width: windowWidth } = useWindowDimensions();
+  const landscapeRef = useRef(landscape);
+  landscapeRef.current = landscape;
   const homeAccent = getTeamAccent(home.id);
   const awayAccent = getTeamAccent(away.id);
   // Memoized: a fresh object literal here would be a new prop on every
@@ -228,8 +250,13 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
   const pendingReplay = useRef<Possession | null>(null);
   const replayRef = useRef<{ plan: QuarterPlan; t: number; to: number } | null>(null);
   const lastReplayAt = useRef(-Infinity);
-  // Points per player this game, for the jumbotron's top scorer.
-  const pointsRef = useRef<Map<string, number>>(new Map());
+  // Box score (player points/assists + period-end shown scores) for the jumbotron and landscape HUD.
+  const boxRef = useRef<WatchBox>(createWatchBox(home, away, players));
+  const [boxTick, setBoxTick] = useState(0);
+  const [meBox, setMeBox] = useState<{ pts: number; ast: number }>({ pts: 0, ast: 0 });
+  const [replayInfo, setReplayInfo] = useState<ReplayCardInfo | null>(null);
+  const [courtTapCount, setCourtTapCount] = useState(0);
+  const finishedRef = useRef(false);
 
   // --- State, updated a few times a second, never per frame. ---
   const [phase, setPhase] = useState<Phase>('huddle');
@@ -254,8 +281,11 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
   // pays from TIMEOUT_RUN (watchDirector.runAgainst).
   const timeoutRunRef = useRef(0);
   const [timeoutRun, setTimeoutRun] = useState(0);
-  const [cameraView, setCameraViewState] = useState<CameraView>(lastCameraView);
+  const [cameraView, setCameraViewState] = useState<CameraView>(() => lastCameraView ?? (landscape ? 'tv' : 'iso'));
   const setCameraView = (v: CameraView) => { lastCameraView = v; setCameraViewState(v); };
+  useEffect(() => {
+    if (lastCameraView === null) setCameraViewState(landscape ? 'tv' : 'iso');
+  }, [landscape]);
   const [banner, setBanner] = useState<{ text: string; sub: string; color: string } | null>(null);
   const [huddleTab, setHuddleTab] = useState<HuddleTab>('play');
   const [autoSubs, setAutoSubs] = useState(true);
@@ -304,6 +334,7 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
   const pausedRef = useRef(false);
   const [activeMoment, setActiveMoment] = useState<Moment | null>(null);
   const [momentLog, setMomentLog] = useState<MomentResult[]>([]);
+  const [hasMoreMoments, setHasMoreMoments] = useState(() => (career?.moments.length ?? 0) > 0);
 
   // Live-synthesized sound (components/court3d/sound): one engine for the
   // screen, opened on mount and closed on the way out.
@@ -406,8 +437,33 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
     // underneath it.
     const list = planRef.current.possessions;
     let cursor = 0;
-    while (cursor < list.length && list[cursor].shotAt <= clockRef.current) cursor++;
+    while (cursor < list.length && (list[cursor].blockAt ?? list[cursor].shotAt) <= clockRef.current) cursor++;
     firedRef.current = cursor;
+  };
+
+  // Drops moments from past quarters and any in the current quarter whose planned
+  // rotation has the career player on the bench, keeping skip and button label in sync.
+  const pruneUnplayableMoments = (plan: QuarterPlan | null, q: number): boolean => {
+    if (!career) return false;
+    while (pendingMoments.current.length) {
+      const m = pendingMoments.current[0];
+      if (m.quarter < q) {
+        pendingMoments.current.shift();
+        continue;
+      }
+      if (m.quarter === q && plan) {
+        const at = rotationAt(plan, m.at);
+        const five = at ? (userSide === 'home' ? at.fiveHome : at.fiveAway) : null;
+        if (!five?.players.some((pl) => pl.playerId === career.meId)) {
+          pendingMoments.current.shift();
+          continue;
+        }
+      }
+      break;
+    }
+    const anyLeft = pendingMoments.current.length > 0;
+    setHasMoreMoments((prev) => (prev === anyLeft ? prev : anyLeft));
+    return anyLeft;
   };
 
   const startQuarter = (nextPlay: WatchPlay, spendTimeout: boolean) => {
@@ -415,6 +471,10 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
     setPlay(nextPlay);
     openPlan(nextPlay, spendTimeout);
     if (spendTimeout) setTimeoutsLeft((n) => Math.max(0, n - 1));
+    const currentFive = userSide === 'home' ? fives.current.home : fives.current.away;
+    setLiveFive(currentFive.players.map((p) => ({ id: p.playerId, name: p.name, energy: energyRef.current[p.playerId] ?? 100 })));
+    setSelectedSlot(null);
+    if (career) pruneUnplayableMoments(planRef.current, quarterRef.current);
     phaseRef.current = 'live';
     setPhase('live');
     setIsTimeoutHuddle(false);
@@ -426,6 +486,8 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
     const q = quarterRef.current;
     const ended = planRef.current;
     if (ended) {
+      // Idempotent catch-up if called from a skip path before announce drained the cursor.
+      firedRef.current = recordFromPlan(boxRef.current, ended, firedRef.current);
       addMinutes(minutesRef.current, ended);
       fives.current = { home: ended.endFiveHome, away: ended.endFiveAway };
       energyRef.current = breakRecovery(ended.endEnergy, q);
@@ -439,15 +501,24 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
     // standings have no concept of one.
     if (!decided && q >= MAX_QUARTER) final.home += 1;
 
+    const periodShown = withMoments(final);
+    recordPeriodEnd(boxRef.current, q, periodShown);
+    setBoxTick((n) => n + 1);
+    const top = gameLeader(boxRef.current);
+    setLeader((prev) => (top && (!prev || prev.name !== top.name || prev.pts !== top.pts) ? top : prev));
+    if (career) {
+      const line = playerLine(boxRef.current, userSide, career.meId, players[career.meId]?.name);
+      setMeBox((prev) => (prev.pts === line.pts && prev.ast === line.ast ? prev : line));
+    }
+
     completedRef.current = final;
-    setScore(withMoments(final));
+    setScore(periodShown);
     planRef.current = null;
     firedRef.current = 0;
     sound.current?.buzzer();
 
     if (decided || q >= MAX_QUARTER) {
-      const end = withMoments(final);
-      if (end.home > end.away) {
+      if (periodShown.home > periodShown.away) {
         sound.current?.crowd(1, 4.5);
         cheer(crowd.current, 'home', 1, 6);
       }
@@ -457,8 +528,10 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
     }
     quarterRef.current = q + 1;
     clockRef.current = 0;
+    if (career) pruneUnplayableMoments(null, q + 1);
     setQuarter(q + 1);
     setClock(0);
+    setSelectedSlot(null);
     phaseRef.current = 'huddle';
     setPhase('huddle');
     setIsTimeoutHuddle(false);
@@ -486,7 +559,11 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
         continue;
       }
       const pts = Math.min(3, Math.max(1, p.points)) as 1 | 2 | 3;
-      pointsRef.current.set(p.scorerName, (pointsRef.current.get(p.scorerName) ?? 0) + p.points);
+      recordPossession(boxRef.current, p);
+      if (career && p.side === userSide) {
+        const line = playerLine(boxRef.current, userSide, career.meId, players[career.meId]?.name);
+        setMeBox((prev) => (prev.pts === line.pts && prev.ast === line.ast ? prev : line));
+      }
       // The board goes up with the ball through the net, not on the next
       // 200 ms scoreboard refresh.
       setScore(withMoments(scoreAt(p.shotAt)));
@@ -530,6 +607,7 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
     replayRef.current = { plan, t: w.from, to: w.to };
     cutRef.current++;
     setReplaying(p.side === 'home' ? 1 : -1);
+    setReplayInfo({ side: p.side, scorerName: p.scorerName, assistName: p.assistName, finish: p.finish, points: p.points });
     setMoment({ title: 'REPLAY', sub: spokenName(p.scorerName) });
   };
   const endReplay = () => {
@@ -537,6 +615,7 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
     replayRef.current = null;
     cutRef.current++;
     setReplaying(0);
+    setReplayInfo(null);
     setMoment(undefined);
     // Back to the game where it was.
     const plan = planRef.current;
@@ -614,9 +693,12 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
       const trip = planRef.current ? possessionAt(planRef.current, clockRef.current) : null;
       setShotClock(trip && clockRef.current < trip.end ? Math.max(0, 24 - (clockRef.current - trip.start)) : undefined);
       setHomeDefending(!!trip && trip.side === 'away' && !replayRef.current);
-      let top: { name: string; pts: number } | undefined;
-      pointsRef.current.forEach((pts, name) => { if (!top || pts > top.pts) top = { name, pts }; });
+      const top = gameLeader(boxRef.current);
       setLeader((prev) => (top && (!prev || prev.name !== top.name || prev.pts !== top.pts) ? top : prev));
+      if (career) {
+        const line = playerLine(boxRef.current, userSide, career.meId, players[career.meId]?.name);
+        setMeBox((prev) => (prev.pts === line.pts && prev.ast === line.ast ? prev : line));
+      }
       const at = planRef.current ? rotationAt(planRef.current, clockRef.current) : null;
       if (at) {
         const five = userSide === 'home' ? at.fiveHome : at.fiveAway;
@@ -666,6 +748,7 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
       planRef.current = { ...plan, possessions: plan.possessions.filter((p) => p.start < clockRef.current) };
       setRotationTick((n) => n + 1);
     }
+    setSelectedSlot(null);
     phaseRef.current = 'huddle';
     setPhase('huddle');
     setIsTimeoutHuddle(true);
@@ -683,6 +766,8 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
     let fh = fives.current.home;
     let fa = fives.current.away;
     if (planRef.current) {
+      // Only count possessions not yet announced in this quarter.
+      firedRef.current = recordFromPlan(boxRef.current, planRef.current, firedRef.current);
       const t = totalOf(planRef.current);
       h += t.home;
       a += t.away;
@@ -693,14 +778,22 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
     }
     // Skipping hands the rest of your moments to the simulation: no more stops.
     pendingMoments.current = [];
+    setHasMoreMoments(false);
     settleAdj(true);
+    if (planRef.current) {
+      recordPeriodEnd(boxRef.current, quarterRef.current, withAdj({ home: h, away: a }));
+    }
     pausedRef.current = false;
     setActiveMoment(null);
     const tied = () => withMoments({ home: h, away: a }).home === withMoments({ home: h, away: a }).away;
     let q = quarterRef.current;
     while (q < REGULATION_QUARTERS || tied()) {
       q += 1;
-      if (q > MAX_QUARTER) { h += 1; break; }
+      if (q > MAX_QUARTER) {
+        h += 1;
+        recordPeriodEnd(boxRef.current, MAX_QUARTER, withAdj({ home: h, away: a }));
+        break;
+      }
       const plan = planQuarter({
         home, away, players, coaches,
         fiveHome: fh,
@@ -720,9 +813,11 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
         quarter: q,
         from: 0,
       });
+      recordFromPlan(boxRef.current, plan, 0);
       const t = totalOf(plan);
       h += t.home;
       a += t.away;
+      recordPeriodEnd(boxRef.current, q, withAdj({ home: h, away: a }));
       addMinutes(minutesRef.current, plan);
       energy = breakRecovery(plan.endEnergy, q);
       fh = plan.endFiveHome;
@@ -733,6 +828,13 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
     quarterRef.current = q;
     phaseRef.current = 'final';
     const end = withMoments({ home: h, away: a });
+    const top = gameLeader(boxRef.current);
+    setLeader((prev) => (top && (!prev || prev.name !== top.name || prev.pts !== top.pts) ? top : prev));
+    if (career) {
+      const line = playerLine(boxRef.current, userSide, career.meId, players[career.meId]?.name);
+      setMeBox((prev) => (prev.pts === line.pts && prev.ast === line.ast ? prev : line));
+    }
+    setBoxTick((n) => n + 1);
     setScore(end);
     setQuarter(q);
     setPhase('final');
@@ -748,17 +850,71 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
   const reachMoment = (): boolean => {
     if (!career || !planRef.current) return false;
     const q = quarterRef.current;
-    while (pendingMoments.current.length && pendingMoments.current[0].quarter < q) pendingMoments.current.shift();
+    while (pendingMoments.current.length && pendingMoments.current[0].quarter < q) {
+      pendingMoments.current.shift();
+    }
     const next = pendingMoments.current[0];
-    if (!next || next.quarter !== q || clockRef.current < next.at) return false;
+    if (!next || next.quarter !== q || clockRef.current < next.at) {
+      return false;
+    }
     pendingMoments.current.shift();
-    const at = rotationAt(planRef.current, clockRef.current);
+    // Match pruneUnplayableMoments by checking the rotation at the moment's own timestamp.
+    const at = rotationAt(planRef.current, next.at);
     const five = at ? (userSide === 'home' ? at.fiveHome : at.fiveAway) : null;
+    pruneUnplayableMoments(planRef.current, q);
     if (!five?.players.some((pl) => pl.playerId === career.meId)) return false;
     pausedRef.current = true;
     endReplay();
     setActiveMoment(next);
     return true;
+  };
+
+  // Career landscape shortcut: fast-forward silently to ~1 s before the next
+  // playable moment in this quarter (skipping any where you sit on the bench),
+  // to the end of this quarter if none remain here, or to the end of the game.
+  const skipToNextMoment = () => {
+    if (!career || phaseRef.current !== 'live' || !planRef.current || pausedRef.current) return;
+    const q = quarterRef.current;
+    const plan = planRef.current;
+    if (!pruneUnplayableMoments(plan, q)) {
+      skipToEnd();
+      return;
+    }
+    endReplay();
+    pendingReplay.current = null;
+    const next = pendingMoments.current[0];
+    if (next.quarter === q) {
+      // Stop ~1 s before next.at without ever overshooting it so the moment is never missed.
+      const target = Math.max(clockRef.current, next.at - 1);
+      firedRef.current = recordFromPlan(boxRef.current, plan, firedRef.current, target);
+      clockRef.current = target;
+      cutRef.current++;
+      const court = courtStateAt(plan, target, fives.current.home, fives.current.away);
+      if (court) court.cut = cutRef.current;
+      courtRef.current = court;
+      setClock(target);
+      setScore(withMoments(scoreAt(target)));
+      setBanner(null);
+      const at = rotationAt(plan, target);
+      if (at) {
+        const five = userSide === 'home' ? at.fiveHome : at.fiveAway;
+        setLiveFive(five.players.map((p) => ({ id: p.playerId, name: p.name, energy: at.energy[p.playerId] ?? 100 })));
+        const nextKey = keyOfFives(at.fiveHome, at.fiveAway);
+        setOnCourtKey((prev) => (prev === nextKey ? prev : nextKey));
+      }
+      const line = playerLine(boxRef.current, userSide, career.meId, players[career.meId]?.name);
+      setMeBox((prev) => (prev.pts === line.pts && prev.ast === line.ast ? prev : line));
+      const top = gameLeader(boxRef.current);
+      setLeader((prev) => (top && (!prev || prev.name !== top.name || prev.pts !== top.pts) ? top : prev));
+      setBoxTick((n) => n + 1);
+      return;
+    }
+    // No moment left in this quarter: count remaining baskets silently and end the quarter.
+    firedRef.current = recordFromPlan(boxRef.current, plan, firedRef.current);
+    clockRef.current = quarterSeconds(q);
+    cutRef.current++;
+    setBanner(null);
+    endQuarter();
   };
 
   const decideMoment = (optionId: string) => {
@@ -1149,6 +1305,45 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
     </View>
   );
 
+  // Protect onFinish against double taps on the final button.
+  const handleFinish = () => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    onFinish(score.home, score.away, minutesRef.current);
+  };
+
+  // Stable Court3D callbacks and framing insets: must never allocate fresh
+  // references on 5 Hz scoreboard ticks.
+  const onCourtTap = useCallback(() => {
+    if (!landscapeRef.current || phaseRef.current !== 'live' || pausedRef.current) return;
+    if (replayRef.current) { endReplay(); return; }
+    setCourtTapCount((n) => n + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const replayProp = useMemo(
+    () => (replaying ? { hoopSide: replaying, slow: REPLAY_SLOW } : null),
+    [replaying],
+  );
+  const landscapeRightInset = landscape
+    ? landscapePanelWidth(windowWidth, Math.max(36, insets.left), phase, huddleTab, !!career, !!decider)
+    : 0;
+  const courtInsets = useMemo(() => {
+    if (landscape) {
+      // Constant top/bottom while live so hiding controls never jolts the camera.
+      return { top: phase === 'final' ? 0 : 58 + insets.top, bottom: 0, left: 0, right: landscapeRightInset };
+    }
+    return screenH && livePanelH
+      ? { top: hudTop, bottom: livePanelH + insets.bottom + (desktop ? 24 : 14) }
+      : undefined;
+  }, [landscape, phase, insets.top, insets.bottom, landscapeRightInset, screenH, livePanelH, hudTop, desktop]);
+
+  const boxSummary = useMemo(() => ({
+    periods: periodLine(boxRef.current),
+    homeTopScorer: topScorers(boxRef.current, 'home', 1)[0],
+    awayTopScorer: topScorers(boxRef.current, 'away', 1)[0],
+    userTopThree: topScorers(boxRef.current, userSide, 3),
+  }), [boxTick, userSide]);
+
   return (
     <View className="flex-1" style={{ backgroundColor: COLORS.bg }} onLayout={(e) => setScreenH(e.nativeEvent.layout.height)}>
       <Court3D
@@ -1163,7 +1358,8 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
         homeCity={getTeamCity(home)}
         crowd={crowd}
         onSound={onCourtSound}
-        replay={replaying ? { hoopSide: replaying, slow: REPLAY_SLOW } : null}
+        onTap={onCourtTap}
+        replay={replayProp}
         // On a phone held upright the TV and close cameras put the far wall
         // at the top of the frame, and the jumbotron sat right under the HUD's
         // own scoreboard (device audit, 2026-10-17). The HUD already shows the
@@ -1181,9 +1377,70 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
           homeLabel: getTeamTricode(home),
           awayLabel: getTeamTricode(away),
         }}
-        insets={screenH && livePanelH ? { top: hudTop, bottom: livePanelH + insets.bottom + (desktop ? 24 : 14) } : undefined}
+        insets={courtInsets}
       />
 
+      {landscape ? (
+        <LandscapeHud
+          insets={insets}
+          phase={phase}
+          quarter={quarter}
+          clockText={clockLabel(clock, quarter)}
+          score={score}
+          home={home}
+          away={away}
+          userSide={userSide}
+          userRecord={userRecord}
+          decider={decider}
+          isTimeoutHuddle={isTimeoutHuddle}
+          timeoutRun={timeoutRun}
+          timeoutsLeft={timeoutsLeft}
+          huddleTab={huddleTab}
+          onChangeHuddleTab={(tab) => { setHuddleTab(tab); setSelectedSlot(null); }}
+          play={play}
+          onSelectPlay={setPlay}
+          tactic={tactic}
+          onSelectTactic={setTactic}
+          report={report}
+          autoSubs={autoSubs}
+          onToggleAutoSubs={toggleAuto}
+          myFive={myFive}
+          energy={energyRef.current}
+          bench={bench}
+          selectedSlot={selectedSlot}
+          onSelectSlot={setSelectedSlot}
+          onSwapIn={swapIn}
+          onStartQuarter={() => startQuarter(play, isTimeoutHuddle)}
+          liveFive={liveFive}
+          exhaustedThreshold={EXHAUSTED}
+          speed={speed}
+          onToggleSpeed={toggleSpeed}
+          onCallTimeout={callTimeout}
+          onSkipToEnd={skipToEnd}
+          cameraView={cameraView}
+          onSelectCamera={setCameraView}
+          banner={banner}
+          replaying={!!replaying}
+          replayInfo={replayInfo}
+          onEndReplay={endReplay}
+          periods={boxSummary.periods}
+          homeTopScorer={boxSummary.homeTopScorer}
+          awayTopScorer={boxSummary.awayTopScorer}
+          userTopThree={boxSummary.userTopThree}
+          onFinish={handleFinish}
+          tapSignal={courtTapCount}
+          career={career ? {
+            mePlayer: players[career.meId],
+            meStats: meBox,
+            momentsSoFar,
+            hasMoreMoments,
+            activeMoment,
+            onDecideMoment: decideMoment,
+            onSkipToNextMoment: skipToNextMoment,
+          } : undefined}
+        />
+      ) : (
+      <>
       {desktop ? cameras : null}
 
       {replaying ? (
@@ -1331,10 +1588,12 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
             style={desktop ? { width: 420, alignSelf: 'center' } : undefined}
             label={winnerLine}
             sub={`${userWon ? 'Vitória' : 'Derrota'} ${score.home}-${score.away}`}
-            onPress={() => onFinish(score.home, score.away, minutesRef.current)}
+            onPress={handleFinish}
           />
         )}
       </View>
+      </>
+      )}
     </View>
   );
 };

@@ -180,7 +180,8 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
       const t = lg.teams.find((x) => x.id === id)!;
       return t.roster.includes(career.meId) ? { ...t, favor: { [career.meId]: favorFor(career.trust) } } : t;
     };
-    const mineId = myTeam(career)!.id;
+    const mineTeam = myTeam(career)!;
+    const mineId = mineTeam.id;
     return (
       <WatchGameScreen
         home={withFavor(game.homeId)}
@@ -189,6 +190,9 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
         coaches={lg.coaches}
         userTeamId={mineId}
         eraId={lg.era?.id}
+        userRecord={lg.status === 'active'
+          ? { wins: mineTeam.wins ?? 0, losses: mineTeam.losses ?? 0 }
+          : undefined}
         onFinish={finishGame}
         career={{
           meId: career.meId,

@@ -277,10 +277,13 @@ export const buildFloorTexture = (opts: {
         if (dLane <= LANE_LEN && Math.abs(az - LANE_HALF) <= LINE / 2) line = true;
         if (az <= LANE_HALF && Math.abs(dLane - LANE_LEN) <= LINE / 2) line = true;
         // Free-throw circle: solid toward midcourt, dashed inside the lane.
-        const ft = Math.sqrt((x - sx * (HALF_L - LANE_LEN)) ** 2 + z * z);
+        const ftDx = (x - sx * (HALF_L - LANE_LEN)) * sx;
+        const ft = Math.sqrt(ftDx * ftDx + z * z);
         if (Math.abs(ft - 6) <= LINE / 2) {
           const inside = dLane > LANE_LEN;
-          if (inside || Math.floor(Math.atan2(z, x) * 6) % 2 === 0) line = true;
+          // Angle from the circle's own center, mirrored in x and z for 7 equal symmetric dashes.
+          const dashIdx = Math.floor((Math.atan2(az, ftDx) / (Math.PI / 2)) * 7.5 + 0.5);
+          if (inside || (dashIdx < 7 && dashIdx % 2 === 0)) line = true;
         }
         // Restricted area: a 4 ft arc toward midcourt, then straight back to
         // the backboard's face on both sides (introduced in 1997-98).

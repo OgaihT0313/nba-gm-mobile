@@ -892,6 +892,9 @@ export default function App() {
           eraId={watchEraId}
           decider={watchGame.decider}
           homeBanners={bannerYears(season, watchGame.home.id)}
+          userRecord={!watchGame.decider && season.status === 'active' && userTeam
+            ? { wins: userTeam.wins ?? 0, losses: userTeam.losses ?? 0 }
+            : undefined}
         />
       );
     }

@@ -80,6 +80,18 @@ interface CameraPreset {
    * second -- small is snappy. The wide shots drift; the close one has to
    * stay on the play or it films an empty floor. */
   lag?: number;
+  /** Lock onto ball handler and shooter/rim (close & replay) rather than the
+   * ten-body centroid. Kept separate from `lag` so broadcast presets can tune
+   * smoothing without twitching on passes. */
+  actionTrack?: boolean;
+  /** Explicit z-axis follow factor; overrides the default portrait/action curve. */
+  zFollow?: number;
+  /** Smoothly biases x toward the rim in the ball's half so the attacked basket
+   * is already framed as play enters the frontcourt, with zero turnover snap. */
+  leadRim?: number;
+  /** Optional vertical FOV clamp overriding [BASE_FOV, 60] (used by landscape TV). */
+  minFov?: number;
+  maxFov?: number;
 }
 
 const CAMERA_PRESETS: Record<CameraView, CameraPreset> = {
@@ -100,10 +112,28 @@ const CAMERA_PRESETS: Record<CameraView, CameraPreset> = {
   // Still too close (2026-10-17, "a câmera perto é muito perto"): ~17 ft
   // either side now, the ball handler and the two men nearest him, between
   // the old close shot and the TV's 24.
-  close: { angle: Math.PI / 2 - 0.2, elev: 0.33, dist: 70, autoRotate: false, follow: 1, targetY: 4, lag: 0.02, halfWidth: 17 },
+  close: { angle: Math.PI / 2 - 0.2, elev: 0.33, dist: 70, autoRotate: false, follow: 1, targetY: 4, lag: 0.02, halfWidth: 17, actionTrack: true },
   // A touch off the axis, like the broadcast baseline camera: dead-on, the
   // near stanchion's arm runs straight up the middle of the frame.
   behind_basket: { angle: Math.PI - 0.16, elev: 0.3, dist: 118, autoRotate: false, follow: 0.75 },
+};
+
+// Phone landscape TV framing (height < 500, width > height): closer sideline
+// broadcast at ~27° vfov on 832x384 (25°-30° across landscape aspects), staying
+// above the bowl rows (groundUnder) with the attacked basket framed on entry.
+const TV_LANDSCAPE_PRESET: CameraPreset = {
+  angle: Math.PI / 2,
+  elev: 0.32,
+  dist: 54,
+  autoRotate: false,
+  follow: 1,
+  zFollow: 0.32,
+  targetY: 4,
+  lag: 0.14,
+  halfWidth: 28.1,
+  minFov: 25,
+  maxFov: 30,
+  leadRim: 0.22,
 };
 
 interface Court3DProps {
@@ -125,9 +155,9 @@ interface Court3DProps {
   /** The live score, period, game clock and shot clock for the arena's
    *  scoreboard and shot clocks (PLANO-3D Etapa 5). Absent: the boards idle. */
   scoreboard?: ScoreboardData;
-  /** Layout pixels the screen's own overlays cover at the top and bottom; the
-   *  camera centers the action in the strip between them (PLANO-3D Etapa 7). */
-  insets?: { top: number; bottom: number };
+  /** Layout pixels the screen's own overlays cover on each edge; the camera
+   *  centers the action in the free rectangle between them (PLANO-3D Etapa 7). */
+  insets?: { top: number; bottom: number; left?: number; right?: number };
   /** The home team's nickname and city, painted on its floor. */
   homeNickname?: string;
   homeCity?: string;
@@ -135,6 +165,8 @@ interface Court3DProps {
   crowd?: React.MutableRefObject<CrowdHype>;
   /** Called when the ball hits the floor or a shoe squeaks, for the sound. */
   onSound?: (kind: CourtSound) => void;
+  /** Quick tap on the court (< 250 ms, < 8 px drift); drags do not fire it. */
+  onTap?: () => void;
   /** A replay is on: the low camera at the hoop being attacked (+1 = the +x
    *  hoop), and the bodies' own motion slowed to match the playback. */
   replay?: { hoopSide: 1 | -1; slow: number } | null;
@@ -196,21 +228,23 @@ function CameraRig({
   stateRef: React.MutableRefObject<CameraDragState>;
   preset: CameraPreset;
   courtRef: React.MutableRefObject<CourtState | null>;
-  insets?: { top: number; bottom: number };
+  insets?: { top: number; bottom: number; left?: number; right?: number };
 }) {
   const target = useMemo(() => new THREE.Vector3(0, 5, 0), []);
   const lastCut = useRef<number | undefined>(undefined);
   // A mode switch: where the orbit started and when, so it travels to the new
   // framing along an eased curve of fixed length instead of covering a share
   // of the remaining gap every frame (which crawled the last stretch).
-  const blend = useRef<{ preset: CameraPreset; from: { angle: number; elev: number; dist: number }; t: number } | null>(null);
+  const blend = useRef<{ preset: CameraPreset; from: { angle: number; elev: number; dist: number; fov: number }; t: number } | null>(null);
   const lastPreset = useRef(preset);
+  const fovInit = useRef(false);
   const probe = useMemo(() => new THREE.Vector3(), []);
   const viewShift = useRef('');
 
   useFrame(({ camera, size }, dt) => {
     const s = stateRef.current;
     const k = 1 - Math.pow(0.02, dt); // frame-rate independent easing
+    let instantSwitch = false;
     if (lastPreset.current !== preset) {
       if (preset.instant || lastPreset.current.instant) {
         // A replay cuts in and out, like a broadcast's.
@@ -218,21 +252,26 @@ function CameraRig({
         s.elev = preset.elev;
         s.dist = preset.dist;
         blend.current = null;
+        instantSwitch = true;
       } else {
-        blend.current = { preset, from: { angle: s.angle, elev: s.elev, dist: s.dist }, t: 0 };
+        const fromFov = camera instanceof THREE.PerspectiveCamera ? camera.fov : BASE_FOV;
+        blend.current = { preset, from: { angle: s.angle, elev: s.elev, dist: s.dist, fov: fromFov }, t: 0 };
       }
       lastPreset.current = preset;
     }
+    let activeBlend: typeof blend.current = null;
+    let blendE = 1;
     if (!s.dragging) {
       const b = blend.current;
       if (b) {
+        activeBlend = b;
         b.t += dt / MODE_BLEND;
-        const e = smoothstep(Math.min(1, b.t));
+        blendE = smoothstep(Math.min(1, b.t));
         // The auto-rotating overview keeps turning; only its height and
         // distance blend. Every other framing blends all three.
-        if (!preset.autoRotate) s.angle = b.from.angle + (preset.angle - b.from.angle) * e;
-        s.elev = b.from.elev + (preset.elev - b.from.elev) * e;
-        s.dist = b.from.dist + (preset.dist - b.from.dist) * e;
+        if (!preset.autoRotate) s.angle = b.from.angle + (preset.angle - b.from.angle) * blendE;
+        s.elev = b.from.elev + (preset.elev - b.from.elev) * blendE;
+        s.dist = b.from.dist + (preset.dist - b.from.dist) * blendE;
         if (b.t >= 1) blend.current = null;
       }
       if (preset.autoRotate) {
@@ -246,6 +285,7 @@ function CameraRig({
       blend.current = null;
     }
 
+    let cut = false;
     const court = courtRef.current;
     if (court) {
       const portrait = THREE.MathUtils.clamp((1.1 - size.width / Math.max(1, size.height)) / 0.6, 0, 1);
@@ -265,7 +305,7 @@ function CameraRig({
       // The close camera is the action camera (PLANO-3D Etapa 7): it rides
       // whoever has the ball, and once a shot is released it swings to frame
       // the shooter and the rim together.
-      if (preset.lag) {
+      if (preset.actionTrack) {
         const holder = court.players.find((pl) => pl.hasBall);
         if (holder) {
           ax = holder.x * 0.7 + (px / n) * 0.3;
@@ -282,16 +322,22 @@ function CameraRig({
           lag = Math.min(lag, 0.005);
         }
       }
+      if (preset.leadRim) {
+        // Pull gently toward the rim of the half the ball is in; zero at midcourt so turnovers never jolt.
+        const front = smoothstep(Math.min(1, Math.abs(court.ball.x) / 14));
+        const rimX = Math.sign(court.ball.x) * RIM_X;
+        ax += (rimX - ax) * preset.leadRim * front;
+      }
       // A phone held upright sees a sliver of the court horizontally (vertical
       // fov 38° at a 0.46 aspect is ~18° across): a wide shot that only
       // half-follows the play films an empty floor. The taller the screen,
       // the closer every framing gets to tracking the action fully.
       const follow = preset.follow + (1 - preset.follow) * portrait;
-      const zFollow = preset.lag ? 0.8 : 0.5 + 0.4 * portrait;
+      const zFollow = preset.zFollow ?? (preset.actionTrack ? 0.8 : 0.5 + 0.4 * portrait);
       const f = 1 - Math.pow(lag, dt);
       // Playback cuts past the trip up the floor (watchDirector advanceClock):
       // every framing, the close one included, cuts with it.
-      const cut = court.cut !== lastCut.current;
+      cut = court.cut !== lastCut.current;
       lastCut.current = court.cut;
       // And when the action has left the picture altogether -- outside the
       // middle 90% of the frame -- a broadcast cuts rather than chase it:
@@ -311,25 +357,36 @@ function CameraRig({
     // (aspect ~0.46) sees +-15 ft across at broadcast distance -- less than
     // a half-court set spans, so the play kept sliding out of frame even with
     // the camera centered on it. Wide shots open up until they cover +-24 ft;
-    // the close camera (which rides the ball) keeps the tight lens.
+    // the close camera (which rides the ball) keeps the tight lens, and phone
+    // landscape TV uses its own [minFov, maxFov] range (~27° on 832x384).
     if (camera instanceof THREE.PerspectiveCamera) {
       const aspect = size.width / Math.max(1, size.height);
-      const wantHalf = (preset.lag ? preset.halfWidth ?? 0 : 24) / Math.max(1, s.dist);
+      const refDist = activeBlend ? preset.dist : s.dist;
+      const wantHalf = (preset.halfWidth ?? (preset.actionTrack ? 0 : 24)) / Math.max(1, refDist);
       const vfov = wantHalf > 0 ? THREE.MathUtils.radToDeg(2 * Math.atan(wantHalf / aspect)) : BASE_FOV;
-      const fov = THREE.MathUtils.clamp(vfov, BASE_FOV, 60);
-      if (Math.abs(camera.fov - fov) > 0.05) {
-        camera.fov = THREE.MathUtils.lerp(camera.fov, fov, k);
+      const fov = THREE.MathUtils.clamp(vfov, preset.minFov ?? BASE_FOV, preset.maxFov ?? 60);
+      let nextFov = camera.fov;
+      if (!fovInit.current || instantSwitch || (cut && !activeBlend)) {
+        fovInit.current = true;
+        nextFov = fov;
+      } else if (activeBlend) {
+        nextFov = activeBlend.from.fov + (fov - activeBlend.from.fov) * blendE;
+      } else if (Math.abs(camera.fov - fov) > 0.05) {
+        nextFov = THREE.MathUtils.lerp(camera.fov, fov, k);
+      }
+      if (Math.abs(camera.fov - nextFov) > 1e-3) {
+        camera.fov = nextFov;
         camera.updateProjectionMatrix();
       }
-      // Aim at the middle of the strip the HUD leaves free, not the middle of
-      // the screen: the projection center moves down by half the difference
-      // between the top and bottom overlays.
-      const shift = insets ? Math.round((insets.top - insets.bottom) / 2) : 0;
-      const shiftKey = `${shift}:${size.width}x${size.height}`;
+      // Aim at the middle of the rectangle the HUD leaves free, shifting both
+      // horizontally (right-hand huddle/final panel) and vertically (top/bottom HUD).
+      const shiftX = insets ? Math.round(((insets.left ?? 0) - (insets.right ?? 0)) / 2) : 0;
+      const shiftY = insets ? Math.round((insets.top - insets.bottom) / 2) : 0;
+      const shiftKey = `${shiftX},${shiftY}:${size.width}x${size.height}`;
       if (shiftKey !== viewShift.current) {
         viewShift.current = shiftKey;
-        if (shift === 0) camera.clearViewOffset();
-        else camera.setViewOffset(size.width, size.height, 0, -shift, size.width, size.height);
+        if (shiftX === 0 && shiftY === 0) camera.clearViewOffset();
+        else camera.setViewOffset(size.width, size.height, -shiftX, -shiftY, size.width, size.height);
       }
     }
     camera.position.set(
@@ -1428,7 +1485,7 @@ function Scene({
 
 export default function Court3D({
   home, away, courtRef, visual, cameraView = 'iso', homeLabel, bodies, scoreboard, insets, banners,
-  homeNickname, homeCity, crowd, onSound, replay, jumbo, benches, tvYear = null, quality,
+  homeNickname, homeCity, crowd, onSound, onTap, replay, jumbo, benches, tvYear = null, quality,
 }: Court3DProps) {
   const profile = QUALITY_PROFILES[quality ?? defaultQuality3D()];
   const era = eraArenaFor(tvYear);
@@ -1440,16 +1497,30 @@ export default function Court3D({
   const renderScale = Platform.OS === 'web' ? 1 : profile.nativeRenderScale;
   const soundRef = useRef(onSound);
   soundRef.current = onSound;
+  const onTapRef = useRef(onTap);
+  onTapRef.current = onTap;
+  const [box, setBox] = useState<{ w: number; h: number } | null>(null);
+  const landscapePhone = !!box && box.h < 500 && box.w > box.h;
   const replaySide = replay?.hoopSide ?? 0;
   const replayPreset = useMemo<CameraPreset | null>(() => (replaySide === 0 ? null : {
     angle: replaySide > 0 ? -0.5 : Math.PI + 0.5,
-    elev: 0.2, dist: 42, autoRotate: false, follow: 1, targetY: 6, lag: 0.02, instant: true, halfWidth: 9,
+    elev: 0.2, dist: 42, autoRotate: false, follow: 1, targetY: 6, lag: 0.02, instant: true, halfWidth: 9, actionTrack: true,
   }), [replaySide]);
-  const preset = replayPreset ?? CAMERA_PRESETS[cameraView];
+  const preset = replayPreset ?? (cameraView === 'tv' && landscapePhone ? TV_LANDSCAPE_PRESET : CAMERA_PRESETS[cameraView]);
   const camState = useRef<CameraDragState>({
     angle: CAMERA_PRESETS.iso.angle, elev: CAMERA_PRESETS.iso.elev, dist: CAMERA_PRESETS.iso.dist, dragging: false,
   });
+  // Snap the initial framing once layout arrives (before Canvas mounts) so opening
+  // in landscape TV doesn't visibly swing in from the iso overview.
+  const camInit = useRef(false);
+  if (box && !camInit.current) {
+    camInit.current = true;
+    camState.current.angle = preset.angle;
+    camState.current.elev = preset.elev;
+    camState.current.dist = preset.dist;
+  }
   const last = useRef({ x: 0, y: 0 });
+  const tapStart = useRef({ x: 0, y: 0, t: 0, moved: false });
 
   const responder = useMemo(
     () =>
@@ -1457,26 +1528,44 @@ export default function Court3D({
         onStartShouldSetPanResponder: () => true,
         onPanResponderGrant: (e: GestureResponderEvent) => {
           camState.current.dragging = true;
-          last.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
+          const x = e.nativeEvent.pageX;
+          const y = e.nativeEvent.pageY;
+          last.current = { x, y };
+          tapStart.current = { x, y, t: Date.now(), moved: false };
         },
         onPanResponderMove: (e: GestureResponderEvent) => {
-          const dx = e.nativeEvent.pageX - last.current.x;
-          const dy = e.nativeEvent.pageY - last.current.y;
+          const x = e.nativeEvent.pageX;
+          const y = e.nativeEvent.pageY;
+          const dx = x - last.current.x;
+          const dy = y - last.current.y;
+          if (!tapStart.current.moved && Math.hypot(x - tapStart.current.x, y - tapStart.current.y) >= 8) {
+            tapStart.current.moved = true;
+          }
           camState.current.angle += dx * 0.005;
           camState.current.elev = Math.max(0.1, Math.min(1.4, camState.current.elev - dy * 0.004));
-          last.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
+          last.current = { x, y };
         },
-        onPanResponderRelease: () => { camState.current.dragging = false; },
+        onPanResponderRelease: (e: GestureResponderEvent) => {
+          camState.current.dragging = false;
+          const drift = Math.hypot(e.nativeEvent.pageX - tapStart.current.x, e.nativeEvent.pageY - tapStart.current.y);
+          if (!tapStart.current.moved && drift < 8 && Date.now() - tapStart.current.t < 250) {
+            onTapRef.current?.();
+          }
+        },
         onPanResponderTerminate: () => { camState.current.dragging = false; },
       }),
     [],
   );
 
   const scaledInsets = useMemo(
-    () => (insets ? { top: insets.top * renderScale, bottom: insets.bottom * renderScale } : undefined),
-    [insets?.top, insets?.bottom, renderScale], // eslint-disable-line react-hooks/exhaustive-deps
+    () => (insets ? {
+      top: insets.top * renderScale,
+      bottom: insets.bottom * renderScale,
+      left: (insets.left ?? 0) * renderScale,
+      right: (insets.right ?? 0) * renderScale,
+    } : undefined),
+    [insets?.top, insets?.bottom, insets?.left, insets?.right, renderScale], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const [box, setBox] = useState<{ w: number; h: number } | null>(null);
 
   return (
     <View
