@@ -25,6 +25,16 @@ import {
 import { buildMoments, resolveMoment, type Moment, type MomentResult } from '../../services/career/careerMoments';
 import WatchGameScreen from '../WatchGameScreen';
 import { answerPress, requestTrade, acceptExtension, declineExtension, freeAgencyOffers, signOffer } from '../../services/career/careerLife';
+import {
+  buyOffCourtItem,
+  closeOffCourtOnRetirement,
+  signSponsorContract,
+  takeFreeTime,
+  type FreeTimeChoice,
+  type OffCourtPurchaseId,
+  type SponsorBrandId,
+  type SponsorMode,
+} from '../../services/career/careerOffCourt';
 import { chooseStoryOption, staminaOf, type StoryResolution } from '../../services/career/careerStories';
 import { ensureSeasonGoals } from '../../services/career/careerGoals';
 import { retire } from '../../services/career/careerLegacy';
@@ -269,13 +279,16 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
     setTraining: (t: WeeklyTraining) => setCareer((s) => (s ? { ...s, training: t } : s)),
     spend: (k: keyof PlayerAttributes) => setCareer((s) => (s ? spendPoint(s, k) : s)),
     openSkill: (id: SkillId) => setCareer((s) => (s ? openSkill(s, id) : s)),
-    retire: () => setCareer((s) => (s ? retire(s, seasonLineFor(s)) : s)),
+    retire: () => setCareer((s) => (s ? closeOffCourtOnRetirement(retire(s, seasonLineFor(s))) : s)),
     answerPress: (id: string) => setCareer((s) => (s ? answerPress(s, id) : s)),
     requestTrade: () => setCareer((s) => (s ? requestTrade(s) : s)),
     acceptExtension: () => setCareer((s) => (s ? acceptExtension(s) : s)),
     declineExtension: () => setCareer((s) => (s ? declineExtension(s) : s)),
     loadOffers: () => setCareer((s) => (s ? { ...s, offers: freeAgencyOffers(s) } : s)),
     signOffer: (o: Parameters<typeof signOffer>[1]) => setCareer((s) => (s ? signOffer(s, o) : s)),
+    chooseFreeTime: (choice: FreeTimeChoice) => setCareer((s) => (s ? takeFreeTime(s, choice).state : s)),
+    signSponsor: (brandId: SponsorBrandId, mode: SponsorMode) => setCareer((s) => (s ? signSponsorContract(s, brandId, mode) : s)),
+    buyOffCourtItem: (itemId: OffCourtPurchaseId) => setCareer((s) => (s ? buyOffCourtItem(s, itemId) : s)),
     openStory: () => { if (career?.story) setStoryModal('story'); },
     openPress: () => { if (career?.press) setStoryModal('press'); },
     exit: onExit,

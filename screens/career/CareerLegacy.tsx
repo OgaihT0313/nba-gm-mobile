@@ -10,6 +10,7 @@ import type { CareerState } from '../../services/career/careerTypes';
 import { me } from '../../services/career/careerLeague';
 import { hallOfFameProgress, legendRanks, bodyWarning, canRetire } from '../../services/career/careerLegacy';
 import { Page, Label, Title, Body, Box, Cta, Ghost } from './careerUi';
+import CareerSummaryCard from './CareerSummaryCard';
 
 const fmt = (n: number) => Math.round(n).toLocaleString('pt-BR');
 
@@ -65,6 +66,7 @@ export const LegacyBoxes: React.FC<{ career: CareerState; onRetire: () => void }
           ) : <Ghost label="Encerrar a carreira" onPress={() => setConfirm(true)} />}
         </Box>
       ) : null}
+      <CareerSummaryCard career={career} />
     </>
   );
 };
@@ -108,6 +110,7 @@ export const RetiredScreen: React.FC<{ career: CareerState; onNew: () => void; o
           <Body color={COLORS.text}>A #{p.number} sobe para o teto do {r.jerseys.map(nick).join(' e do ')}.</Body>
         </Box>
       ) : null}
+      <CareerSummaryCard career={career} />
     </Page>
   );
 };

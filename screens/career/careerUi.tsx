@@ -153,7 +153,7 @@ export const Tabs = <T extends string>({ tabs, active, onChange, accent }: {
       {tabs.map((t) => {
         const on = t.id === active;
         return (
-          <Pressable key={t.id} accessibilityRole="tab" accessibilityLabel={t.a11yLabel ?? t.label} aria-selected={on} onPress={() => onChange(t.id)} className="flex-1 items-center active:opacity-70" style={{ gap: 7, paddingVertical: 4 }}>
+          <Pressable key={t.id} accessibilityRole="tab" accessibilityLabel={t.a11yLabel ?? t.label} accessibilityState={{ selected: on }} aria-selected={on} onPress={() => onChange(t.id)} className="flex-1 items-center active:opacity-70" style={{ gap: 7, paddingVertical: 4 }}>
             <View style={{ width: 20, height: 3, borderRadius: 2, backgroundColor: on ? accent : 'transparent' }} />
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               <Text style={[TYPE.label, { fontSize: 13, lineHeight: 15, color: on ? COLORS.text : COLORS.dim }]}>{t.label}</Text>
@@ -182,12 +182,22 @@ export const heightLabel = (cm: number) => {
   return `${Math.floor(inches / 12)}'${inches % 12}" · ${cm} cm`;
 };
 
-export type CareerIconName = 'hoje' | 'evolucao' | 'time' | 'vida' | 'legado';
+export type CareerIconName = 'hoje' | 'evolucao' | 'liga' | 'time' | 'vida' | 'legado';
+
+const TROPHY_PATH = (
+  <>
+    <Path d="M7 4h10v4.5a5 5 0 0 1-10 0V4z" />
+    <Path d="M7 5.5H4.8a1.8 1.8 0 0 0 0 3.6H7M17 5.5h2.2a1.8 1.8 0 0 1 0 3.6H17" />
+    <Path d="M12 13.5V17" />
+    <Path d="M8.5 20.5c0-1.6 1.1-3.5 3.5-3.5s3.5 1.9 3.5 3.5z" />
+  </>
+);
 
 const CAREER_ICON_PATHS: Record<CareerIconName, React.ReactNode> = {
   hoje: <><Rect x="4" y="5" width="16" height="15" rx="2" /><Path d="M4 9.5h16M8 3v4M16 3v4" /></>,
   evolucao: <Path d="M13 2.5 5 13h6l-1 8.5L19 11h-6l0-8.5z" />,
-  time: <><Path d="M7 4h10v4.5a5 5 0 0 1-10 0V4z" /><Path d="M7 5.5H4.8a1.8 1.8 0 0 0 0 3.6H7M17 5.5h2.2a1.8 1.8 0 0 1 0 3.6H17" /><Path d="M12 13.5V17" /><Path d="M8.5 20.5c0-1.6 1.1-3.5 3.5-3.5s3.5 1.9 3.5 3.5z" /></>,
+  liga: TROPHY_PATH,
+  time: TROPHY_PATH,
   vida: <><Circle cx="9" cy="8.5" r="3.2" /><Path d="M3.5 19.5c.4-3.1 2.5-5 5.5-5s5.1 1.9 5.5 5" /><Circle cx="16.5" cy="9.5" r="2.4" /><Path d="M16.5 14.5c2.1 0 3.7 1.3 4 3.8" /></>,
   legado: <><Path d="M6.5 4h11v16.5L12 16.5l-5.5 4V4z" /><Path d="M10 8.5h4" /></>,
 };

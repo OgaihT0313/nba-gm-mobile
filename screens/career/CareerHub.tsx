@@ -1,6 +1,6 @@
 // Minha Carreira — Hub da temporada (etapa 3).
 // Desenho aprovado: .desenho/carreira-1.jpg (tela inferior esquerda).
-//   - 5 abas: Hoje, Evolução, Time, Vida, Legado.
+//   - 5 abas: Hoje, Evolução, Liga, Vida, Legado.
 //   - Deitado (832x384 e 740x360): rail lateral + faixa do topo + 3 colunas sem rolar
 //     (Jogador 3D + Fôlego | História + Próximo jogo | Objetivos + Plano da semana).
 //   - Em pé (384x832) e PC (1366x768): a mesma informação, com todos os atalhos.
@@ -22,28 +22,27 @@ import { useDesktop } from '../../components/desktop/useDesktop';
 import PlayerPreview from '../../components/court3d/PlayerPreview';
 import type { CareerState, WeeklyTraining } from '../../services/career/careerTypes';
 import { me, myTeam, nextGame, seasonLabel } from '../../services/career/careerLeague';
-import { roleOf, TRAINING_META, getRotationWeightsFor, staminaInfo } from '../../services/career/careerTrust';
+import { roleOf, TRAINING_META, staminaInfo } from '../../services/career/careerTrust';
 import { hasAvailableSkill, type SkillId } from '../../services/career/careerSkills';
 import { lookFromSeed, normalizeCareerLook } from '../../services/career/careerLook';
-import { contractEnding, extensionOffer, lockerHome } from '../../services/career/careerLife';
+import { contractEnding, extensionOffer } from '../../services/career/careerLife';
 import { canRetire, LAST_AGE } from '../../services/career/careerLegacy';
 import { evaluateSeasonGoals, type SeasonGoalProgress } from '../../services/career/careerGoals';
 import { nextMatchupLine, staminaOf } from '../../services/career/careerStories';
-import { STAFF_ROLES, ROLE_LABEL, trainerDurationMult } from '../../services/staffService';
-import { MemberCard } from '../../components/StaffPanel';
 import {
   Page, Label, Title, Body, Box, Option, Tabs, Cta, Ghost, CareerChrome,
   CareerIcon, type CareerIconName,
 } from './careerUi';
 import CareerEvolution from './CareerEvolution';
+import CareerLeagueTab from './CareerLeagueTab';
 import { LifeTab, ExtensionCard, OffersCard, extensionOpen, type LifeActions } from './CareerLife';
 import { LegacyBoxes } from './CareerLegacy';
 
-type Tab = 'hoje' | 'treino' | 'time' | 'vida' | 'carreira';
+type Tab = 'hoje' | 'treino' | 'liga' | 'vida' | 'carreira';
 const TABS: { id: Tab; label: string; icon: CareerIconName }[] = [
   { id: 'hoje', label: 'Hoje', icon: 'hoje' },
   { id: 'treino', label: 'Evolução', icon: 'evolucao' },
-  { id: 'time', label: 'Time', icon: 'time' },
+  { id: 'liga', label: 'Liga', icon: 'liga' },
   { id: 'vida', label: 'Vida', icon: 'vida' },
   { id: 'carreira', label: 'Legado', icon: 'legado' },
 ];
@@ -181,7 +180,7 @@ const CareerHub: React.FC<{
   const meta = `${team ? getTeamNickname(team) : 'Sem time'} · ${seasonLabel(career)}`;
   const hasTodayAlert = !!career.story || !!career.press || extensionOpen(career) || (career.league.status === 'offseason' && contractEnding(career));
   const hasSkillReady = useMemo(() => hasAvailableSkill(career), [career]);
-  const isEvoTab = tab === 'treino';
+  const hasOwnTopBar = tab === 'treino' || tab === 'liga' || tab === 'vida';
 
   const body = (
     <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
@@ -189,7 +188,7 @@ const CareerHub: React.FC<{
         <Today career={career} busy={busy} suspend3D={suspend3D || !!busy} actions={actions} />
       ) : null}
       {tab === 'treino' ? <CareerEvolution career={career} actions={actions} /> : null}
-      {tab === 'time' ? <TeamTab career={career} /> : null}
+      {tab === 'liga' ? <CareerLeagueTab career={career} /> : null}
       {tab === 'vida' ? <LifeTab career={career} actions={actions} /> : null}
       {tab === 'carreira' ? <CareerTab career={career} actions={actions} /> : null}
     </View>
@@ -224,6 +223,7 @@ const CareerHub: React.FC<{
                   key={item.id}
                   accessibilityRole="tab"
                   accessibilityLabel={showDot ? `${item.label}, ${dotReason}` : item.label}
+                  accessibilityState={{ selected: active }}
                   aria-selected={active}
                   onPress={() => setTab(item.id)}
                   className="active:opacity-75"
@@ -275,9 +275,9 @@ const CareerHub: React.FC<{
             })}
           </View>
 
-          {/* Conteúdo: faixa do topo (substituída pelas abas na Evolução) + aba ativa */}
+          {/* Conteúdo: faixa do topo (substituída pelas abas em Evolução e Liga) + aba ativa */}
           <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-            {isEvoTab ? null : (
+            {hasOwnTopBar ? null : (
             <LandscapeTopBar
               includeTopInset
               left={(
@@ -379,6 +379,7 @@ const CareerHub: React.FC<{
                     key={t.id}
                     accessibilityRole="tab"
                     accessibilityLabel={showDot ? `${t.label}, ${dotReason}` : t.label}
+                    accessibilityState={{ selected: on }}
                     aria-selected={on}
                     onPress={() => setTab(t.id)}
                     className="active:opacity-75"
@@ -410,7 +411,7 @@ const CareerHub: React.FC<{
     );
   }
 
-  // Em pé: barra de contexto no topo (substituída pelas abas na Evolução) + abas embaixo.
+  // Em pé: barra de contexto no topo (substituída pelas abas em Evolução e Liga) + abas embaixo.
   const portraitTabs = TABS.map((t) => {
     const dot = (t.id === 'hoje' && hasTodayAlert) || (t.id === 'treino' && hasSkillReady);
     const dotReason = t.id === 'treino' ? 'habilidade disponível' : 'novidade pendente';
@@ -419,7 +420,7 @@ const CareerHub: React.FC<{
   return (
     <CareerChrome.Provider value={{ framed: true }}>
       <View style={{ flex: 1, backgroundColor: COLORS.bg }}>
-        {isEvoTab ? null : (
+        {hasOwnTopBar ? null : (
           <View style={{ paddingTop: insets.top, backgroundColor: COLORS.bg }}>
             <ContextBar title="Minha carreira" meta={meta} onBack={actions.exit} backA11y="Início e saves" />
           </View>
@@ -1458,71 +1459,6 @@ const Today: React.FC<{
       ) : null}
       {sheets}
     </Page>
-  );
-};
-
-/* ------------------------------------------------------------------ */
-/* Time                                                                 */
-/* ------------------------------------------------------------------ */
-
-const TeamTab: React.FC<{ career: CareerState }> = ({ career }) => {
-  const team = myTeam(career);
-  if (!team) return <Page><Title>Sem time</Title></Page>;
-  const lg = career.league;
-  const order = getRotationWeightsFor(career);
-  const rest = team.roster.filter((id) => !order.includes(id));
-  const ids = [...order, ...rest];
-  return (
-    <Page>
-      <Label>{getTeamNickname(team)} · {team.wins ?? 0}-{team.losses ?? 0}</Label>
-      <Title>Seu time</Title>
-      <Body>Na ordem em que o técnico distribui os minutos. A confiança dele em você entra nessa conta.</Body>
-      <Box>
-        {ids.map((id, i) => {
-          const p = lg.players[id];
-          if (!p) return null;
-          const isMe = id === career.meId;
-          return (
-            <View key={id} className="flex-row items-center" style={{ gap: 10, paddingVertical: 7, borderTopWidth: i ? 1 : 0, borderTopColor: COLORS.line, backgroundColor: isMe ? withAlpha(COLORS.text, 0.08) : 'transparent', marginHorizontal: -6, paddingHorizontal: 6, borderRadius: 6 }}>
-              <Text style={{ width: 20, fontFamily: FONT.cond700, fontSize: 13, color: COLORS.dim }}>{i < order.length ? i + 1 : '–'}</Text>
-              <Text style={{ width: 28, fontFamily: FONT.cond800, fontSize: 16, color: ovrColor(p.ovr) }}>{p.ovr}</Text>
-              <Text numberOfLines={1} style={{ flex: 1, fontFamily: isMe ? FONT.cond800 : FONT.cond700, fontSize: 15.5, color: COLORS.text }}>{p.name}{team.playerAbsences?.[id] ? ' · lesionado' : ''}</Text>
-              <Text style={{ width: 30, fontFamily: FONT.cond700, fontSize: 13, color: COLORS.muted }}>{p.pos}</Text>
-              <Text style={{ width: 58, textAlign: 'right', fontFamily: FONT.cond700, fontSize: 13, color: COLORS.textSoft }}>{fmtDec(p.seasonStats?.mpg ?? 0, 1)} min</Text>
-            </View>
-          );
-        })}
-      </Box>
-      <StaffBox career={career} />
-    </Page>
-  );
-};
-
-const StaffBox: React.FC<{ career: CareerState }> = ({ career }) => {
-  const team = myTeam(career);
-  const p = me(career);
-  if (!team?.staff || !p) return null;
-  const duration = trainerDurationMult(team, p.age);
-  const pct = Math.round(Math.abs(1 - duration) * 100);
-  const notes: Partial<Record<(typeof STAFF_ROLES)[number], string>> = {
-    trainer: pct ? `Em você (${p.age} anos): uma lesão dura ${pct}% ${duration < 1 ? 'menos' : 'mais'}.` : `Em você (${p.age} anos): lesões no tempo de sempre.`,
-    locker: `Puxa a sua relação com o vestiário para ${Math.round(lockerHome(career))} (50 é neutro).`,
-  };
-  return (
-    <Box>
-      <Label>Staff do time</Label>
-      <Body>Quem cuida do elenco. O GM contrata e demite; o preparador e o assistente de vestiário pesam em você.</Body>
-      {STAFF_ROLES.map((role) => {
-        const m = team.staff?.[role];
-        if (!m) return null;
-        return (
-          <View key={role} style={{ gap: 6 }}>
-            <Text style={{ fontFamily: FONT.cond700, fontSize: 13, letterSpacing: 1, color: COLORS.muted, textTransform: 'uppercase' }}>{ROLE_LABEL[role]}</Text>
-            <MemberCard member={m} note={notes[role]} />
-          </View>
-        );
-      })}
-    </Box>
   );
 };
 

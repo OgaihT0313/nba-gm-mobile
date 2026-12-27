@@ -11,6 +11,7 @@ import type { CareerPress, ContractOffer, Relations } from './careerLife';
 import type { RetirementSummary } from './careerLegacy';
 import type { ActiveStory, StoryMemory, StoryPromise } from './careerStories';
 import type { SeasonGoal } from './careerGoals';
+import type { CareerOffCourtState } from './careerOffCourt';
 
 /** The league's user team in a career save: nobody. */
 export const NO_TEAM = '__career__';
@@ -156,4 +157,7 @@ export interface CareerState {
   goalsSeason?: number;
   /** Last team id left via trade or free agency (for revenge-game stories). */
   formerTeamId?: string;
+  /* --- etapa 5: vida fora da quadra (família, mentor, tempo livre, patrocínios) --- */
+  /** Off-court relationships, free time cooldowns, active sponsorships and purchases. Optional: older saves use defaults. */
+  offCourt?: CareerOffCourtState;
 }

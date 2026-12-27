@@ -28,6 +28,13 @@ import {
   tickStory,
 } from './careerStories';
 import { buildSeasonGoals, ensureSeasonGoals, settleSeasonGoals } from './careerGoals';
+import {
+  applyFamilyTrustEffect,
+  familyOf,
+  onTeamChangedOffCourt,
+  resetOffCourtForNewSeason,
+  tickOffCourtDay,
+} from './careerOffCourt';
 
 /* ------------------------------------------------------------------ */
 /* Starting a career                                                    */
@@ -173,6 +180,7 @@ export const simDay = (s: CareerState, played?: PlayedGame): CareerState => {
   let feed = [...started.feed];
   if (teamBefore && team && teamBefore.id !== team.id) {
     next = onTeamChanged(next, teamBefore.id, team.id);
+    next = onTeamChangedOffCourt(next, teamBefore.id, team.id);
     feed = [{ day: dayIdx, text: `Você foi trocado: agora joga pelo ${team.name}.` }, ...next.feed];
     next = { ...next, feed };
   }
@@ -180,14 +188,19 @@ export const simDay = (s: CareerState, played?: PlayedGame): CareerState => {
   const game = teamBefore
     ? league.schedule.find((g) => g.day === dayIdx && (g.homeTeamId === teamBefore.id || g.awayTeamId === teamBefore.id))
     : undefined;
+  let teamPlayedToday = false;
+  let playedLine: CareerGame['line'] = undefined;
   if (game && game.played) {
+    teamPlayedToday = true;
     const home = game.homeTeamId === teamBefore!.id;
     const statsAfter = league.players[started.meId]?.seasonStats;
     const line = gameLine(statsBefore, statsAfter);
+    playedLine = line;
     const teamScore = (home ? game.homeScore : game.awayScore) ?? 0;
     const oppScore = (home ? game.awayScore : game.homeScore) ?? 0;
     const momentsTrust = played ? trustFromMoments(played.results) + PLAYED_BONUS : 0;
-    const trust = Math.max(0, Math.min(100, afterGame(started, line, teamScore > oppScore) + momentsTrust));
+    const baseTrust = applyFamilyTrustEffect(started.trust, afterGame(started, line, teamScore > oppScore), familyOf(started));
+    const trust = Math.max(0, Math.min(100, baseTrust + momentsTrust));
     const g: CareerGame = {
       day: dayIdx, opponentId: home ? game.awayTeamId : game.homeTeamId, home, teamScore, oppScore, line, trust,
       played: played ? { moments: played.results.length, good: played.results.filter((r) => r.good).length, made: played.results.filter((r) => r.success).length } : undefined,
@@ -218,6 +231,7 @@ export const simDay = (s: CareerState, played?: PlayedGame): CareerState => {
   }
   if (league.gamesPlayed - next.lastTrainingDay >= TRAINING_DAYS) next = applyWeeklyTraining(next);
   next = { ...next, feed: feed.slice(0, 40) };
+  next = tickOffCourtDay(next, { dayIdx, teamPlayed: teamPlayedToday, line: playedLine });
   // Your season's regular season is over (the one before your draft has no
   // playoffs of yours to speak of: it stays 'predraft').
   if (league.status !== 'active' && started.phase === 'season') {
@@ -380,6 +394,7 @@ export const runSummer = (s: CareerState, draftProspect?: { player: Player; comb
   }
   next = capAtCeiling(next);
   next = resetStoriesForNewSeason(next);
+  next = resetOffCourtForNewSeason(next);
   next = { ...next, goals: buildSeasonGoals(next), goalsSeason: next.league.gmLegacy.seasons };
   const t = myTeam(next);
   if (t) next = { ...next, feed: [{ day: 0, text: draftProspect ? `${next.draft?.label ?? ''}: você é do ${t.name}.` : `Nova temporada no ${t.name}.` }, ...next.feed].slice(0, 40) };
