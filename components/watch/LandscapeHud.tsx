@@ -434,12 +434,15 @@ const LandscapeHud: React.FC<LandscapeHudProps> = ({
     return () => clearTimeout(id);
   }, [phase, replaying, momentOpen, controlsVisible, cameraMenuOpen, screenReader, hudFocused, activityTick]);
 
-  // Fade faded-out live controls in ~200 ms on the native driver.
+  // Fade faded-out live controls in ~200 ms.
   useEffect(() => {
     Animated.timing(controlsAnim, {
       toValue: controlsVisible ? 1 : 0,
       duration: FADE_MS,
-      useNativeDriver: true,
+      // On the JS side: natively driven, the opacity could stay at 0 after a
+      // replay remounted the controls, and the camera button went invisible
+      // with its menu open (Galaxy A57, 2026-12-27).
+      useNativeDriver: false,
     }).start();
   }, [controlsVisible, controlsAnim]);
 
@@ -1940,8 +1943,11 @@ const LandscapeHud: React.FC<LandscapeHudProps> = ({
             const active = c.id === cameraView;
             return (
               <Pressable
-                {...hudFocusProps}
+                // `key` before the spread: after it, JSX falls back to createElement,
+                // which skips NativeWind, and on Android these five were the only
+                // buttons in the game that ignored every tap.
                 key={c.id}
+                {...hudFocusProps}
                 accessibilityRole="button"
                 accessibilityLabel={`Câmera ${c.label}. ${c.desc}`}
                 aria-selected={active}

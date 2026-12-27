@@ -1414,6 +1414,7 @@ const CareerLeagueTab: React.FC<{ career: CareerState }> = ({ career }) => {
           <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 }}>
             <TricodePill teamId={g.awayTeamId} code={g.awayCode} endYear={endYear} width={38} height={22} />
             <Text
+              numberOfLines={1}
               style={{
                 flex: 1,
                 fontFamily: g.winnerId === g.awayTeamId ? FONT.cond800 : FONT.cond700,
@@ -1427,7 +1428,7 @@ const CareerLeagueTab: React.FC<{ career: CareerState }> = ({ career }) => {
 
           <Text
             style={{
-              minWidth: 56,
+              minWidth: g.played ? 56 : 20,
               textAlign: 'center',
               fontFamily: FONT.cond800,
               fontSize: 15,
@@ -1440,6 +1441,7 @@ const CareerLeagueTab: React.FC<{ career: CareerState }> = ({ career }) => {
 
           <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6, minWidth: 0 }}>
             <Text
+              numberOfLines={1}
               style={{
                 flex: 1,
                 textAlign: 'right',
@@ -1518,6 +1520,7 @@ const CareerLeagueTab: React.FC<{ career: CareerState }> = ({ career }) => {
           <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 }}>
             <TricodePill teamId={s.teamAId} code={s.teamACode} endYear={endYear} width={38} height={22} />
             <Text
+              numberOfLines={1}
               style={{
                 flex: 1,
                 fontFamily: s.winnerId === s.teamAId ? FONT.cond800 : FONT.cond700,
@@ -1540,6 +1543,7 @@ const CareerLeagueTab: React.FC<{ career: CareerState }> = ({ career }) => {
           </Text>
           <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6, minWidth: 0 }}>
             <Text
+              numberOfLines={1}
               style={{
                 flex: 1,
                 textAlign: 'right',
@@ -1669,7 +1673,9 @@ const CareerLeagueTab: React.FC<{ career: CareerState }> = ({ career }) => {
     const leftCard = (
       <View
         style={{
-          flex: scrollInside ? 1.12 : undefined,
+          // A fixed share, not flex 1.12 / 0.94: Android sized those two by their
+          // content and left this card a third of the screen.
+          width: scrollInside ? '52%' : undefined,
           minWidth: 0,
           minHeight: 0,
           borderRadius: RADIUS.card,
@@ -1792,7 +1798,7 @@ const CareerLeagueTab: React.FC<{ career: CareerState }> = ({ career }) => {
     const rightCard = (
       <View
         style={{
-          flex: scrollInside ? 0.94 : undefined,
+          flex: scrollInside ? 1 : undefined,
           minWidth: 0,
           minHeight: 0,
           borderRadius: RADIUS.card,
