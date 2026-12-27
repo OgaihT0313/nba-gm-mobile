@@ -37,7 +37,8 @@ import { getEraVisual } from '../src/theme/eraVisuals';
 import { COLORS, FONT, onAccent, ovrColor } from '../src/theme/tokens';
 import { CtaButton, Meter } from '../components/ui/kit';
 import { onPacedFrame } from '../components/court3d/framePacer';
-import Court3D, { CameraView, type CourtSound, type JumboData } from '../components/court3d/Court3D';
+import Court3D, { CameraView, type BenchRosterData, type CourtSound, type JumboData } from '../components/court3d/Court3D';
+import { benchFor, coachPersonFor } from '../components/court3d/benchRoster';
 import { eraYear } from '../src/eraIdentity';
 import { cheer, newCrowdHype } from '../components/court3d/Arena';
 import type { RigPlayer } from '../components/court3d/PlayerRig';
@@ -109,6 +110,8 @@ const EXHAUSTED = 35;
 
 const energyColor = (e: number) => (e >= 70 ? COLORS.good : e >= 50 ? COLORS.warn : COLORS.cta);
 const lastName = playerLastName;
+const keyOfFives = (h: FiveOnCourt, a: FiveOnCourt) =>
+  `${h.players.map((p) => p.playerId).join(',')}|${a.players.map((p) => p.playerId).join(',')}`;
 
 /** Minutes each player spent on the floor in a plan's trips, added into `into`. */
 const addMinutes = (into: { [id: string]: number }, plan: QuarterPlan, until = Infinity) => {
@@ -259,6 +262,9 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
   // Bumped whenever the user's five or the energy map changes outside a plan
   // (a swap in the huddle, a quarter break), so the lineup panel re-reads refs.
   const [rotationTick, setRotationTick] = useState(0);
+  // Tracks the exact 10 player ids on court so 3D bench reserves refresh on substitutions
+  // (manual or auto) without rebuilding on 5 Hz scoreboard ticks.
+  const [onCourtKey, setOnCourtKey] = useState(() => keyOfFives(fives.current.home, fives.current.away));
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
   // The analyst's read of the five the opponent opens this period with. One
   // per period: endQuarter swaps fives.current before bumping the quarter, so
@@ -423,6 +429,7 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
       addMinutes(minutesRef.current, ended);
       fives.current = { home: ended.endFiveHome, away: ended.endFiveAway };
       energyRef.current = breakRecovery(ended.endEnergy, q);
+      setOnCourtKey(keyOfFives(ended.endFiveHome, ended.endFiveAway));
       setRotationTick((n) => n + 1);
     }
     const shown = withMoments(final);
@@ -614,6 +621,8 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
       if (at) {
         const five = userSide === 'home' ? at.fiveHome : at.fiveAway;
         setLiveFive(five.players.map((p) => ({ id: p.playerId, name: p.name, energy: at.energy[p.playerId] ?? 100 })));
+        const nextKey = keyOfFives(at.fiveHome, at.fiveAway);
+        setOnCourtKey((prev) => (prev === nextKey ? prev : nextKey));
       }
     }, 200);
     return () => clearInterval(id);
@@ -651,6 +660,7 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
       if (at) {
         fives.current = { home: at.fiveHome, away: at.fiveAway };
         energyRef.current = at.energy;
+        setOnCourtKey(keyOfFives(at.fiveHome, at.fiveAway));
       }
       addMinutes(minutesRef.current, plan, clockRef.current);
       planRef.current = { ...plan, possessions: plan.possessions.filter((p) => p.start < clockRef.current) };
@@ -848,8 +858,28 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
     // still decides who is even eligible, so the deep bench stays on it.
     priorityRef.current = [...chosen, ...getRotationWeights(userTeam, players).ids.filter((id) => !chosen.includes(id))];
     setSelectedSlot(null);
+    setOnCourtKey(keyOfFives(fives.current.home, fives.current.away));
     setRotationTick((n) => n + 1);
   };
+
+  // Real bench reserves (up to 7 per side) and coaches for 3D Bench, memoized by active lineups.
+  const homeRotationOrder = useMemo(() => getRotationWeights(home, players).ids, [home, players]);
+  const awayRotationOrder = useMemo(() => getRotationWeights(away, players).ids, [away, players]);
+  const benches = useMemo<BenchRosterData>(() => {
+    const [hPart, aPart] = onCourtKey.split('|');
+    const homeOn = hPart ? hPart.split(',').filter(Boolean) : [];
+    const awayOn = aPart ? aPart.split(',').filter(Boolean) : [];
+    const homeOrder = userSide === 'home' ? (priorityRef.current ?? homeRotationOrder) : homeRotationOrder;
+    const awayOrder = userSide === 'away' ? (priorityRef.current ?? awayRotationOrder) : awayRotationOrder;
+    const homeCoachObj = home.coachId ? coaches[home.coachId] : undefined;
+    const awayCoachObj = away.coachId ? coaches[away.coachId] : undefined;
+    return {
+      home: benchFor(home.roster, homeOn, home.playerAbsences, homeOrder, players),
+      away: benchFor(away.roster, awayOn, away.playerAbsences, awayOrder, players),
+      homeCoach: coachPersonFor(homeCoachObj?.id || homeCoachObj?.name || home.coach || home.id, 1),
+      awayCoach: coachPersonFor(awayCoachObj?.id || awayCoachObj?.name || away.coach || away.id, 3),
+    };
+  }, [onCourtKey, rotationTick, home, away, players, coaches, homeRotationOrder, awayRotationOrder, userSide]);
 
   const toggleAuto = () => {
     autoRef.current = !autoRef.current;
@@ -1139,6 +1169,7 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
         // own scoreboard (device audit, 2026-10-17). The HUD already shows the
         // score there; the other cameras and the PC keep it.
         jumbo={desktop || (cameraView !== 'tv' && cameraView !== 'close') ? jumbo : undefined}
+        benches={benches}
         bodies={jerseyNumbers}
         banners={banners}
         scoreboard={{

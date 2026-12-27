@@ -7,7 +7,9 @@ import type { CourtState } from '../../services/watchDirector';
 import EraTVPass from './EraTVFilter';
 import Arena, { RIM_X, type CrowdHype, type JumboData, type ScoreboardData } from './Arena';
 import { buildArenaEnvMap } from './arenaEnv';
+import type { BenchPerson, BenchRosterData } from './benchRoster';
 import { useDisposeOnChange } from './dispose';
+import { eraArenaFor, type EraArena } from './eraArena';
 import { onPacedFrame } from './framePacer';
 import { freeThrowBallState, type FreeThrowBallOut } from './actionPoses';
 import { createRig, dribblePhase, pushDribblePhase, type Rig, type RigPlayer } from './PlayerRig';
@@ -17,7 +19,7 @@ import { defaultQuality3D, QUALITY_PROFILES, type Quality3D, type QualityProfile
 import { buildApronDecal, buildCenterDecal } from './richTextures';
 import { buildBallTexture, buildFloorPbrMaps, buildFloorTexture, buildShadowTexture, hexToRgb, FLOOR_L, FLOOR_W } from './textures';
 
-export type { ScoreboardData, CrowdHype, JumboData, Quality3D };
+export type { ScoreboardData, CrowdHype, JumboData, Quality3D, BenchPerson, BenchRosterData };
 
 /** What the court hears: the ball off the floor, a sneaker on it. */
 export type CourtSound = 'bounce' | 'squeak';
@@ -138,6 +140,8 @@ interface Court3DProps {
   replay?: { hoopSide: 1 | -1; slow: number } | null;
   /** The far-wall jumbotron. */
   jumbo?: JumboData;
+  /** Real bench reserves and head coaches (memoized by rotation, never per scoreboard tick). */
+  benches?: BenchRosterData;
   /** Adaptive 3D quality tier ('ultra' | 'high' | 'low'). Defaults to Ultra on web, High on mobile. */
   quality?: Quality3D;
 }
@@ -398,7 +402,12 @@ function RenderProbe() {
   return null;
 }
 
-function ArenaEnvironment({ primary, secondary, profile }: { primary: string; secondary: string; profile: QualityProfile }) {
+function ArenaEnvironment({ primary, secondary, profile, era }: {
+  primary: string;
+  secondary: string;
+  profile: QualityProfile;
+  era: EraArena;
+}) {
   const gl = useThree((s) => s.gl);
   const scene = useThree((s) => s.scene);
 
@@ -415,29 +424,31 @@ function ArenaEnvironment({ primary, secondary, profile }: { primary: string; se
       scene.environment = null;
       return;
     }
-    const rt = buildArenaEnvMap(gl, primary, secondary);
+    const rt = buildArenaEnvMap(gl, primary, secondary, era.env);
     const env = rt?.texture ?? null;
     scene.environment = env;
     return () => {
       if (env && scene.environment === env) scene.environment = null;
       rt?.dispose();
     };
-  }, [gl, scene, primary, secondary, profile.envMap]);
+  }, [gl, scene, primary, secondary, profile.envMap, era.env]);
 
   return null;
 }
 
-function Floor({ wood, primary, secondary, label, pixelText, profile }: {
+function Floor({ wood, primary, secondary, label, pixelText, profile, era, year }: {
   wood: string;
   primary: string;
   secondary: string;
   label: string;
   pixelText: boolean;
   profile: QualityProfile;
+  era: EraArena;
+  year: number | null;
 }) {
   const gl = useThree((s) => s.gl);
   const material = useMemo(() => {
-    const map = buildFloorTexture({ wood, primary, secondary, label, flipRows: true, pixelText });
+    const map = buildFloorTexture({ wood, primary, secondary, label, flipRows: true, pixelText, year });
     map.anisotropy = Math.min(8, gl.capabilities.getMaxAnisotropy());
     if (!profile.pbr) {
       return new THREE.MeshLambertMaterial({ map });
@@ -453,11 +464,11 @@ function Floor({ wood, primary, secondary, label, pixelText, profile }: {
       normalMap: maps?.normalMap ?? null,
       normalScale: new THREE.Vector2(0.18, 0.18),
       roughnessMap: maps?.roughnessMap ?? null,
-      roughness: maps ? 1.0 : 0.32,
+      roughness: maps ? era.floorVarnish.roughnessMapScale : era.floorVarnish.roughnessFlat,
       metalness: 0.03,
-      envMapIntensity: 0.60,
+      envMapIntensity: era.floorVarnish.envMapIntensity,
     });
-  }, [wood, primary, secondary, label, pixelText, gl, profile.pbr, profile.floorMaps]);
+  }, [wood, primary, secondary, label, pixelText, gl, profile.pbr, profile.floorMaps, year, era.floorVarnish]);
   useDisposeOnChange(material);
 
   return (
@@ -471,12 +482,13 @@ function Floor({ wood, primary, secondary, label, pixelText, profile }: {
 /* The home team's type on its floor.                                  */
 /* ------------------------------------------------------------------ */
 interface Decal { mat: THREE.Material; geo: THREE.PlaneGeometry; x: number; z: number; rz: number }
-function CourtDecals({ primary, secondary, nickname, city, profile }: {
+function CourtDecals({ primary, secondary, nickname, city, profile, era }: {
   primary: string;
   secondary: string;
   nickname: string;
   city?: string;
   profile: QualityProfile;
+  era: EraArena;
 }) {
   const gl = useThree((s) => s.gl);
   const decals = useMemo<Decal[]>(() => {
@@ -487,7 +499,7 @@ function CourtDecals({ primary, secondary, nickname, city, profile }: {
       const mat = profile.pbr
         ? new THREE.MeshStandardMaterial({
             map: tex, transparent: true, depthWrite: false,
-            roughness: 0.34, metalness: 0.03, envMapIntensity: 0.72,
+            roughness: era.floorVarnish.decalRoughness, metalness: 0.03, envMapIntensity: era.floorVarnish.decalEnvMapIntensity,
             polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
           })
         : new THREE.MeshLambertMaterial({
@@ -502,7 +514,7 @@ function CourtDecals({ primary, secondary, nickname, city, profile }: {
     add(base, 26, 3.25, -50.2, 0, Math.PI / 2);
     if (city) add(buildApronDecal(city, primary, secondary, 2048, 160), 52, 4.06, 0, -28.1, 0);
     return out;
-  }, [primary, secondary, nickname, city, gl, profile.pbr]);
+  }, [primary, secondary, nickname, city, gl, profile.pbr, era.floorVarnish]);
   useDisposeOnChange(decals);
   return (
     <>
@@ -1325,10 +1337,11 @@ const PlayersAndBallM = React.memo(PlayersAndBall);
 /* Scene root.                                                         */
 /* ------------------------------------------------------------------ */
 function Scene({
-  home, away, courtRef, visual, homeLabel, bodies, scoreboard, banners, homeNickname, homeCity, crowd, soundRef, replay, jumbo, profile,
+  home, away, courtRef, visual, homeLabel, bodies, scoreboard, banners, homeNickname, homeCity, crowd, soundRef, replay, jumbo, benches, profile, era, tvYear = null,
 }: Omit<Court3DProps, 'cameraView' | 'onSound' | 'quality'> & {
   soundRef: React.MutableRefObject<((kind: CourtSound) => void) | undefined>;
   profile: QualityProfile;
+  era: EraArena;
 }) {
   const [fontSettled, setFontSettled] = useState(false);
   useEffect(() => {
@@ -1339,17 +1352,18 @@ function Scene({
     return () => { live = false; clearTimeout(t); };
   }, []);
   const rich = fontSettled && painterReady();
+  const { lights } = era;
   return (
     <>
-      <ArenaEnvironment primary={home.primary} secondary={home.secondary} profile={profile} />
+      <ArenaEnvironment primary={home.primary} secondary={home.secondary} profile={profile} era={era} />
       {/* Arena lighting: warm overhead key casting soft real-time shadows onto the
-          glossy PBR hardwood, opposite soft fill, and cool far-side rim light. */}
-      <hemisphereLight args={['#e2ecff', '#2e2012', profile.pbr ? 0.58 : 0.5]} />
-      <ambientLight intensity={profile.pbr ? 0.22 : 0.3} color="#9aa8c4" />
+          glossy PBR hardwood, opposite soft fill, and far-side rim light. */}
+      <hemisphereLight args={[lights.hemiSky, '#2e2012', profile.pbr ? 0.58 : 0.5]} />
+      <ambientLight intensity={profile.pbr ? 0.22 : 0.3} color={lights.ambientColor} />
       <directionalLight
         position={[24, 96, 36]}
-        intensity={profile.pbr ? 2.15 : 1.9}
-        color="#fff4e2"
+        intensity={(profile.pbr ? 2.15 : 1.9) * lights.keyScale}
+        color={lights.keyColor}
         castShadow={profile.shadows}
         shadow-mapSize-width={profile.shadowMapSize}
         shadow-mapSize-height={profile.shadowMapSize}
@@ -1363,9 +1377,9 @@ function Scene({
         shadow-normalBias={0.05}
       />
       {profile.pbr ? (
-        <directionalLight position={[-32, 82, -26]} intensity={0.75} color="#fff0dc" />
+        <directionalLight position={[-32, 82, -26]} intensity={0.75} color={lights.fillColor} />
       ) : null}
-      <directionalLight position={[-18, 42, -98]} intensity={profile.pbr ? 1.0 : 1.25} color="#cde0ff" />
+      <directionalLight position={[-18, 42, -98]} intensity={profile.pbr ? 1.0 : 1.25} color={lights.rimColor} />
 
       {fontSettled ? (
         <FloorM
@@ -1375,10 +1389,12 @@ function Scene({
           label={homeLabel ?? 'NBA'}
           pixelText={!rich || !homeNickname}
           profile={profile}
+          era={era}
+          year={tvYear}
         />
       ) : null}
       {rich && homeNickname ? (
-        <CourtDecalsM primary={home.primary} secondary={home.secondary} nickname={homeNickname} city={homeCity} profile={profile} />
+        <CourtDecalsM primary={home.primary} secondary={home.secondary} nickname={homeNickname} city={homeCity} profile={profile} era={era} />
       ) : null}
       <Arena
         primary={home.primary}
@@ -1386,11 +1402,16 @@ function Scene({
         courtRef={courtRef}
         board={scoreboard}
         awayPrimary={away.primary}
+        awaySecondary={away.secondary}
         homeLabel={homeLabel}
+        homeNickname={homeNickname}
+        homeCity={homeCity}
         banners={banners}
         hype={crowd}
         jumbo={jumbo}
+        benches={benches}
         quality={profile}
+        era={era}
       />
       <PlayersAndBallM
         home={home}
@@ -1407,9 +1428,10 @@ function Scene({
 
 export default function Court3D({
   home, away, courtRef, visual, cameraView = 'iso', homeLabel, bodies, scoreboard, insets, banners,
-  homeNickname, homeCity, crowd, onSound, replay, jumbo, tvYear = null, quality,
+  homeNickname, homeCity, crowd, onSound, replay, jumbo, benches, tvYear = null, quality,
 }: Court3DProps) {
   const profile = QUALITY_PROFILES[quality ?? defaultQuality3D()];
+  const era = eraArenaFor(tvYear);
   // The share of the screen's pixels the 3D view draws, scaled back up to fill
   // it. expo-gl always renders at the view's native resolution (R3F pins dpr
   // there), so the only way to draw fewer pixels is a smaller GLView,
@@ -1490,7 +1512,7 @@ export default function Court3D({
             <Scene
               home={home} away={away} courtRef={courtRef} visual={visual} homeLabel={homeLabel} bodies={bodies}
               scoreboard={scoreboard} banners={banners} homeNickname={homeNickname} homeCity={homeCity} crowd={crowd} soundRef={soundRef}
-              replay={replay} jumbo={jumbo} profile={profile}
+              replay={replay} jumbo={jumbo} benches={benches} profile={profile} era={era} tvYear={tvYear}
             />
             <EraTVPass year={tvYear} renderScale={renderScale} />
           </Canvas>
