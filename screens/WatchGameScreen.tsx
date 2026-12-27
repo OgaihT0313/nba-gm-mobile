@@ -464,12 +464,18 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
     const plan = planRef.current;
     if (!plan) return;
     const list = plan.possessions;
-    while (firedRef.current < list.length && list[firedRef.current].shotAt <= clockRef.current) {
+    while (firedRef.current < list.length && (list[firedRef.current].blockAt ?? list[firedRef.current].shotAt) <= clockRef.current) {
       const p = list[firedRef.current];
       firedRef.current++;
       if (!p.made) {
-        // A miss rings the rim; a free throw that misses is no event.
-        if (p.points !== 1) sound.current?.rim();
+        if (p.blockedBy !== undefined) {
+          // Swat/pin slap instead of iron ring; home blocks get a light crowd pop.
+          sound.current?.dribble();
+          if (p.side === 'away') sound.current?.crowd(0.28, 1.2);
+        } else if (p.points !== 1) {
+          // A miss rings the rim; a free throw that misses is no event.
+          sound.current?.rim();
+        }
         continue;
       }
       const pts = Math.min(3, Math.max(1, p.points)) as 1 | 2 | 3;

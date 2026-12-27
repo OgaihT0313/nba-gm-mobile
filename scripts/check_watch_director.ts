@@ -12,7 +12,11 @@
 //   cp -r data .check/data && node .check/scripts/check_watch_director.js
 import './harness';
 import { teamsData, playersData } from '../constants';
-import { buildFive, planQuarter, courtStateAt, quarterSeconds, breakRecovery, rotationAt, advanceClock, playMatchup, SCREEN_SPRINT, type Energy, type FiveOnCourt, type ShotStyle, type DribbleVariant, type PassVariant, type PlayerState } from '../services/watchDirector';
+import {
+  buildFive, planQuarter, courtStateAt, quarterSeconds, breakRecovery, rotationAt, advanceClock,
+  playMatchup, restagePossession, stageHighlights, stitch, replayWindow, SCREEN_SPRINT,
+  type Energy, type FiveOnCourt, type Possession, type ShotStyle, type DribbleVariant, type PassVariant, type PlayerState,
+} from '../services/watchDirector';
 import type { WatchPlay, Player, LiveTactic } from '../types';
 import { simulationEngine, getRotationWeights, TIMEOUT_BONUS, TIMEOUT_RUN } from '../services/simulationService';
 
@@ -35,14 +39,23 @@ const ALL_STYLES: ShotStyle[] = [
   'catch_shoot', 'pull_up', 'step_back', 'free_throw',
   'turnaround', 'hook',
   'right', 'left', 'reverse', 'floater',
-  'one_hand', 'two_hand', 'hang',
+  'one_hand', 'two_hand', 'hang', 'alley_oop',
 ];
 const styleCounts: Record<ShotStyle, number> = {
   catch_shoot: 0, pull_up: 0, step_back: 0, free_throw: 0,
   turnaround: 0, hook: 0,
   right: 0, left: 0, reverse: 0, floater: 0,
-  one_hand: 0, two_hand: 0, hang: 0,
+  one_hand: 0, two_hand: 0, hang: 0, alley_oop: 0,
 };
+let stage3FbCount = 0;
+let stage3OopCount = 0;
+let stage3BlkCount = 0;
+let stage3BadFb = 0;
+let stage3BadFbDetail = '';
+let stage3BadBlk = 0;
+let stage3BadBlkDetail = '';
+let stage3BadOop = 0;
+let stage3BadOopDetail = '';
 
 const angleToRimDeg = (p: PlayerState): number => {
   const hoopX = (p.side === 'home' ? 1 : -1) * 41.75;
@@ -61,7 +74,59 @@ for (const play of PLAYS) {
       userSide: 'home', play, timeout: false, quarter: 1, from: 0,
     });
     const total = quarterSeconds(1);
-    for (const p of plan.possessions) if (p.style) styleCounts[p.style]++;
+    for (let pi = 0; pi < plan.possessions.length; pi++) {
+      const p = plan.possessions[pi];
+      if (p.style) styleCounts[p.style]++;
+      if (p.fastBreak) {
+        stage3FbCount++;
+        const prev = pi > 0 ? plan.possessions[pi - 1] : null;
+        const prevReb = prev?.beats.find((bt) => bt.rebounder !== undefined)?.rebounder;
+        const ri = p.beats.findIndex((bt) => bt.release);
+        let fbOk = !!prev && prev.side !== p.side && !prev.made && !prev.freeThrow
+          && prevReb !== undefined && p.beats[0].handler === prevReb;
+        if (fbOk && p.assistName) {
+          let lastPassIdx = -1;
+          for (let k = p.beats.length - 1; k >= 0; k--) if (p.beats[k].pass) { lastPassIdx = k; break; }
+          const offFive = p.side === 'home' ? (p.fiveHome ?? fiveHome) : (p.fiveAway ?? fiveAway);
+          if (lastPassIdx < 0 || p.beats[lastPassIdx].handler !== p.passer
+            || p.beats[lastPassIdx + 1]?.handler !== p.shooter
+            || offFive.players[p.beats[lastPassIdx].handler!]?.name !== p.assistName) {
+            fbOk = false;
+          }
+        } else if (fbOk && !p.assistName && ri >= 2 && p.beats[ri - 2].pass) {
+          fbOk = false;
+        }
+        if (!fbOk) {
+          stage3BadFb++;
+          if (!stage3BadFbDetail) stage3BadFbDetail = `${play} pi=${pi} assist=${p.assistName} passer=${p.passer}`;
+        }
+      }
+      if (p.style === 'alley_oop') {
+        stage3OopCount++;
+        const ri = p.beats.findIndex((bt) => bt.release);
+        const stCatch = ri >= 2 ? courtStateAt(plan, p.beats[ri].t, fiveHome, fiveAway) : null;
+        const rw = replayWindow(p);
+        const oopOk = p.made && p.finish === 'dunk' && p.assistName !== null
+          && !!stCatch && stCatch.ball.y > 9 && ri >= 2 && rw.from <= p.beats[ri - 2].t + 1e-6;
+        if (!oopOk) {
+          stage3BadOop++;
+          if (!stage3BadOopDetail) stage3BadOopDetail = `${play} made=${p.made} fin=${p.finish} catchY=${stCatch?.ball.y.toFixed(2)}`;
+        }
+      }
+      if (p.blockedBy !== undefined) {
+        stage3BlkCount++;
+        const stBlk = p.blockAt !== undefined ? courtStateAt(plan, p.blockAt, fiveHome, fiveAway) : null;
+        const hoopX = (p.side === 'home' ? 1 : -1) * 41.75;
+        const rimClear = stBlk ? Math.hypot(stBlk.ball.x - hoopX, stBlk.ball.z) >= 0.82 : false;
+        const blkOk = !p.made && !p.freeThrow && p.shotKind === 2 && p.finish !== 'dunk'
+          && p.blockedBy >= 0 && p.blockedBy < 5 && !!stBlk
+          && stBlk.ball.y >= 8.5 && stBlk.ball.y <= 11.0 && rimClear;
+        if (!blkOk) {
+          stage3BadBlk++;
+          if (!stage3BadBlkDetail) stage3BadBlkDetail = `${play} made=${p.made} kind=${p.shotKind} y=${stBlk?.ball.y.toFixed(2)} clear=${rimClear}`;
+        }
+      }
+    }
 
     // Coverage: possessions tile the quarter with no hole bigger than a
     // possession, and none run past the buzzer.
@@ -123,6 +188,19 @@ for (const play of PLAYS) {
 check('every shot style appears in sample', ALL_STYLES.every((s) => styleCounts[s] > 0),
   ALL_STYLES.filter((s) => styleCounts[s] === 0).join(','));
 console.log('styles (160 Q): ' + ALL_STYLES.map((s) => `${s}=${styleCounts[s]}`).join(' '));
+{
+  const avgFB = stage3FbCount / 160;
+  const avgOop = stage3OopCount / 160;
+  const avgBlk = stage3BlkCount / 160;
+  console.log(`stage3 (160 Q): fastBreak=${avgFB.toFixed(2)}/Q (${stage3FbCount}) `
+    + `alley_oop=${avgOop.toFixed(2)}/Q (${stage3OopCount}) block=${avgBlk.toFixed(2)}/Q (${stage3BlkCount})`);
+  check('fastBreak rate in [1.5, 4] per quarter', avgFB >= 1.5 && avgFB <= 4, `${avgFB.toFixed(2)}/Q`);
+  check('alley_oop rate in [0.2, 1] per quarter', avgOop >= 0.2 && avgOop <= 1, `${avgOop.toFixed(2)}/Q`);
+  check('block rate in [1.5, 4] per quarter', avgBlk >= 1.5 && avgBlk <= 4, `${avgBlk.toFixed(2)}/Q`);
+  check('every fastBreak follows miss with rebounder and matches assistName', stage3BadFb === 0, `${stage3BadFb} (${stage3BadFbDetail})`);
+  check('every alley_oop is assisted made dunk caught above 9 ft', stage3BadOop === 0, `${stage3BadOop} (${stage3BadOopDetail})`);
+  check('every block is a missed 2pt deflected clear of rim at 8.5-11 ft', stage3BadBlk === 0, `${stage3BadBlk} (${stage3BadBlkDetail})`);
+}
 
 // Screen pacing (PLANO-3D Etapa 4b), driven the way WatchGameScreen drives it:
 // 60 fps frames through advanceClock. Between cuts nobody may move faster on
@@ -137,12 +215,16 @@ console.log('styles (160 Q): ' + ALL_STYLES.map((s) => `${s}=${styleCounts[s]}`)
   let shotsSeen = 0;
   let shotsTotal = 0;
   let cuts = 0;
-  const dribCounts: Record<DribbleVariant, number> = { normal: 0, protect: 0, cross: 0, between: 0, hesi: 0 };
-  const s2Counts = { post: 0, post_d: 0, closeout: 0, on_ball: 0, help: 0, box_out: 0 };
+  const dribCounts: Record<DribbleVariant, number> = { normal: 0, protect: 0, cross: 0, between: 0, hesi: 0, push: 0 };
+  const s2Counts = { post: 0, post_d: 0, closeout: 0, on_ball: 0, help: 0, box_out: 0, block: 0 };
   let badHandSwitch = 0;
   let badHandDetail = '';
   let badPostAngle = 0;
   let minPostAngle = 180;
+  let maxHighlightBallJump = 0;
+  let maxHighlightBallAt = '';
+  let fbCutEntries = 0;
+  let fbStartHolderBad = 0;
   for (const play of PLAYS) {
     for (let n = 0; n < 10; n++) {
       const plan = planQuarter({
@@ -153,6 +235,7 @@ console.log('styles (160 Q): ' + ALL_STYLES.map((s) => `${s}=${styleCounts[s]}`)
       let t = 0;
       let real = 0;
       let prev = courtStateAt(plan, 0, fiveHome, fiveAway)!;
+      let prevPoss: Possession | null = plan.possessions[0] ?? null;
       const seen = new Set<number>();
       while (t < total && real < 3600) {
         const step = advanceClock(plan, t, FRAME, { speed: 1, userSide: 'home' });
@@ -160,13 +243,32 @@ console.log('styles (160 Q): ' + ALL_STYLES.map((s) => `${s}=${styleCounts[s]}`)
         t = Math.min(total, step.seconds);
         // A shot is on screen when some frame shows the ball in its last
         // game-second before the rim.
+        let curPoss: Possession | null = null;
         plan.possessions.forEach((p, i) => {
           if (t >= p.shotAt - 1 && t <= p.shotAt) seen.add(i);
+          if (t >= p.start && t < p.end) curPoss = p;
         });
         const st = courtStateAt(plan, t, fiveHome, fiveAway);
         if (!st) break;
+        const cp = curPoss as Possession | null;
+        if (cp && cp !== prevPoss && cp.fastBreak) {
+          if (step.cut) fbCutEntries++;
+          const reb: number | null = cp.beats[0].handler;
+          const rebIdx = reb !== null ? (cp.side === 'home' ? 0 : 5) + reb : -1;
+          const stAtStart = courtStateAt(plan, cp.start + 0.005, fiveHome, fiveAway);
+          if (rebIdx < 0 || !stAtStart?.players[rebIdx]?.hasBall) fbStartHolderBad++;
+        }
         if (step.cut) cuts++;
         else {
+          const isHighlight = !!(cp && (cp.fastBreak || cp.style === 'alley_oop' || cp.blockedBy !== undefined))
+            || !!(prevPoss && (prevPoss.fastBreak || prevPoss.style === 'alley_oop' || prevPoss.blockedBy !== undefined));
+          if (isHighlight) {
+            const bd = Math.hypot(st.ball.x - prev.ball.x, st.ball.y - prev.ball.y, st.ball.z - prev.ball.z);
+            if (bd > maxHighlightBallJump) {
+              maxHighlightBallJump = bd;
+              maxHighlightBallAt = `${play} t=${t.toFixed(2)}s fb=${!!cp?.fastBreak} oop=${cp?.style === 'alley_oop'} blk=${cp?.blockedBy !== undefined}`;
+            }
+          }
           for (let i = 0; i < 10; i++) {
             const cur = st.players[i];
             const prv = prev.players[i];
@@ -196,8 +298,10 @@ console.log('styles (160 Q): ' + ALL_STYLES.map((s) => `${s}=${styleCounts[s]}`)
           else if (cur.action === 'on_ball') s2Counts.on_ball++;
           else if (cur.action === 'help') s2Counts.help++;
           else if (cur.action === 'box_out') s2Counts.box_out++;
+          else if (cur.action === 'block') s2Counts.block++;
         }
         prev = st;
+        prevPoss = cp;
       }
       quarterReal.push(real);
       shotsTotal += plan.possessions.filter((p) => p.shotAt < total).length;
@@ -207,8 +311,12 @@ console.log('styles (160 Q): ' + ALL_STYLES.map((s) => `${s}=${styleCounts[s]}`)
   const avgQ = quarterReal.reduce((a, b) => a + b, 0) / quarterReal.length;
   check('screen speed is a sprint, not a teleport', worstSpeed <= SCREEN_SPRINT * 1.05, `${worstSpeed.toFixed(1)} ft/s (${worstAt})`);
   check('every shot is on screen', shotsSeen === shotsTotal, `${shotsSeen}/${shotsTotal}`);
-  check('quarter fits a watchable length', avgQ >= 90 && avgQ <= 240, `${avgQ.toFixed(0)} s`);
-  const ALL_DRIB: DribbleVariant[] = ['normal', 'protect', 'cross', 'between', 'hesi'];
+  check('quarter fits target length (185-210 s)', avgQ >= 185 && avgQ <= 210, `${avgQ.toFixed(1)} s`);
+  check('fastBreak starts without cut and ball in rebounder', fbCutEntries === 0 && fbStartHolderBad === 0,
+    `cuts=${fbCutEntries} badHolder=${fbStartHolderBad}`);
+  check('ball never jumps > 3 ft per 1/60s without cut on highlights', maxHighlightBallJump <= 3,
+    `${maxHighlightBallJump.toFixed(2)} ft (${maxHighlightBallAt})`);
+  const ALL_DRIB: DribbleVariant[] = ['normal', 'protect', 'cross', 'between', 'hesi', 'push'];
   check('every dribble variant appears', ALL_DRIB.every((d) => dribCounts[d] > 0),
     ALL_DRIB.filter((d) => dribCounts[d] === 0).join(','));
   check('every Stage 2 action appears', Object.values(s2Counts).every((c) => c > 0),
@@ -233,7 +341,7 @@ console.log('styles (160 Q): ' + ALL_STYLES.map((s) => `${s}=${styleCounts[s]}`)
   let badReleaseAngle = 0, badReleaseDetail = '', bounceBad = 0;
   let detChecked = false, detOk = true;
   const finishes: Record<string, number> = { shot: 0, layup: 0, dunk: 0 };
-  const passCounts: Record<PassVariant, number> = { chest: 0, bounce: 0, overhead: 0 };
+  const passCounts: Record<PassVariant, number> = { chest: 0, bounce: 0, overhead: 0, lob: 0 };
   for (const play of PLAYS) {
     for (let n = 0; n < 10; n++) {
       const plan = planQuarter({
@@ -351,14 +459,14 @@ console.log('styles (160 Q): ' + ALL_STYLES.map((s) => `${s}=${styleCounts[s]}`)
   check('hang dunks show rim hang', hangShown === hangs, `${hangShown}/${hangs}`);
   check('every pass is shown', passShown === passTrips, `${passShown}/${passTrips}`);
   check('every pass has a catch', catchShown === passTrips, `${catchShown}/${passTrips}`);
-  check('every pass variant appears', passCounts.chest > 0 && passCounts.bounce > 0 && passCounts.overhead > 0,
-    `chest=${passCounts.chest} bounce=${passCounts.bounce} overhead=${passCounts.overhead}`);
+  check('every pass variant appears', passCounts.chest > 0 && passCounts.bounce > 0 && passCounts.overhead > 0 && passCounts.lob > 0,
+    `chest=${passCounts.chest} bounce=${passCounts.bounce} overhead=${passCounts.overhead} lob=${passCounts.lob}`);
   check('every bounce pass touches y < 0.6 once', passCounts.bounce > 0 && bounceBad === 0, `${bounceBad}/${passCounts.bounce}`);
   check('shooter faces rim at release (<45 deg, hook <100 deg)', badReleaseAngle === 0, `${badReleaseAngle} (${badReleaseDetail})`);
   check('every miss is rebounded', rebounded === misses, `${rebounded}/${misses}`);
   check('courtStateAt is deterministic for same instant', detOk);
   const rim = finishes.layup + finishes.dunk;
-  const passTot = passCounts.chest + passCounts.bounce + passCounts.overhead || 1;
+  const passTot = passCounts.chest + passCounts.bounce + passCounts.overhead + passCounts.lob || 1;
   const pPct = (v: number) => `${Math.round((100 * v) / passTot)}%`;
   console.log(`actions: ${finished}/${baskets} baskets show their finish, ${reacted}/${baskets} post-shot reactions, `
     + `${passShown}/${passTrips} passes (${catchShown}/${passTrips} catches), ${hangShown}/${hangs} hangs; `
@@ -366,7 +474,65 @@ console.log('styles (160 Q): ' + ALL_STYLES.map((s) => `${s}=${styleCounts[s]}`)
     + `(${rim ? Math.round((100 * finishes.dunk) / rim) : 0}% of finishes at the rim)`);
   console.log(`passes (${passTot}): chest ${pPct(passCounts.chest)} (${passCounts.chest}), `
     + `bounce ${pPct(passCounts.bounce)} (${passCounts.bounce}), `
-    + `overhead ${pPct(passCounts.overhead)} (${passCounts.overhead})`);
+    + `overhead ${pPct(passCounts.overhead)} (${passCounts.overhead}), `
+    + `lob ${pPct(passCounts.lob)} (${passCounts.lob})`);
+}
+
+// Stage 3 invariants: staging never alters results, and restagePossession never leaves a fastBreak after a make.
+{
+  const snapOutcome = (ps: Possession[]) => ps.map((p) => ({
+    side: p.side, start: p.start, end: p.end, shotAt: p.shotAt,
+    made: p.made, points: p.points, scorerName: p.scorerName,
+    assistName: p.assistName, shooter: p.shooter, finish: p.finish,
+  }));
+  let outcomeDiffs = 0;
+  let stagedSeen = 0;
+  for (let n = 0; n < 20; n++) {
+    const base = planQuarter({
+      home, away, players, coaches: {}, fiveHome, fiveAway,
+      userSide: 'home', play: PLAYS[n % PLAYS.length], timeout: false, quarter: 1, from: 0,
+      skipHighlights: true,
+    });
+    const beforeSnap = JSON.stringify(snapOutcome(base.possessions));
+    stageHighlights(base.possessions);
+    stitch(base.possessions);
+    const afterSnap = JSON.stringify(snapOutcome(base.possessions));
+    if (beforeSnap !== afterSnap) outcomeDiffs++;
+    stagedSeen += base.possessions.filter((p) => p.fastBreak || p.style === 'alley_oop' || p.blockedBy !== undefined).length;
+  }
+  check('stageHighlights never changes outcomes', outcomeDiffs === 0 && stagedSeen > 0,
+    `diffs=${outcomeDiffs} staged=${stagedSeen}`);
+
+  let restageTested = 0;
+  let fbAfterMake = 0;
+  let restagedWasFb = 0;
+  for (let n = 0; n < 30 && restageTested < 12; n++) {
+    const pl = planQuarter({
+      home, away, players, coaches: {}, fiveHome, fiveAway,
+      userSide: 'home', play: PLAYS[n % PLAYS.length], timeout: false, quarter: 1, from: 0,
+    });
+    const fbIdx = pl.possessions.findIndex((p, k) => k > 0 && p.fastBreak && !pl.possessions[k - 1].freeThrow);
+    if (fbIdx < 1) continue;
+    const prev = pl.possessions[fbIdx - 1];
+    const mustFive = prev.side === 'home' ? (prev.fiveHome ?? fiveHome) : (prev.fiveAway ?? fiveAway);
+    const res = restagePossession(pl, players, {
+      side: prev.side,
+      mustHave: mustFive.players[0].playerId,
+      play: 'pick_roll',
+      made: true,
+      points: 2,
+      shotKind: 2,
+      after: prev.start - 0.01,
+    });
+    if (!res) continue;
+    restageTested++;
+    if (res.plan.possessions[fbIdx - 1].fastBreak) restagedWasFb++;
+    for (let k = 1; k < res.plan.possessions.length; k++) {
+      if (res.plan.possessions[k].fastBreak && res.plan.possessions[k - 1].made) fbAfterMake++;
+    }
+  }
+  check('after restagePossession no fastBreak follows a made basket', restageTested > 0 && fbAfterMake === 0 && restagedWasFb === 0,
+    `tested=${restageTested} fbAfterMake=${fbAfterMake} restagedFb=${restagedWasFb}`);
 }
 
 // A timeout mid-quarter must not rewrite points already on the board.

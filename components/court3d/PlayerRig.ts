@@ -88,8 +88,11 @@ const LOUD_SHOES = ['#d6262e', '#c8f031', '#1fb5ad', '#ff7a1a', '#ff5fa2', '#3f6
 
 /** Bounces per second of a live dribble -- the ball (Court3D) and the hand share it. */
 export const DRIBBLE_HZ = 2.1;
+/** Slower open-court push dribble cadence (~1 bounce every 2 sprint strides). */
+export const PUSH_DRIBBLE_HZ = 1.45;
 /** Where the dribble is: 0 = in the hand, 0.5 = on the floor. */
 export const dribblePhase = (time: number) => (time * DRIBBLE_HZ) % 1;
+export const pushDribblePhase = (time: number) => (time * PUSH_DRIBBLE_HZ) % 1;
 
 /** v runs 0 (bottom) to 1 (top) up a geometry, preserving existing u. */
 const uvByHeight = (geo: THREE.BufferGeometry) => {
@@ -1057,7 +1060,7 @@ export const createRig = (
 
     const action: PlayerAction = p.action ?? 'idle';
     const t = p.actionT ?? 0;
-    const dribP = dribblePhase(p.time);
+    const dribP = p.variant === 'push' ? pushDribblePhase(p.time) : dribblePhase(p.time);
     const reachFt = skinned ? skinned.overheadReachFt : PROCEDURAL_REACH_FT;
     evalActionPose(action, t, p.variant, bodyScale, reachFt, p.ball.y, p.rimDist, act, actMeta, p.hand, dribP, p.time);
     const big = actMeta.active;
@@ -1067,7 +1070,7 @@ export const createRig = (
     const runFacing = !big && speed > 7 && (p.onOffense || speed > 16);
     const want = runFacing ? heading : p.rotY;
     const turn = wrapAngle(want - yaw);
-    const turnRate = action === 'post' || action === 'shot' || action === 'layup' || action === 'dunk'
+    const turnRate = action === 'post' || action === 'shot' || action === 'layup' || action === 'dunk' || action === 'block'
       ? 13.5
       : TURN_RATE;
     yaw += Math.max(-turnRate * dt, Math.min(turnRate * dt, turn * Math.min(1, dt * 12)));
@@ -1078,6 +1081,8 @@ export const createRig = (
     const backpedal = fwd < -0.3;
 
     const run = Math.min(1, speed / 18);
+    // Above 18 ft/s (fast-break sprint): elongate stride and arm drive without affecting half-court runs.
+    const sprint = clamp01((speed - 18) / 14);
     phase += dt * speed * (0.74 + shuffle * 0.7) * (backpedal ? -1 : 1);
 
     // Sneaker squeak on sharp cuts or hard braking
@@ -1114,20 +1119,22 @@ export const createRig = (
     pose.dribble = approach(pose.dribble, action === 'dribble' || (p.action === undefined && p.hasBall && !rising) ? 1 : 0, 0.22);
     pose.lean = approach(
       pose.lean,
-      run * (backpedal ? -0.1 : 0.24) * (1 - shuffle) + pose.stance * 0.22 + pose.ready * 0.12 + pose.dribble * 0.14,
+      run * (backpedal ? -0.1 : 0.24 + sprint * 0.08) * (1 - shuffle) + pose.stance * 0.22 + pose.ready * 0.12 + pose.dribble * 0.14,
       0.12,
     );
 
     // --- base pose: running, defensive stance, off-ball ready, dribble ---
     const stride = run * (1 - shuffle);
     const swing = Math.sin(phase) * stride;
-    const bob = Math.abs(Math.cos(phase)) * run * 0.22;
+    const strideAmp = 0.86 + sprint * 0.22;
+    const armSwingAmp = 0.78 + sprint * 0.24;
+    const bob = Math.abs(Math.cos(phase)) * run * (0.22 + sprint * 0.05);
     const dribbleBeat = Math.cos(2 * Math.PI * dribP);
     const leftDrib = p.hand === 'left';
     const dribbleDip = pose.dribble * (0.18 + (1 - dribbleBeat) * 0.05);
     const breathe = Math.sin(p.time * 2.4 + idleSeed);
     const crouch = pose.stance * 0.58 + pose.ready * (0.20 + breathe * 0.025) + dribbleDip;
-    const kneeFold = (s: number) => Math.max(0, s) * 1.32 * stride + 0.14;
+    const kneeFold = (s: number) => Math.max(0, s) * (1.32 + sprint * 0.18) * stride + 0.14;
     const armUp = pose.armsUp * -2.9;
     const spread = shuffle * (0.16 + 0.22 * (0.5 + 0.5 * Math.sin(phase)));
     const chop = (pose.stance * (1 - run) * Math.sin(p.time * 11 + phase) * 0.045)
@@ -1140,8 +1147,8 @@ export const createRig = (
 
     base.lean = pose.lean;
     // Athletic knee bend & wide stance for defenders AND off-ball offensive players
-    base.hipLx = -swing * 0.86 - pose.stance * 0.58 - pose.ready * 0.24 - pose.dribble * 0.22 - pose.lean * 0.55;
-    base.hipRx = swing * 0.86 - pose.stance * 0.58 - pose.ready * 0.24 - pose.dribble * 0.22 - pose.lean * 0.55;
+    base.hipLx = -swing * strideAmp - pose.stance * 0.58 - pose.ready * 0.24 - pose.dribble * 0.22 - pose.lean * 0.55;
+    base.hipRx = swing * strideAmp - pose.stance * 0.58 - pose.ready * 0.24 - pose.dribble * 0.22 - pose.lean * 0.55;
     base.kneeL = kneeFold(Math.sin(phase + Math.PI / 2)) + pose.stance * 0.98 + pose.ready * 0.36 + pose.dribble * 0.32;
     base.kneeR = kneeFold(-Math.sin(phase + Math.PI / 2)) + pose.stance * 0.98 + pose.ready * 0.36 + pose.dribble * 0.32;
     base.hipLz = -pose.stance * 0.24 - pose.ready * 0.11 - pose.dribble * 0.10 - spread;
@@ -1162,9 +1169,9 @@ export const createRig = (
     const dribPushEl = 1.14 + dribbleBeat * 0.24;
     const dribPushWr = 0.14 - dribbleBeat * 0.24;
 
-    base.shLx = swing * 0.78 * freeArm + armUp - defArmL - readyLift
+    base.shLx = swing * armSwingAmp * freeArm + armUp - defArmL - readyLift
       + pose.dribble * (leftDrib ? dribArmSh : shieldArmSh);
-    base.shRx = -swing * 0.78 * freeArm + armUp - defArmR - readyLift
+    base.shRx = -swing * armSwingAmp * freeArm + armUp - defArmR - readyLift
       + pose.dribble * (leftDrib ? shieldArmSh : dribArmSh);
     base.shLy = leftDrib ? 0 : pose.dribble * 0.58;
     base.shRy = leftDrib ? -pose.dribble * 0.58 : 0;
@@ -1189,7 +1196,8 @@ export const createRig = (
     else exitCap = Math.max(0, exitCap - dt);
     prevBig = big;
 
-    const isReaction = action === 'celebrate' || action === 'dejected';
+    const isStuffed = action === 'dejected' && p.variant === 'stuffed';
+    const isReaction = action === 'celebrate' || (action === 'dejected' && !isStuffed);
     const isExiting = !big && exitCap > 0;
     const isCappedAction = action === 'dribble' || action === 'post' || action === 'post_d'
       || action === 'pass' || action === 'closeout' || action === 'on_ball'
@@ -1208,10 +1216,10 @@ export const createRig = (
     }
 
     const poseAlpha = snapNow ? 1 : 1 - Math.exp(-(isReaction ? 9 : 22) * dt);
-    const capped = !snapNow && (isReaction || isExiting || isCappedAction);
-    const maxArmStep = isReaction ? 8.5 * dt : isExiting ? 8.0 * dt : 9.0 * dt;
-    const maxElbowStep = isReaction ? 10.0 * dt : isExiting ? 9.5 * dt : 11.0 * dt;
-    const maxLeanStep = isReaction ? 4.5 * dt : isExiting ? 5.0 * dt : 6.0 * dt;
+    const capped = !snapNow && (isReaction || isStuffed || isExiting || isCappedAction);
+    const maxArmStep = isStuffed ? 15.0 * dt : isReaction ? 8.5 * dt : isExiting ? 8.0 * dt : 9.0 * dt;
+    const maxElbowStep = isStuffed ? 16.0 * dt : isReaction ? 10.0 * dt : isExiting ? 9.5 * dt : 11.0 * dt;
+    const maxLeanStep = isStuffed ? 9.0 * dt : isReaction ? 4.5 * dt : isExiting ? 5.0 * dt : 6.0 * dt;
     for (let i = 0; i < POSE_KEYS.length; i++) {
       const k = POSE_KEYS[i];
       let step = (targetPose[k] - curPose[k]) * poseAlpha;

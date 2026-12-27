@@ -502,6 +502,7 @@ const evalLayup = (t: number, variant: ActionVariant | undefined, p: Pose, m: Ac
 const evalDunk = (
   t: number,
   variant: ActionVariant | undefined,
+  hand: DribbleHand | undefined,
   bodyScale: number,
   reachFt: number,
   ballY: number,
@@ -509,6 +510,89 @@ const evalDunk = (
   p: Pose,
   m: ActionMeta,
 ) => {
+  if (variant === 'alley_oop') {
+    // Runs in, plants, leaps with both arms stretched high to catch the lob at t=0.40
+    // above the rim, then cocks and slams mid-air (one-hand if hand !== 'left', two-hand if 'left')
+    // without touching the ground between catch and slam.
+    const oneHand = hand !== 'left';
+    const dunkPeakLeap = Math.max(0.5, TARGET_DUNK_PALM_Y / bodyScale - (reachFt - 0.28));
+    const gather = hump(t, 0, 0.18) * 0.56;
+    const rise = t < 0.12
+      ? 0
+      : t <= 0.40
+        ? smooth((t - 0.12) / 0.28) * 0.96
+        : 0.96 + 0.04 * Math.sin(Math.PI * clamp01((t - 0.40) / 0.55)) - 0.04 * smooth((t - 0.90) / 0.10);
+    const reachUp = smooth((t - 0.08) / 0.28);
+    const cock = smooth((t - 0.42) / 0.24);
+    const slam = smooth((t - 0.68) / 0.22);
+    const postDrop = t >= 0.999 ? clamp01((10.0 - ballY) / 3.5) : 0;
+    const landAbsorb = postDrop > 0 ? hump(postDrop, 0.70, 1.0) : 0;
+
+    const air = rise * (1 - postDrop * postDrop);
+    const maxBodyZ = Math.max(0, (rimDist - 0.95) / bodyScale);
+    const dunkTargetZ = clamp((rimDist - 0.42) / bodyScale - DUNK_ARM_Z, 0, maxBodyZ);
+    const approachRim = smooth((t - 0.36) / 0.50);
+
+    m.gather = gather + landAbsorb * 0.30;
+    m.leap = air * dunkPeakLeap;
+    m.bodyZ = dunkTargetZ * approachRim * (1 - postDrop);
+    // Keep headOverride = 0 before catch so PlayerRig tracks the incoming lob in the air.
+    m.headOverride = 0;
+
+    const airTuck = rise * (1 - postDrop);
+    p.hipLz = -0.08;
+    p.hipRz = 0.08;
+
+    if (oneHand) {
+      m.spineTwist = lerp(0, lerp(-0.26, 0.12, slam), cock) * (1 - postDrop);
+      p.lean = lerp(0.06 * (1 - reachUp), lerp(-0.10, 0.10, slam), cock) * (1 - postDrop * 0.6);
+      p.hipLx = -0.24 - 0.48 * airTuck;
+      p.hipRx = -0.24 - 0.18 * airTuck;
+      p.kneeL = 0.28 + gather * 1.40 + 0.90 * airTuck + landAbsorb * 0.65;
+      p.kneeR = 0.28 + gather * 1.40 + 0.54 * airTuck + landAbsorb * 0.65;
+
+      const catchSh = lerp(-0.95, -2.92, reachUp);
+      const cockShR = lerp(catchSh, -3.32, cock);
+      const slamShR = lerp(cockShR, -2.52, slam);
+      p.shRx = lerp(slamShR, -0.55, postDrop);
+      p.shRz = lerp(-0.06, lerp(0.16, -0.06, slam), cock);
+      p.shRy = -0.14 * (1 - cock);
+      p.elR = lerp(lerp(lerp(-1.35, -0.16, reachUp), -0.68, cock), -0.18, slam) - postDrop * 0.45;
+      p.wrR = lerp(lerp(-0.35, -0.58, cock), 0.86, slam) * (1 - postDrop * 0.7);
+
+      // Left arm reaches up to help secure the catch, then drops for mid-air balance on the one-hand slam.
+      p.shLx = lerp(catchSh, -0.38, cock);
+      p.shLz = lerp(0.06, -0.68, cock) * (1 - postDrop * 0.5);
+      p.shLy = 0.14 * (1 - cock);
+      p.elL = lerp(lerp(-1.35, -0.16, reachUp), -0.54, cock);
+      p.wrL = -0.30 * (1 - cock);
+    } else {
+      m.spineTwist = 0;
+      p.lean = lerp(0.06 * (1 - reachUp), lerp(-0.10, 0.08, slam), cock) * (1 - postDrop * 0.6);
+      p.hipLx = -0.26 - 0.36 * airTuck;
+      p.hipRx = p.hipLx;
+      p.kneeL = 0.28 + gather * 1.45 + 0.82 * airTuck + landAbsorb * 0.65;
+      p.kneeR = p.kneeL;
+
+      const catchSh = lerp(-0.95, -2.92, reachUp);
+      const cockSh = lerp(catchSh, -3.22, cock);
+      const slamSh = lerp(cockSh, -2.52, slam);
+      p.shRx = lerp(slamSh, -0.55, postDrop);
+      p.shLx = p.shRx;
+      p.shRz = -0.08;
+      p.shLz = 0.08;
+      p.shRy = lerp(-0.14, -0.06, slam);
+      p.shLy = -p.shRy;
+      const el = lerp(lerp(lerp(-1.35, -0.16, reachUp), -0.68, cock), -0.18, slam) - postDrop * 0.45;
+      p.elR = el;
+      p.elL = el;
+      const wr = lerp(lerp(-0.35, -0.52, cock), 0.84, slam) * (1 - postDrop * 0.7);
+      p.wrR = wr;
+      p.wrL = wr;
+    }
+    return;
+  }
+
   const isOneHand = variant === 'one_hand';
   const isHang = variant === 'hang';
 
@@ -899,6 +983,32 @@ const evalDribble = (
     return true;
   }
 
+  if (variant === 'push') {
+    // Open-court fast-break speed dribble: forward sprint lean, arm pushing the ball ahead,
+    // off-arm pumping, while PlayerRig's full running stride drives the legs (legBlend = 0).
+    m.active = true;
+    m.legBlend = 0;
+    m.gather = 0.14;
+    m.spineTwist = -0.14 + 0.16 * (0.5 - 0.5 * dribBeat);
+    p.lean = 0.26;
+
+    // Pushing arm (R) reaches forward to drive the ball ahead on each bounce.
+    p.shRx = -0.84 - dribBeat * 0.22;
+    p.shRz = 0.20;
+    p.shRy = -0.10;
+    p.elR = -0.58 - dribBeat * 0.36;
+    p.wrR = 0.28 - dribBeat * 0.34;
+
+    // Off arm (L) pumps athletically in counter-rhythm.
+    p.shLx = -0.34 + dribBeat * 0.46;
+    p.shLz = -0.22;
+    p.shLy = 0;
+    p.elL = -1.42;
+    p.wrL = 0;
+    if (isLeft) mirrorPose(p, m);
+    return true;
+  }
+
   return false;
 };
 
@@ -951,13 +1061,47 @@ const evalPostD = (t: number, hand: DribbleHand | undefined, p: Pose, m: ActionM
   if (hand === 'left') mirrorPose(p, m);
 };
 
-const evalPass = (t: number, variant: ActionVariant | undefined, p: Pose, m: ActionMeta) => {
+const evalPass = (t: number, variant: ActionVariant | undefined, hand: DribbleHand | undefined, p: Pose, m: ActionMeta) => {
   // Load [0..0.14], push [0.14..0.42], hold follow-through [0.42..0.82], ease [0.82..1].
   const ext = smooth((t - 0.12) / 0.28) * (1 - 0.30 * smooth((t - 0.82) / 0.18));
   const snap = smooth((t - 0.26) / 0.18) * (1 - 0.32 * smooth((t - 0.82) / 0.18));
 
   m.active = true;
-  m.headOverride = 0.90;
+  m.headOverride = variant === 'lob' ? 0 : 0.90;
+
+  if (variant === 'lob') {
+    // Alley-oop lob: overhead high loft ('right') or underhand two-hand scoop ('left'),
+    // keeping headOverride = 0 so the passer follows the ball up to the rim with his eyes.
+    const scoop = hand === 'left';
+    m.gather = scoop ? 0.22 * (1 - ext * 0.8) : 0.08;
+    m.bodyZ = 0.18 * ext;
+    p.lean = scoop ? lerp(0.18, -0.10, ext) : lerp(-0.04, -0.12, ext);
+    p.hipRx = -0.22 - 0.30 * ext;
+    p.hipLx = -0.16 + 0.18 * ext;
+    p.hipLz = -0.12; p.hipRz = 0.12;
+    p.kneeR = (scoop ? 0.50 : 0.28) - 0.14 * ext;
+    p.kneeL = scoop ? 0.46 - 0.16 * ext : 0.24;
+    if (scoop) {
+      p.shRx = lerp(-0.56, -2.28, ext);
+      p.shLx = p.shRx;
+      p.shRz = lerp(0.14, 0.10, ext);
+      p.shLz = -p.shRz;
+      p.elR = lerp(-0.78, -0.18, ext);
+      p.elL = p.elR;
+      p.wrR = lerp(-0.32, 0.48, snap);
+      p.wrL = p.wrR;
+    } else {
+      p.shRx = lerp(-2.84, -2.50, ext);
+      p.shLx = p.shRx;
+      p.shRz = lerp(-0.04, 0.08, ext);
+      p.shLz = -p.shRz;
+      p.elR = lerp(-1.08, -0.14, ext);
+      p.elL = p.elR;
+      p.wrR = lerp(-0.55, 0.82, snap);
+      p.wrL = p.wrR;
+    }
+    return;
+  }
 
   if (variant === 'bounce') {
     m.gather = 0.18 + 0.24 * ext;
@@ -1286,6 +1430,55 @@ const evalDejected = (t: number, variant: ActionVariant | undefined, p: Pose, m:
     return;
   }
 
+  if (variant === 'stuffed') {
+    // Blocked shooter: arm knocked back on contact (t<=0.15) -> two-foot landing (t~0.24) ->
+    // short grounded step back (t 0.30..0.50, <=0.42 rad thigh split, matched leg heights) ->
+    // continuous recovery to a slumped standing stance by t=0.86.
+    const dropAir = 1 - smooth(t / 0.24);
+    const knock = smooth(t / 0.14) * (1 - smooth((t - 0.14) / 0.16));
+    const dropArm = smooth((t - 0.15) / 0.30);
+    const stepIn = smooth((t - 0.20) / 0.18);
+    const recover = smooth((t - 0.48) / 0.38);
+    const step = stepIn * (1 - recover);
+    const settleArm = smooth((t - 0.45) / 0.41);
+    const balanceL = hump(t, 0.10, 0.45);
+
+    m.leap = dropAir * 0.90;
+    // Matched to leg vertical height (~1.90 L at peak step, ~1.98 L standing) so both soles stay on the floor.
+    m.gather = 0.28 * step + 0.14 * hump(t, 0.18, 0.40) + 0.06 * recover;
+    m.bodyZ = -0.75 * smooth((t - 0.04) / 0.38) + 0.10 * recover;
+    m.bodyYaw = -0.22 * step;
+    m.spineTwist = -0.34 * knock + 0.14 * step;
+    p.lean = -0.24 * knock + 0.20 * step + 0.12 * recover;
+
+    // Short grounded step back (L front -0.34/0.66, R back +0.08/0.34 -> 0.42 rad split, matched vertical reach),
+    // pulling smoothly back into a shoulder-width standing stance from t=0.48 to 0.86.
+    const baseHip = lerp(-0.18, -0.14, recover);
+    const baseKnee = lerp(0.30, 0.26, recover);
+    p.hipLx = lerp(baseHip, -0.34, step);
+    p.hipRx = lerp(baseHip, 0.08, step);
+    p.hipLz = lerp(-0.12, -0.16, step);
+    p.hipRz = lerp(0.12, 0.16, step);
+    p.kneeL = lerp(baseKnee, 0.66, step);
+    p.kneeR = lerp(baseKnee, 0.34, step);
+
+    // Shooting arm (R): knocked back at contact, lowered by t=0.45, then relaxes to the side through t=0.86.
+    const knockedShR = lerp(-2.45, -3.42, knock);
+    const midShR = lerp(knockedShR, -0.45, dropArm);
+    p.shRx = lerp(midShR, -0.12, settleArm);
+    p.shRz = lerp(lerp(0.10, 0.34, dropArm), 0.14, settleArm);
+    p.elR = lerp(lerp(-0.18, -0.68, dropArm), -0.30, settleArm);
+    p.wrR = lerp(lerp(0.55, -0.10, dropArm), 0, settleArm);
+
+    // Off arm (L): opens up to ~0.76 rad strictly between t=0.10 and 0.45, then lowers beside the torso.
+    p.shLx = lerp(lerp(-1.10, -0.48, dropArm), -0.12, settleArm);
+    p.shLz = -0.14 - 0.62 * balanceL;
+    p.elL = lerp(-0.62, -0.30, settleArm) + 0.16 * balanceL;
+    p.wrL = 0;
+    p.headPitch = -0.22 * knock + 0.42 * smooth((t - 0.20) / 0.65);
+    return;
+  }
+
   // 'drop': arm falls heavily down and wide from the follow-through, shoulders slumped.
   const drop = smooth(t / 0.65);
   p.lean = 0.18 * smooth(t / 0.35);
@@ -1300,6 +1493,81 @@ const evalDejected = (t: number, variant: ActionVariant | undefined, p: Pose, m:
   p.shLz = lerp(-0.22, -0.40, drop);
   p.elL = lerp(-0.65, -0.32, drop);
   p.headPitch = 0.48 * smooth(t / 0.35);
+};
+
+const evalBlock = (
+  t: number,
+  variant: ActionVariant | undefined,
+  bodyScale: number,
+  reachFt: number,
+  ballY: number,
+  p: Pose,
+  m: ActionMeta,
+) => {
+  // Loads [0..0.18], jumps BEFORE shooter release (t=0.35), peaks at contact (t=0.55),
+  // follows through and lands by t=0.96. Palm height tracks ballY around contact so the
+  // hand visibly meets the ball (<0.6 ft) regardless of player height.
+  const isPin = variant === 'pin';
+  const load = hump(t, 0, 0.20) * 0.42;
+  const air = t < 0.14
+    ? 0
+    : t <= 0.55
+      ? Math.sin((Math.PI / 2) * clamp01((t - 0.14) / 0.41))
+      : Math.cos((Math.PI / 2) * clamp01((t - 0.55) / 0.41));
+  const land = hump(t, 0.86, 1.0);
+  const reach = smooth((t - 0.10) / 0.34);
+  // Start the swat follow-through snap right at contact (t=0.52) so the hand meets the ball at full height.
+  const strike = smooth((t - (isPin ? 0.46 : 0.52)) / 0.16);
+  const easeDown = smooth((t - 0.72) / 0.26);
+
+  const contactBlend = hump(t, 0.36, 0.74);
+  const targetPalmY = lerp(isPin ? 10.0 : 10.1, clamp(ballY, 8.6, 10.85), contactBlend);
+  const peakLeap = clamp(targetPalmY / bodyScale - (reachFt - 0.34), 0.5, 2.95);
+
+  m.active = true;
+  m.gather = load + land * 0.28;
+  m.leap = air * peakLeap;
+  m.bodyZ = 0.34 * hump(t, 0.20, 0.88);
+  m.headOverride = 0; // eyes locked on the ball
+
+  p.hipLx = -0.22 - 0.30 * air;
+  p.hipRx = -0.22 - 0.22 * air;
+  p.hipLz = -0.10; p.hipRz = 0.10;
+  p.kneeL = 0.32 + load * 1.15 + 0.56 * air + land * 0.55;
+  p.kneeR = 0.32 + load * 1.15 + 0.42 * air + land * 0.55;
+
+  if (isPin) {
+    // Two-hand backboard pin: both hands high and flat pressing the ball onto the glass.
+    m.spineTwist = 0;
+    p.lean = lerp(0.10, -0.04, reach) + strike * 0.08;
+    const upSh = lerp(-0.90, -2.78, reach);
+    const pinSh = lerp(upSh, -2.44, strike);
+    p.shRx = lerp(pinSh, -0.82, easeDown);
+    p.shLx = p.shRx;
+    p.shRz = lerp(-0.08, 0.14, easeDown);
+    p.shLz = -p.shRz;
+    p.elR = lerp(lerp(-1.25, -0.14, reach), -0.68, easeDown);
+    p.elL = p.elR;
+    p.wrR = lerp(-0.20, 0.46, strike) * (1 - easeDown);
+    p.wrL = p.wrR;
+  } else {
+    // Open-hand swat: right arm rises straight up and snaps forcefully across the ball.
+    m.spineTwist = lerp(0.18 * reach, -0.26, strike) * (1 - easeDown);
+    p.lean = lerp(0.08, -0.06, reach) + strike * 0.10;
+    const upShR = lerp(-0.90, -2.92, reach);
+    const swatShR = lerp(upShR, -2.20, strike);
+    p.shRx = lerp(swatShR, -0.78, easeDown);
+    p.shRz = lerp(-0.18, 0.18, easeDown);
+    p.shRy = lerp(-0.10, 0.28, strike) * (1 - easeDown);
+    p.elR = lerp(lerp(-1.20, -0.12, reach), -0.66, easeDown);
+    p.wrR = lerp(-0.35, 0.72, strike) * (1 - easeDown);
+
+    // Off arm tucked outward for mid-air balance.
+    p.shLx = -0.58;
+    p.shLz = -0.68 * (1 - easeDown * 0.4);
+    p.elL = -0.85;
+    p.wrL = 0;
+  }
 };
 
 export const evalActionPose = (
@@ -1331,7 +1599,7 @@ export const evalActionPose = (
       return;
     case 'dunk':
       meta.active = true;
-      evalDunk(ct, variant, bodyScale, reachFt, ballY, dRim, out, meta);
+      evalDunk(ct, variant, hand, bodyScale, reachFt, ballY, dRim, out, meta);
       return;
     case 'hang':
       meta.active = true;
@@ -1347,7 +1615,7 @@ export const evalActionPose = (
       evalPostD(ct, hand, out, meta);
       return;
     case 'pass':
-      evalPass(ct, variant, out, meta);
+      evalPass(ct, variant, hand, out, meta);
       return;
     case 'catch':
       meta.active = true;
@@ -1372,6 +1640,9 @@ export const evalActionPose = (
     case 'dejected':
       meta.active = true;
       evalDejected(ct, variant, out, meta);
+      return;
+    case 'block':
+      evalBlock(ct, variant, bodyScale, reachFt, ballY, out, meta);
       return;
     case 'contest': {
       meta.active = true;
