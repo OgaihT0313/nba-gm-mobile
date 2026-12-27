@@ -1,7 +1,7 @@
 // Type-only so this module can also be exercised directly by node
 // (--experimental-strip-types), which would otherwise try to resolve ../types at
 // runtime — see the balance harness note in careerService.ts.
-import type { Player, Team, DraftState, DraftPick, DraftSlot, DraftPickAsset, Event, ScoutReport } from '../types';
+import type { Player, Team, DraftState, DraftPick, DraftSlot, DraftPickAsset, Event, ScoutReport, SeasonState } from '../types';
 import { getPlayerPositions, LINEUP_POSITIONS, ATTRIBUTE_META, getPlayerAttributes } from '../constants';
 import { scoutStepFor, scoutPotentialAccuracy, scoutRatings, NEUTRAL_RATING } from './staffService';
 
@@ -65,7 +65,9 @@ const projectedPotential = (slot: number): Player['potential'] => {
 };
 
 // Rookie-scale-ish salary: higher picks earn more, all modest vs veterans.
-const rookieSalary = (slot: number) => Math.round((30 - slot) * 190_000 + 1_050_000);
+// Never under the minimum: the real classes from 2020 on list both rounds (58-60
+// names), and a second-round name used to come out at a NEGATIVE salary.
+const rookieSalary = (slot: number) => Math.max(UNDRAFTED_SALARY, Math.round((30 - slot) * 190_000 + 1_050_000));
 
 // Ids are name-derived, and the name space is only FIRST × LAST (900 combos).
 // A long save draws ~30 a season, so collisions are not hypothetical — they're
@@ -325,6 +327,21 @@ export const generateRealDraftClass = (
 
 /** What an undrafted player signs for: the minimum. */
 export const UNDRAFTED_SALARY = 1_050_000;
+
+/** Saves made while rookieSalary could go negative: those players go to the minimum. */
+export const repairSalaries = (season: SeasonState): SeasonState => {
+  const broken = Object.values(season.players).filter((p) => p.salary < 0 || (p.nextSalary ?? 0) < 0);
+  if (!broken.length) return season;
+  const players = { ...season.players };
+  broken.forEach((p) => {
+    players[p.id] = {
+      ...p,
+      salary: p.salary < 0 ? UNDRAFTED_SALARY : p.salary,
+      ...((p.nextSalary ?? 0) < 0 ? { nextSalary: UNDRAFTED_SALARY } : {}),
+    };
+  });
+  return { ...season, players };
+};
 
 // Undrafted fringe talent entering the league alongside the draft class:
 // undrafted FAs, two-way bodies, international signings. They go straight into

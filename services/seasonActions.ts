@@ -15,6 +15,7 @@ import { makeUserPick, scoutProspect, consensusValue } from './draftService';
 import { signFreeAgentLegality, evaluateSigningInterest, signPlayer, askingSalary } from './freeAgencyService';
 import { fireCoach, hireCoach } from './coachService';
 import { EVENT_FEED_LIMIT } from './eventFeed';
+import { settleHealth } from './healthService';
 
 type PlayerMap = { [id: string]: Player };
 
@@ -79,8 +80,10 @@ export const signFreeAgent = (season: SeasonState, playerId: string): SeasonStat
   if (signRefusal(season, playerId)) return season;
   const team = userTeamOf(season)!;
   const signed = signPlayer(team, season.players[playerId], season.players);
+  const after = withUserTeam(season, () => signed.team);
   return {
-    ...withUserTeam(season, () => signed.team),
+    ...after,
+    teams: settleHealth(after.teams),
     players: { ...season.players, [playerId]: signed.player },
   };
 };
@@ -174,7 +177,7 @@ export const executeTrade = (season: SeasonState, trade: UserTrade): SeasonState
   const toUser = picksOf(partner).filter((p) => partnerPickIds.includes(p.id));
   return {
     ...season,
-    teams: season.teams.map((t) => {
+    teams: settleHealth(season.teams.map((t) => {
       if (t.id === sender.id) return {
         ...t,
         roster: order(t.roster.filter((id) => !userAssets.includes(id)).concat(partnerAssets)),
@@ -186,7 +189,7 @@ export const executeTrade = (season: SeasonState, trade: UserTrade): SeasonState
         picks: [...picksOf(t).filter((p) => !partnerPickIds.includes(p.id)), ...toPartner],
       };
       return t;
-    }),
+    })),
   };
 };
 
@@ -231,7 +234,7 @@ export const acceptTradeOffer = (season: SeasonState, offerId: string): SeasonSt
   return {
     ...season,
     tradeOffers: remainingOffers,
-    teams: season.teams.map((t) => {
+    teams: settleHealth(season.teams.map((t) => {
       if (t.id === user.id) return {
         ...t,
         roster: order(t.roster.filter((id) => !offer.requestIds.includes(id)).concat(offer.offerIds)),
@@ -243,7 +246,7 @@ export const acceptTradeOffer = (season: SeasonState, offerId: string): SeasonSt
         picks: picksOf(t).filter((p) => !offeredPickIds.includes(p.id)),
       };
       return t;
-    }),
+    })),
   };
 };
 

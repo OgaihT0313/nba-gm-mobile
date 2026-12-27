@@ -20,6 +20,8 @@ import { cupInYear, eraEndYearOf, seasonGamesFor } from '../src/eraYear';
 import { teamNameFor } from '../src/eraIdentity';
 
 import { EVENT_FEED_LIMIT } from './eventFeed';
+import { restForPlayoffs } from './healthService';
+import { evenRosters } from './eraRosterService';
 
 /**
  * A new save's first season: the live league, or an era's real season when
@@ -35,7 +37,7 @@ export const createSeason = (userTeamId: string, eraId?: string | null): SeasonS
   const endYear = era ? parseInt(era.seasonLabel, 10) + 1 : null;
   const games = seasonGamesFor(endYear);
   const seedTeams: Team[] = JSON.parse(JSON.stringify(era ? era.teams : teamsData));
-  const players: SeasonState['players'] = JSON.parse(JSON.stringify(era ? era.players : playersData));
+  const seedPlayers: SeasonState['players'] = JSON.parse(JSON.stringify(era ? era.players : playersData));
 
   // Every team starts holding its own first-rounder for the next three drafts
   // (see PICK_WINDOW) -- the inventory the trade market runs on.
@@ -50,7 +52,8 @@ export const createSeason = (userTeamId: string, eraId?: string | null): SeasonS
     })),
     1,
   );
-  const { coaches, teams: coached } = initCoaches(initialTeams);
+  const { teams: fullTeams, players } = era ? evenRosters(initialTeams, seedPlayers) : { teams: initialTeams, players: seedPlayers };
+  const { coaches, teams: coached } = initCoaches(fullTeams);
   const teams = initStaff(coached);
   const ownerTeam = teams.find((t) => t.id === userTeamId) ?? teams[0];
   return {
@@ -75,6 +78,13 @@ export const createSeason = (userTeamId: string, eraId?: string | null): SeasonS
     eraChainIndex: era ? ERAS.findIndex((e) => e.id === era.id) : undefined,
   };
 };
+
+/** The season with its bracket moved on: the games played since come off the absences of the teams that played them. */
+export const withPlayoff = (season: SeasonState, playoff: PlayoffState): SeasonState => ({
+  ...season,
+  playoff,
+  teams: restForPlayoffs(season.teams, season.playoff?.played, playoff.played),
+});
 
 /** A user id no bracket ever holds: headless playoffs never stop for a live Game 7. */
 const HEADLESS = '__headless__';
@@ -102,6 +112,9 @@ export const simulatePlayoffs = (season: SeasonState): SeasonState => {
  * The save moves to the offseason.
  */
 export const crownChampion = (season: SeasonState, playoff: PlayoffState, champion: Team): SeasonState => {
+  // Crowned once: a second tap on the same result must not add another season.
+  if (season.status === 'offseason') return season;
+  season = withPlayoff(season, playoff);
   const userId = season.userTeamId;
   const inRound = (round: 'round1' | 'round3') =>
     [playoff.east, playoff.west].some((conf) => conf.bracket[round].some((s) => s.m.some((t) => t?.id === userId)));

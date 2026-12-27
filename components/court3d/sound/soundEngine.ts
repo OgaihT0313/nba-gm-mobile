@@ -83,7 +83,10 @@ export const createSoundEngine = (): SoundEngine => {
   // Paused by the app (backgrounded): no sound may wake the context until the
   // app comes back -- the crowd bed loops forever otherwise, screen off or not.
   let paused = false;
-  const resume = () => { if (paused) return; try { if (ctx.state === 'suspended') ctx.resume(); } catch { /* ignore */ } };
+  // These answer with a promise: on a context already closed (leaving the game)
+  // it is the promise that fails, which a try/catch alone lets through.
+  const settle = (run: () => unknown) => { try { void Promise.resolve(run()).catch(() => {}); } catch { /* ignore */ } };
+  const resume = () => { if (paused) return; settle(() => (ctx.state === 'suspended' ? ctx.resume() : undefined)); };
 
   const tone = (type: string, f0: number, f1: number, dur: number, vol: number, at = 0) => {
     const t = ctx.currentTime + at;
@@ -216,9 +219,9 @@ export const createSoundEngine = (): SoundEngine => {
         crowdGain.gain.exponentialRampToValueAtTime(CROWD_BASE, t + 0.25 + holdS);
       } catch { /* ignore */ }
     },
-    pause: () => { paused = true; try { ctx.suspend(); } catch { /* ignore */ } },
+    pause: () => { paused = true; settle(() => ctx.suspend()); },
     resume: () => { paused = false; resume(); },
-    close: () => { try { ctx.close(); } catch { /* ignore */ } },
+    close: () => { settle(() => (ctx.state === 'closed' ? undefined : ctx.close())); },
   };
   return engine;
 };

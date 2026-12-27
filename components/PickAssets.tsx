@@ -86,14 +86,14 @@ export const PickChip: React.FC<{
       style={selected && accent ? { backgroundColor: `${accent}33`, borderColor: accent } : undefined}
     >
       <View className="items-center w-11">
-        <Text className="text-[11px] font-mono-bold text-fg">#{slot + 1}</Text>
-        <Text className="text-[7px] font-cond-black uppercase tracking-widest" style={{ color: tint.color }}>proj.</Text>
+        <Text className="text-[13px] font-mono-bold text-fg">#{slot + 1}</Text>
+        <Text className="text-[11px] font-cond-black uppercase" style={{ color: tint.color }}>proj.</Text>
       </View>
       <View className="flex-1 min-w-0">
-        <Text className="text-[11px] font-cond text-fg" numberOfLines={1}>
+        <Text className="text-[13px] font-cond text-fg" numberOfLines={1}>
           {own ? 'Sua 1ª rodada' : `1ª rodada do ${origin?.name ?? pick.originalTeamId}`}
         </Text>
-        <Text className="text-[9px] font-cond text-fg-dim" numberOfLines={1}>
+        <Text className="text-[11.5px] font-cond text-fg-dim" numberOfLines={1}>
           {yearsOut <= 0 ? 'este draft' : yearsOut === 1 ? 'próximo draft' : `em ${yearsOut} drafts`}
           {' · '}{tint.label}
           {pick.protection ? ` · top ${pick.protection} protegido` : ''}

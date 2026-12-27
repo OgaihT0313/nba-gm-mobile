@@ -86,7 +86,7 @@ for (const c of cases) {
   while (s.status === 'active' && guard++ < 400) { s = simulateOneDay(s).season; s = { ...s, decisions: [] }; }
   const p = { ...s.playoff!, pendingDecider: { scope: 'conference' as const, conf: 'east' as const, round: 'round1' as const, index: 1 } };
   const [a, b] = p.east.bracket.round1[1].m as Team[];
-  const after = simulationEngine.applyDeciderResult(p, a, b, a.id);
+  const after = simulationEngine.applyDeciderResult(p, a, b, a.id, s.players);
   check('jogo 5 decisivo vira 3-2', after.east.bracket.round1[1].s === '3-2', after.east.bracket.round1[1].s);
   check('melhor de 5 na 1ª rodada', simulationEngine.seriesBestOf(p, p.pendingDecider) === 5);
 }

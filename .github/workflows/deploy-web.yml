@@ -6,8 +6,12 @@
 # branch `gh-pages`, folder `/ (root)`.
 name: Deploy web
 
+# After the Checks workflow passes on main, never straight from the push: a
+# commit that breaks the game used to be live before its checks had finished.
 on:
-  push:
+  workflow_run:
+    workflows: [Checks]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
@@ -20,9 +24,18 @@ concurrency:
 
 jobs:
   deploy:
+    # Only a push to this repository's main (a fork's pull request also has a
+    # branch called main), and only a run that passed.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The commit that was checked, not whatever main holds by now.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - uses: actions/setup-node@v4
         with:

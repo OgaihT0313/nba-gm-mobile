@@ -531,9 +531,11 @@ const LandscapeFilterGroup: React.FC<{
           >
             <View
               style={{
-                height: 34,
-                paddingHorizontal: 9,
+                height: 36,
+                minWidth: LAYOUT.touch,
+                paddingHorizontal: 6,
                 borderRadius: 9,
+                alignItems: 'center',
                 justifyContent: 'center',
                 backgroundColor: on ? COLORS.ctaFill : COLORS.surface2,
               }}

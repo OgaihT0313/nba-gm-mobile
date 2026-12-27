@@ -11,6 +11,7 @@
 // exercised headlessly (see scripts/check_decisions.ts), which is how the
 // frequency budget below is enforced rather than guessed at.
 
+import { settleHealth } from './healthService';
 import type { Decision, DecisionOption, Player, SeasonState, Team, TradeOffer } from '../types';
 import { getPlayerPositions, getTeamSalary, LUXURY_TAX } from '../constants';
 import { simulationEngine, ROTATION_MIN, DEFAULT_ROTATION_SIZE, TRADE_REQUEST_MORALE } from './simulationService';
@@ -534,7 +535,7 @@ export const resolveDecision = (season: SeasonState, decisionId: string, optionI
             ...season,
             decisions: rest,
             players: { ...season.players, [targetId]: signed.player },
-            teams: season.teams.map(t => (t.id === team.id ? signed.team : t)),
+            teams: settleHealth(season.teams.map(t => (t.id === team.id ? signed.team : t))),
         };
     }
 

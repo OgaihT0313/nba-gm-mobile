@@ -3,7 +3,7 @@ import { View, Text, ScrollView, Pressable, Platform, useWindowDimensions } from
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SALARY_CAP } from '../constants';
-import type { GmSlot, SaveSummary } from '../services/saveService';
+import type { GmSlot, SaveTrouble, SlotCard } from '../services/saveService';
 import type { OrientationMode } from '../services/prefsService';
 import { COLORS, FONT, LAYOUT, SPACE, TYPE, type ThemeMode } from '../src/theme/tokens';
 import { CtaButton, BodyText, Dock, Panel } from '../components/ui/kit';
@@ -18,8 +18,8 @@ import { LandscapeFrame, LandscapeColumns, LandscapeCol, LandscapeScrollCol } fr
 // the outline under it and goes into the first empty slot.
 
 interface HomeProps {
-  /** One entry per slot, null when empty. */
-  slots: (SaveSummary | null)[];
+  /** One entry per slot. */
+  slots: SlotCard[];
   activeSlot: GmSlot;
   onOpen: (slot: GmSlot) => void;
   onNew: (slot: GmSlot) => void;
@@ -32,22 +32,36 @@ interface HomeProps {
   onCareer?: () => void;
 }
 
-const Home: React.FC<HomeProps> = ({ slots, activeSlot, onOpen, onNew, onDelete, themeMode, onThemeMode, orientationMode, onOrientationMode, onCareer }) => {
+const Home: React.FC<HomeProps> = ({ slots: cards, activeSlot, onOpen, onNew, onDelete, themeMode, onThemeMode, orientationMode, onOrientationMode, onCareer }) => {
   const insets = useSafeAreaInsets();
   const desktop = useDesktop();
   const landscape = useLandscape();
   const { width: windowWidth } = useWindowDimensions();
   // Deleting takes a second tap on the same card.
   const [confirming, setConfirming] = useState<GmSlot | null>(null);
+  const slots = cards.map((c) => c.summary);
+  // A file that won't open still takes its slot: shown as empty, it could be
+  // written over without anyone knowing it was there.
+  const trouble = cards.map((c) => c.trouble);
+  const troubleCard = (n: GmSlot) => (
+    <TroubleCard
+      key={n}
+      slot={n}
+      trouble={trouble[n - 1]!}
+      sure={confirming === n}
+      onDelete={() => { if (confirming === n) { setConfirming(null); onDelete(n); } else setConfirming(n); }}
+    />
+  );
   const active = slots[activeSlot - 1];
-  const firstEmpty = ([1, 2, 3] as GmSlot[]).find((n) => !slots[n - 1]);
-  const anySave = slots.some(Boolean);
+  const firstEmpty = ([1, 2, 3] as GmSlot[]).find((n) => !slots[n - 1] && !trouble[n - 1]);
+  const anySave = slots.some(Boolean) || trouble.some(Boolean);
 
   const slotCards = anySave ? (
     <View style={{ gap: 8 }}>
       <Text style={[TYPE.label, { color: COLORS.muted }]}>Carreiras salvas</Text>
       {([1, 2, 3] as GmSlot[]).map((n) => {
         const s = slots[n - 1];
+        if (trouble[n - 1]) return troubleCard(n);
         // Empty slots stay out of the list: "+ Nova carreira" under it is
         // the one way to start (it takes the first free slot).
         if (!s) return null;
@@ -199,6 +213,7 @@ const Home: React.FC<HomeProps> = ({ slots, activeSlot, onOpen, onNew, onDelete,
         <Text style={[TYPE.label, { color: COLORS.muted }]}>Carreiras salvas</Text>
         {([1, 2, 3] as GmSlot[]).map((n) => {
           const s = slots[n - 1];
+          if (trouble[n - 1]) return troubleCard(n);
           if (!s) return null;
           const isActive = n === activeSlot;
           const sure = confirming === n;
@@ -418,6 +433,31 @@ const Home: React.FC<HomeProps> = ({ slots, activeSlot, onOpen, onNew, onDelete,
     </View>
   );
 };
+
+const TROUBLE_TEXT: Record<SaveTrouble, string> = {
+  damaged: 'O arquivo está danificado e não abre. Ele fica guardado até você apagar.',
+  newer: 'Foi salvo numa versão mais nova do jogo. Atualize o jogo para abrir.',
+};
+
+/** A slot whose file is there but can't be opened. */
+const TroubleCard: React.FC<{ slot: GmSlot; trouble: SaveTrouble; sure: boolean; onDelete: () => void }> = ({ slot, trouble, sure, onDelete }) => (
+  <View style={{ backgroundColor: COLORS.surface, borderRadius: 16, borderWidth: 1, borderColor: COLORS.warn, padding: 14, paddingRight: 12, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+      <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1, color: COLORS.muted }}>ESPAÇO {slot}</Text>
+      <Text style={{ fontFamily: FONT.cond800, fontSize: 19, lineHeight: 21, color: COLORS.text, textTransform: 'uppercase' }}>Save não abriu</Text>
+      <BodyText size={12.5}>{TROUBLE_TEXT[trouble]}</BodyText>
+    </View>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={sure ? `Confirmar: apagar o espaço ${slot}` : `Apagar o espaço ${slot}`}
+      onPress={onDelete}
+      className="active:opacity-75"
+      style={{ minHeight: LAYOUT.touch, paddingHorizontal: 12, borderRadius: 10, justifyContent: 'center', borderWidth: 1, borderColor: sure ? COLORS.bad : COLORS.line, backgroundColor: sure ? COLORS.bad : 'transparent' }}
+    >
+      <Text style={[TYPE.label, { color: sure ? '#ffffff' : COLORS.muted }]}>{sure ? 'Apagar?' : 'Apagar'}</Text>
+    </Pressable>
+  </View>
+);
 
 interface SegmentOption<T extends string> {
   id: T;

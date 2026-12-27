@@ -2,6 +2,7 @@ import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { View, Text, Pressable, ScrollView, Modal, useWindowDimensions } from 'react-native';
 
 import { Team, Player, TradeOffer } from '../types';
+import { outNote } from '../services/healthService';
 import { formatPositions, getPlayerPositions, picksOf, getTeamNickname, getTeamAccent, attributeColor, tricodeOf, getTeamSalary } from '../constants';
 import { teamRating } from '../services/formService';
 import { evaluateTradeLegality, evaluateTradeValue, tradeDeadlineGame, playerValue, picksValue, OFFER_TTL, suggestPackage } from '../services/tradeService';
@@ -134,7 +135,8 @@ const PackagePanel: React.FC<{
           <AssetRow
             key={id}
             label={pl.name}
-            sub={`${formatPositions(pl)} · ${pl.ovr} · ${money(pl.salary)} · ${contractLabel(pl.contractYears)}`}
+            sub={[outNote(teams, id), formatPositions(pl), pl.ovr, money(pl.salary), contractLabel(pl.contractYears)].filter(Boolean).join(' · ')}
+            subColor={outNote(teams, id) ? COLORS.warn : undefined}
             onRemove={() => onRemovePlayer(id)}
           />
         );
@@ -476,7 +478,7 @@ const TradeCenter: React.FC<TradeCenterProps> = ({
     <Panel style={{ gap: 8 }}>
       <View className="flex-row justify-between items-center">
         <MonoLabel size={9}>Negociáveis</MonoLabel>
-        <Pressable accessibilityRole="button" onPress={() => setBlockSheet(true)} hitSlop={8}>
+        <Pressable accessibilityRole="button" onPress={() => setBlockSheet(true)} style={{ minHeight: LAYOUT.touch, marginVertical: -14, paddingLeft: 16, justifyContent: 'center' }}>
           <Text style={{ fontFamily: FONT.cond700, fontSize: 12.5, color: COLORS.textSoft }}>Editar lista ›</Text>
         </Pressable>
       </View>
@@ -702,8 +704,8 @@ const TradeCenter: React.FC<TradeCenterProps> = ({
             <Text numberOfLines={narrow ? 2 : 1} style={{ fontFamily: FONT.cond700, fontSize: narrow ? 15 : 16, lineHeight: narrow ? 18 : 19, color: COLORS.text }}>
               {pl.name}
             </Text>
-            <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 13, lineHeight: 17, color: COLORS.muted }}>
-              {narrow ? (getPlayerPositions(pl)[0] ?? pl.pos) : formatPositions(pl)} · {money(pl.salary)}
+            <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 13, lineHeight: 17, color: outNote(teams, pl.id) ? COLORS.warn : COLORS.muted }}>
+              {outNote(teams, pl.id) ?? (narrow ? (getPlayerPositions(pl)[0] ?? pl.pos) : formatPositions(pl))} · {money(pl.salary)}
             </Text>
           </View>
         </Pressable>
@@ -1706,7 +1708,7 @@ const OffersInbox: React.FC<{
               </View>
               <View className="flex-row flex-wrap" style={{ gap: 6 }}>
                 {[...give, ...get].map((pl) => (
-                  <Chip key={pl.id} onPress={() => onSelectPlayer(pl)}>{pl.name} · {pl.ovr}</Chip>
+                  <Chip key={pl.id} onPress={() => onSelectPlayer(pl)}>{[pl.name, pl.ovr, outNote(teams, pl.id)].filter(Boolean).join(' · ')}</Chip>
                 ))}
               </View>
               {wide ? null : (

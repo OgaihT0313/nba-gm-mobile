@@ -14,6 +14,15 @@ const COACH_STYLES: NonNullable<Team['style']>[] = [
     'Pace and Space', 'Grit and Grind', 'Balanced', 'Run and Gun', 'Defense First',
 ];
 
+/** The style as the screens write it. The stored values stay in English: they are ids. */
+export const COACH_STYLE_LABEL: Record<NonNullable<Team['style']>, string> = {
+    'Pace and Space': 'Ritmo e espaço',
+    'Grit and Grind': 'Jogo físico',
+    'Balanced': 'Equilibrado',
+    'Run and Gun': 'Correria',
+    'Defense First': 'Defesa primeiro',
+};
+
 const FIRST_NAMES = [
     'Mike', 'Steve', 'Doc', 'Erik', 'Nick', 'Tyronn', 'Quin', 'Chauncey',
     'Ime', 'Jason', 'Will', 'Taylor', 'Charles', 'Joe', 'Frank', 'Billy',

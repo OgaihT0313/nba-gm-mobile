@@ -400,13 +400,12 @@ const playBias = (play: WatchPlay, five: CourtPlayer[], players: { [key: string]
 };
 
 // Who gets the side's baskets this span: everyone who was on the floor for its
-// offensive trips, weighted by how long, by the rotation taper, and by what
+// offensive trips, weighted by how long and by what
 // the called play asks of his spot (read off the five he spent most of the
 // span in).
 const scoringPool = (
-    team: Team, players: { [key: string]: Player }, fives: FiveOnCourt[], durations: number[], play: WatchPlay,
+    players: { [key: string]: Player }, fives: FiveOnCourt[], durations: number[], play: WatchPlay,
 ): { ids: string[]; weights: number[] } => {
-    const rotation = getRotationWeights(team, players);
     const seconds = new Map<string, number>();
     const biasOf = new Map<string, number>();
     fives.forEach((five, k) => {
@@ -421,12 +420,10 @@ const scoringPool = (
     const ids: string[] = [];
     const weights: number[] = [];
     seconds.forEach((secs, id) => {
-        const rotIdx = rotation.ids.indexOf(id);
-        // Rotation weights taper starters 1st -> 5th; keep that taper so a
-        // span played by the starters still spreads the way the box score does.
-        const base = rotIdx >= 0 ? rotation.weights[rotIdx] : 0.6;
+        // Time on the floor IS his minutes: the rotation's weights, minutes
+        // too, on top of it counted them twice.
         ids.push(id);
-        weights.push(base * (biasOf.get(id) ?? 1) * (secs / total) * 5);
+        weights.push((biasOf.get(id) ?? 1) * (secs / total) * 5);
     });
     return { ids, weights };
 };
@@ -1364,7 +1361,7 @@ export const planQuarter = (args: PlanQuarterArgs): QuarterPlan => {
 
         const baskets: GameEvent[] = generateScoringPlays(
             team, players, points, s === 'home' ? 'A' : 'B',
-            scoringPool(team, players, mine.map(({ k }) => lineups[k][which]), mine.map(({ slot }) => slot.duration), sidePlay),
+            scoringPool(players, mine.map(({ k }) => lineups[k][which]), mine.map(({ slot }) => slot.duration), sidePlay),
         );
 
         // A blowout quarter can produce more baskets than possessions; the
@@ -1406,7 +1403,7 @@ export const planQuarter = (args: PlanQuarterArgs): QuarterPlan => {
                 // A make at the rim is a dunk as often as the shooter's legs allow.
                 dunk: made && Math.random() < dunkChance(players[five.players[shooter]?.playerId]),
             });
-            if (made && assistable && poss.passer !== null && Math.random() < 0.62) {
+            if (made && assistable && poss.passer !== null && Math.random() < 0.8) {
                 poss.assistName = five.players[poss.passer]?.name ?? null;
             }
             poss.fiveHome = lineups[k].fiveHome;

@@ -67,7 +67,7 @@ import {
   periodLine,
   topScorers,
   gameLeader,
-  playerLine,
+  boxLines, playerLine,
   type WatchBox,
 } from '../services/watchBox';
 import LandscapeHud, { type ReplayCardInfo } from '../components/watch/LandscapeHud';
@@ -176,7 +176,10 @@ interface WatchGameScreenProps {
   userTeamId: string;
   /** Called with the score that actually happened on screen — App pins exactly
    * this into the season, so the game is never re-rolled afterward. */
-  onFinish: (scoreHome: number, scoreAway: number, minutes?: { [playerId: string]: number }) => void;
+  onFinish: (
+    scoreHome: number, scoreAway: number, minutes?: { [playerId: string]: number },
+    box?: { [playerId: string]: { pts: number; ast: number } },
+  ) => void;
   /** Which historical era (if any) the save is in — see data/eras/index.ts.
    * Only used to pick Court3D's floor tone (Fase C's per-era visual
    * identity); undefined for a live/current-season save renders the exact
@@ -1556,7 +1559,7 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
   const handleFinish = () => {
     if (finishedRef.current) return;
     finishedRef.current = true;
-    onFinish(score.home, score.away, minutesRef.current);
+    onFinish(score.home, score.away, minutesRef.current, boxLines(boxRef.current));
   };
 
   // Stable Court3D callbacks and framing insets: must never allocate fresh

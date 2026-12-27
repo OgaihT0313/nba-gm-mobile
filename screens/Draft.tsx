@@ -520,9 +520,11 @@ const Draft: React.FC<DraftProps> = ({ season, onPick, onAutoPick, onFinish, onS
                   >
                     <View
                       style={{
-                        height: 32,
-                        paddingHorizontal: 10,
+                        height: 36,
+                        minWidth: LAYOUT.touch,
+                        paddingHorizontal: 6,
                         borderRadius: 9,
+                        alignItems: 'center',
                         justifyContent: 'center',
                         backgroundColor: active ? COLORS.ctaFill : COLORS.surface2,
                       }}

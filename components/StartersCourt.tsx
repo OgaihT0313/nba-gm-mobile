@@ -30,7 +30,6 @@ interface StartersCourtProps {
 // label shown to the user. Placement follows a real halfcourt set: the point
 // guard up top, the shooting guard and small forward on the wings, the power
 // forward on the weak-side block and the center in the paint.
-const SLOT = 56;
 const SLOT_LAYOUT: { pos: string; top: string; left: string }[] = [
   { pos: 'PG', top: '8%', left: '50%' },
   { pos: 'SG', top: '34%', left: '84%' },
@@ -167,9 +166,9 @@ const StartersCourt: React.FC<StartersCourtProps> = ({ team, players, onSetStart
   const editable = !!onSetStarter;
   const [activePos, setActivePos] = useState<string | null>(null);
   const { accent } = useTheme();
-  // PC: the court is ~3× wider, so the slots grow from 56 to 72px.
+  // PC: the court is ~3× wider than a phone's, room for the big slots.
   const desktop = useDesktop();
-  const S = desktop ? 72 : SLOT;
+  const S = 72;
 
   const { slots } = simulationEngine.getLineup(team, players);
   const slotByPos = new Map(slots.map((s) => [s.pos, s]));
@@ -216,6 +215,93 @@ const StartersCourt: React.FC<StartersCourtProps> = ({ team, players, onSetStart
     </>
   ) : null;
 
+  // The phone's court, both ways up: with the big nodes a wing covered the
+  // other's name and the center's fell off the bottom.
+  const smallCourt = (
+    <View className="w-full" style={{ aspectRatio: 4 / 3, borderRadius: 10, overflow: 'hidden' }}>
+      <CourtDiagram paint={accent.primary} />
+
+      {COMPACT_SLOT_LAYOUT.map(({ pos, top, left }) => {
+        const slot = slotByPos.get(pos);
+        const player = slot?.playerId ? players[slot.playerId] : null;
+        const isActive = activePos === pos;
+        return (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={player ? `${slot?.bucket ?? pos} ${player.name}, geral ${player.ovr}` : `${pos} vago`}
+            key={pos}
+            onPress={() => (editable ? setActivePos(isActive ? null : pos) : player && onPlayerPress?.(player))}
+            style={{
+              position: 'absolute',
+              top,
+              left,
+              width: COMPACT_NODE_W,
+              minHeight: COMPACT_NODE_H,
+              marginLeft: -COMPACT_NODE_W / 2,
+              marginTop: -COMPACT_NODE_H / 2,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <View style={{ width: COMPACT_SLOT, height: COMPACT_SLOT, position: 'relative' }}>
+              <View
+                className="rounded-full overflow-hidden bg-ink"
+                style={{
+                  width: COMPACT_SLOT,
+                  height: COMPACT_SLOT,
+                  borderWidth: isActive ? 3 : 2,
+                  borderColor: slot?.isSubstitute ? COLORS.warn : accent.primary,
+                }}
+              >
+                {player ? (
+                  <PlayerPhoto player={player} style={{ width: '100%', height: '100%' }} contentFit="cover" contentPosition="top" />
+                ) : (
+                  <View className="w-full h-full items-center justify-center">
+                    <Text style={{ fontFamily: FONT.cond800, fontSize: 14, color: COLORS.muted }}>?</Text>
+                  </View>
+                )}
+              </View>
+              <View
+                style={{
+                  position: 'absolute',
+                  right: -6,
+                  bottom: -2,
+                  minWidth: 22,
+                  height: 17,
+                  borderRadius: 9,
+                  paddingHorizontal: 4,
+                  backgroundColor: COLORS.bg,
+                  borderWidth: 1,
+                  borderColor: COLORS.lineStrong,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Text style={{ fontFamily: FONT.cond800, fontSize: 12, lineHeight: 13, color: COLORS.text, fontVariant: ['tabular-nums'] }}>
+                  {player ? player.ovr : '-'}
+                </Text>
+              </View>
+            </View>
+            <View
+              style={{
+                marginTop: 2,
+                paddingHorizontal: 5,
+                paddingVertical: 1,
+                borderRadius: 5,
+                backgroundColor: 'rgba(11,11,13,0.86)',
+                maxWidth: COMPACT_NODE_W,
+              }}
+            >
+              <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 12, lineHeight: 14, color: '#F3F1EC' }}>
+                {slot?.bucket ?? pos} {player ? surname(player.name) : 'Vago'}
+              </Text>
+            </View>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+
   if (compact) {
     return (
       <View
@@ -250,88 +336,7 @@ const StartersCourt: React.FC<StartersCourtProps> = ({ team, players, onSetStart
           )}
         </View>
 
-        <View className="w-full" style={{ aspectRatio: 4 / 3, borderRadius: 10, overflow: 'hidden' }}>
-          <CourtDiagram paint={accent.primary} />
-
-          {COMPACT_SLOT_LAYOUT.map(({ pos, top, left }) => {
-            const slot = slotByPos.get(pos);
-            const player = slot?.playerId ? players[slot.playerId] : null;
-            const isActive = activePos === pos;
-            return (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={player ? `${slot?.bucket ?? pos} ${player.name}, geral ${player.ovr}` : `${pos} vago`}
-                key={pos}
-                onPress={() => (editable ? setActivePos(isActive ? null : pos) : player && onPlayerPress?.(player))}
-                style={{
-                  position: 'absolute',
-                  top,
-                  left,
-                  width: COMPACT_NODE_W,
-                  minHeight: COMPACT_NODE_H,
-                  marginLeft: -COMPACT_NODE_W / 2,
-                  marginTop: -COMPACT_NODE_H / 2,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <View style={{ width: COMPACT_SLOT, height: COMPACT_SLOT, position: 'relative' }}>
-                  <View
-                    className="rounded-full overflow-hidden bg-ink"
-                    style={{
-                      width: COMPACT_SLOT,
-                      height: COMPACT_SLOT,
-                      borderWidth: isActive ? 3 : 2,
-                      borderColor: slot?.isSubstitute ? COLORS.warn : accent.primary,
-                    }}
-                  >
-                    {player ? (
-                      <PlayerPhoto player={player} style={{ width: '100%', height: '100%' }} contentFit="cover" contentPosition="top" />
-                    ) : (
-                      <View className="w-full h-full items-center justify-center">
-                        <Text style={{ fontFamily: FONT.cond800, fontSize: 14, color: COLORS.muted }}>?</Text>
-                      </View>
-                    )}
-                  </View>
-                  <View
-                    style={{
-                      position: 'absolute',
-                      right: -6,
-                      bottom: -2,
-                      minWidth: 22,
-                      height: 17,
-                      borderRadius: 9,
-                      paddingHorizontal: 4,
-                      backgroundColor: COLORS.bg,
-                      borderWidth: 1,
-                      borderColor: COLORS.lineStrong,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    <Text style={{ fontFamily: FONT.cond800, fontSize: 12, lineHeight: 13, color: COLORS.text, fontVariant: ['tabular-nums'] }}>
-                      {player ? player.ovr : '-'}
-                    </Text>
-                  </View>
-                </View>
-                <View
-                  style={{
-                    marginTop: 2,
-                    paddingHorizontal: 5,
-                    paddingVertical: 1,
-                    borderRadius: 5,
-                    backgroundColor: 'rgba(11,11,13,0.86)',
-                    maxWidth: COMPACT_NODE_W,
-                  }}
-                >
-                  <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 12, lineHeight: 14, color: '#F3F1EC' }}>
-                    {slot?.bucket ?? pos} {player ? surname(player.name) : 'Vago'}
-                  </Text>
-                </View>
-              </Pressable>
-            );
-          })}
-        </View>
+        {smallCourt}
 
         {substitutes.length > 0 ? (
           <View className="gap-1 bg-amber-500/5 border border-amber-500/20 rounded-xl p-2.5">
@@ -373,6 +378,7 @@ const StartersCourt: React.FC<StartersCourtProps> = ({ team, players, onSetStart
         )}
       </View>
 
+      {!desktop ? smallCourt : (
       <View className="w-full" style={{ aspectRatio: 4 / 3, borderRadius: 12, overflow: 'hidden' }}>
         <CourtDiagram paint={accent.primary} />
 
@@ -404,12 +410,12 @@ const StartersCourt: React.FC<StartersCourtProps> = ({ team, players, onSetStart
                 )}
               </View>
               <View className="bg-ink border border-line rounded-full px-1.5" style={{ marginTop: -8 }}>
-                <Text className="font-cond-black text-fg" style={{ fontSize: desktop ? 12 : 9 }}>{player ? player.ovr : '-'}</Text>
+                <Text className="font-cond-black text-fg" style={{ fontSize: 12 }}>{player ? player.ovr : '-'}</Text>
               </View>
               <View style={{ marginTop: 3, paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6, backgroundColor: 'rgba(11,11,13,0.82)', alignItems: 'center' }}>
-                <Text style={{ fontFamily: FONT.cond700, fontSize: desktop ? 10 : 9, letterSpacing: 1, color: '#C9C6C0' }}>{slot?.bucket ?? ''}</Text>
+                <Text style={{ fontFamily: FONT.cond700, fontSize: 11, letterSpacing: 1, color: '#C9C6C0' }}>{slot?.bucket ?? ''}</Text>
                 {player ? (
-                  <Text style={{ fontFamily: FONT.cond700, fontSize: desktop ? 13 : 11.5, lineHeight: desktop ? 14 : 13, color: '#F3F1EC', maxWidth: desktop ? 120 : 92 }} numberOfLines={1}>
+                  <Text style={{ fontFamily: FONT.cond700, fontSize: 13, lineHeight: 15, color: '#F3F1EC', maxWidth: 120 }} numberOfLines={1}>
                     {surname(player.name)}
                   </Text>
                 ) : null}
@@ -418,6 +424,7 @@ const StartersCourt: React.FC<StartersCourtProps> = ({ team, players, onSetStart
           );
         })}
       </View>
+      )}
 
       {substitutes.length > 0 ? (
         <View className="gap-1 bg-amber-500/5 border border-amber-500/20 rounded-2xl p-3">

@@ -6,8 +6,8 @@
 //   - Em pé (384x832) e PC (1366x768): a mesma informação, com todos os atalhos.
 //   - Peso: no máximo um canvas 3D montado; desmonta fora da aba Hoje, ao simular
 //     e antes de abrir a partida ou a tela cheia de história.
-import React, { useMemo, useState } from 'react';
-import { View, Text, Pressable, ScrollView, useWindowDimensions } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { BackHandler, View, Text, Pressable, ScrollView, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { COLORS, FONT, LAYOUT, RADIUS, withAlpha, ovrColor, visibleTeamColor } from '../../src/theme/tokens';
@@ -159,6 +159,16 @@ const CareerHub: React.FC<{
   actions: HubActions;
 }> = ({ career, busy, suspend3D = false, actions }) => {
   const [tab, setTab] = useState<Tab>('hoje');
+  // Android's back button: to Hoje, then out. While something runs, CareerApp keeps it.
+  const { exit } = actions;
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (suspend3D) return false;
+      if (tab !== 'hoje') setTab('hoje'); else exit();
+      return true;
+    });
+    return () => sub.remove();
+  }, [tab, suspend3D, exit]);
   const insets = useSafeAreaInsets();
   const desktop = useDesktop();
   const landscape = useLandscape();
