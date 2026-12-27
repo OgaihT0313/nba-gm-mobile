@@ -2331,7 +2331,9 @@ const CareerLeagueTab: React.FC<{ career: CareerState }> = ({ career }) => {
     return (
       <View style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: COLORS.bg }}>
         {topBar}
+        {/* Remounted per tab: a reused list kept the scroll of the tab before. */}
         <View
+          key={subTab}
           style={{
             flex: 1,
             minHeight: 0,
@@ -2375,7 +2377,9 @@ const CareerLeagueTab: React.FC<{ career: CareerState }> = ({ career }) => {
     return (
       <View style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: COLORS.bg }}>
         {topBar}
+        {/* Remounted per tab: a reused list kept the scroll of the tab before. */}
         <View
+          key={subTab}
           style={{
             flex: 1,
             minHeight: 0,
@@ -2419,6 +2423,7 @@ const CareerLeagueTab: React.FC<{ career: CareerState }> = ({ career }) => {
     <View style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: COLORS.bg }}>
       {topBar}
       <ScrollView
+        key={subTab}
         style={{ flex: 1 }}
         contentContainerStyle={{
           paddingHorizontal: 12,
