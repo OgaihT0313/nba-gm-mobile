@@ -12,9 +12,10 @@ import {
   relationsOf, relationLabel, tradeRequestBlock, tradeAcceptChance, extensionOffer, EXTENSION_GAME,
   contractEnding, agentPick, type ContractOffer,
 } from '../../services/career/careerLife';
+import { fameOf, formatUsdShort, moneyOf } from '../../services/career/careerStories';
 import { Page, Label, Title, Body, Box, Option, Bar, Cta, Ghost } from './careerUi';
 
-const money = (v: number) => `$${(v / 1_000_000).toFixed(1)}M`;
+const money = (v: number) => `$${(v / 1_000_000).toFixed(1).replace('.', ',')}M`;
 const relColor = (v: number) => (v >= 58 ? COLORS.good : v >= 42 ? COLORS.text : v >= 25 ? COLORS.warn : COLORS.bad);
 
 export interface LifeActions {
@@ -107,17 +108,38 @@ export const LifeTab: React.FC<{ career: CareerState; actions: LifeActions }> = 
   const r = relationsOf(career);
   const block = tradeRequestBlock(career);
   const ext = extensionOffer(career);
+  const fame = fameOf(career);
+  const offCourtMoney = moneyOf(career);
   return (
     <Page>
       <Label>{t ? getTeamNickname(t) : 'Sem time'} · fora da quadra</Label>
       <Title>Vida</Title>
       <Box>
         <Label>Relações</Label>
-        <Bar label="Técnico" value={career.trust} max={100} color={relColor(career.trust)} right={<Text style={{ width: 84, textAlign: 'right', fontFamily: FONT.cond700, fontSize: 13, color: relColor(career.trust) }}>{relationLabel(career.trust)}</Text>} />
-        <Bar label="Vestiário" value={r.locker} max={100} color={relColor(r.locker)} right={<Text style={{ width: 84, textAlign: 'right', fontFamily: FONT.cond700, fontSize: 13, color: relColor(r.locker) }}>{relationLabel(r.locker)}</Text>} />
-        <Bar label="Diretoria" value={r.front} max={100} color={relColor(r.front)} right={<Text style={{ width: 84, textAlign: 'right', fontFamily: FONT.cond700, fontSize: 13, color: relColor(r.front) }}>{relationLabel(r.front)}</Text>} />
-        <Body size={12.5}>O técnico decide os seus minutos. O vestiário cresce com vitórias e com quem divide a bola. A diretoria olha o que você entrega pelo que custa: pesa na renovação e num pedido de troca.</Body>
+        <Bar label="Técnico" value={career.trust} min={0} max={100} color={relColor(career.trust)} right={<Text style={{ width: 84, textAlign: 'right', fontFamily: FONT.cond700, fontSize: 13, color: relColor(career.trust) }}>{relationLabel(career.trust)}</Text>} />
+        <Bar label="Vestiário" value={r.locker} min={0} max={100} color={relColor(r.locker)} right={<Text style={{ width: 84, textAlign: 'right', fontFamily: FONT.cond700, fontSize: 13, color: relColor(r.locker) }}>{relationLabel(r.locker)}</Text>} />
+        <Bar label="Diretoria" value={r.front} min={0} max={100} color={relColor(r.front)} right={<Text style={{ width: 84, textAlign: 'right', fontFamily: FONT.cond700, fontSize: 13, color: relColor(r.front) }}>{relationLabel(r.front)}</Text>} />
+        <Body size={13}>O técnico decide os seus minutos. O vestiário cresce com vitórias e com quem divide a bola. A diretoria olha o que você entrega pelo que custa: pesa na renovação e num pedido de troca.</Body>
       </Box>
+      <Box>
+        <Label>Fama e ganhos fora do contrato</Label>
+        <Bar label="Fama" value={fame} min={0} max={100} color={fame >= 55 ? COLORS.gold : COLORS.text} right={<Text style={{ width: 84, textAlign: 'right', fontFamily: FONT.cond700, fontSize: 13, color: COLORS.textSoft }}>{Math.round(fame)}/100</Text>} />
+        <View className="flex-row items-center justify-between" style={{ marginTop: 4 }}>
+          <Label>Dinheiro fora do contrato</Label>
+          <Text style={{ fontFamily: FONT.cond800, fontSize: 20, color: COLORS.good }}>{formatUsdShort(offCourtMoney)}</Text>
+        </View>
+        <Body size={13}>Fama aumenta o valor dos patrocínios e libera histórias. O dinheiro ganho fora do contrato banca preparador particular, chef, jantares e ações no bairro.</Body>
+      </Box>
+      {career.promises?.length ? (
+        <Box highlight={COLORS.gold}>
+          <Label color={COLORS.gold}>Promessas em andamento</Label>
+          {career.promises.map((pr) => (
+            <Body key={pr.id} color={COLORS.text}>
+              {pr.label}{pr.gamesNeeded > 1 ? ` (${pr.gamesDone}/${pr.gamesNeeded})` : ''}
+            </Body>
+          ))}
+        </Box>
+      ) : null}
       <Box>
         <Label>Contrato</Label>
         <Text style={{ fontFamily: FONT.cond800, fontSize: 22, color: COLORS.text }}>{money(p.salary)}/ano · {p.contractYears} {p.contractYears === 1 ? 'ano restante' : 'anos restantes'}</Text>

@@ -9,6 +9,8 @@ import type { CareerLook } from './careerLook';
 import type { CareerOriginId } from './careerOrigin';
 import type { CareerPress, ContractOffer, Relations } from './careerLife';
 import type { RetirementSummary } from './careerLegacy';
+import type { ActiveStory, StoryMemory, StoryPromise } from './careerStories';
+import type { SeasonGoal } from './careerGoals';
 
 /** The league's user team in a career save: nobody. */
 export const NO_TEAM = '__career__';
@@ -135,4 +137,21 @@ export interface CareerState {
   /* --- fase 4 --- */
   /** Set when you hang it up (careerLegacy.retire). */
   retirement?: RetirementSummary;
+  /* --- etapa 3: histórias, fama, dinheiro, promessas e objetivos (todos opcionais) --- */
+  /** Public fame (0-100): boosts sponsorships and unlocks stories. Starts at 15 (30 for legacy). */
+  fame?: number;
+  /** Off-court money earned in USD (sponsorships, appearances); spent in story choices. Starts at 0. */
+  money?: number;
+  /** The single pending story waiting for the player's decision. */
+  story?: ActiveStory;
+  /** Story pacing, completed arcs, one-shot cooldowns, flags and queued chapters. */
+  stories?: StoryMemory;
+  /** Active promises checked against real game box scores in simDay. */
+  promises?: StoryPromise[];
+  /** Three season goals (individual, standing/role, team) for the current season. */
+  goals?: SeasonGoal[];
+  /** League season index (gmLegacy.seasons) for which `goals` were created. */
+  goalsSeason?: number;
+  /** Last team id left via trade or free agency (for revenge-game stories). */
+  formerTeamId?: string;
 }

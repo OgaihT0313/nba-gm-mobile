@@ -22,7 +22,7 @@ import { createRig, type Rig, type RigPlayer } from './PlayerRig';
 import { defaultQuality3D, QUALITY_PROFILES, type QualityProfile } from './quality';
 import { buildFloorPbrMaps, buildShadowTexture, hexToRgb } from './textures';
 
-export type PreviewFocus = 'face' | 'body' | 'uniform' | 'shoes';
+export type PreviewFocus = 'face' | 'body' | 'uniform' | 'shoes' | 'card';
 
 export interface PlayerPreviewProps {
   name: string;
@@ -32,6 +32,10 @@ export interface PlayerPreviewProps {
   skinTone: string;
   look: CareerLook;
   focus: PreviewFocus;
+  /** Real team uniform colors (defaults to neutral PREVIEW_KIT). */
+  kit?: { primary: string; secondary: string };
+  /** Pauses the 3D frame pacer when false. Defaults to true. */
+  active?: boolean;
   /** Optional HUD overlay rendered over the preview (e.g. player label badge). */
   children?: React.ReactNode;
 }
@@ -298,7 +302,13 @@ function PreviewFrameDriver({ active }: { active: boolean }) {
   return null;
 }
 
-function PreviewEnvironment({ profile }: { profile: QualityProfile }) {
+function PreviewEnvironment({
+  profile,
+  kit,
+}: {
+  profile: QualityProfile;
+  kit: { primary: string; secondary: string };
+}) {
   const gl = useThree((s) => s.gl);
   const scene = useThree((s) => s.scene);
 
@@ -312,14 +322,14 @@ function PreviewEnvironment({ profile }: { profile: QualityProfile }) {
       scene.environment = null;
       return;
     }
-    const rt = buildArenaEnvMap(gl, PREVIEW_KIT.primary, PREVIEW_KIT.secondary, ERA_NOW.env);
+    const rt = buildArenaEnvMap(gl, kit.primary, kit.secondary, ERA_NOW.env);
     const env = rt?.texture ?? null;
     scene.environment = env;
     return () => {
       if (env && scene.environment === env) scene.environment = null;
       rt?.dispose();
     };
-  }, [gl, scene, profile.envMap]);
+  }, [gl, scene, profile.envMap, kit.primary, kit.secondary]);
 
   return null;
 }
@@ -335,6 +345,13 @@ const goalForFocus = (focus: PreviewFocus, bodyScale: number, aspect: number): C
     // Chest up: head occupies ~35% of frame height, clearly below the top buttons.
     const d = 5.0 * bodyScale * Math.min(1.22, narrowScale);
     return { pos: [0, 5.82 * bodyScale, d], target: [0, 5.72 * bodyScale, 0] };
+  }
+  if (focus === 'card') {
+    // Mid-thigh up for Hoje and Story cards: head close to the top, jersey number
+    // centered well above the bottom Fôlego bar across 188x318, 164x294, 388x384 and 352x238.
+    const cardNarrow = aspect < 0.64 ? 0.64 / Math.max(0.48, aspect) : 1;
+    const d = 8.0 * bodyScale * Math.min(1.18, cardNarrow);
+    return { pos: [0, 4.72 * bodyScale, d], target: [0, 4.62 * bodyScale, 0] };
   }
   if (focus === 'shoes') {
     // Knees down: large, centered, slight 3/4 angle to show sneaker profile & sole.
@@ -358,6 +375,7 @@ function PreviewScene({
   playerInfo,
   focus,
   heightCm,
+  kit,
   profile,
   interactionRef,
   onModelReady,
@@ -365,6 +383,7 @@ function PreviewScene({
   playerInfo: RigPlayer;
   focus: PreviewFocus;
   heightCm: number;
+  kit: { primary: string; secondary: string };
   profile: QualityProfile;
   interactionRef: React.MutableRefObject<InteractionRef>;
   onModelReady: () => void;
@@ -432,11 +451,11 @@ function PreviewScene({
 
   const rig = useMemo<Rig>(
     () =>
-      createRig(PREVIEW_KIT, shadowMat, profile.pbr, false, {
+      createRig(kit, shadowMat, profile.pbr, false, {
         waitForSkinned: true,
         onModelStatus: () => onModelReadyRef.current(),
       }),
-    [shadowMat, profile.pbr],
+    [kit, shadowMat, profile.pbr],
   );
   useEffect(() => () => rig.dispose(), [rig]);
 
@@ -500,7 +519,7 @@ function PreviewScene({
     // Camera transition (~400 ms smooth glide on tab changes).
     const aspect = size.width / Math.max(1, size.height);
     const goal = goalForFocus(focus, bodyScale, aspect);
-    const goalKey = `${focus}:${focus === 'face' || focus === 'shoes' ? bodyScale.toFixed(3) : '0'}:${Math.round(aspect * 20)}`;
+    const goalKey = `${focus}:${focus === 'face' || focus === 'shoes' || focus === 'card' ? bodyScale.toFixed(3) : '0'}:${Math.round(aspect * 20)}`;
     const ca = camAnim.current;
     if (!ca.inited) {
       ca.inited = true;
@@ -532,7 +551,7 @@ function PreviewScene({
 
   return (
     <>
-      <PreviewEnvironment profile={profile} />
+      <PreviewEnvironment profile={profile} kit={kit} />
       {/* Bright studio lighting: strong frontal key, soft fill, and dual rim lights to outline dark hair and shoulders. */}
       <hemisphereLight args={['#f2f7ff', '#705a46', profile.pbr ? 0.96 : 0.86]} />
       <ambientLight intensity={profile.pbr ? 0.42 : 0.46} color="#dce6f5" />
@@ -594,6 +613,8 @@ const PlayerPreview: React.FC<PlayerPreviewProps> = ({
   skinTone,
   look,
   focus,
+  kit,
+  active = true,
   children,
 }) => {
   const profile = QUALITY_PROFILES[defaultQuality3D()];
@@ -601,8 +622,18 @@ const PlayerPreview: React.FC<PlayerPreviewProps> = ({
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
   const [webglLost, setWebglLost] = useState(() => !detectWebGL());
   const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
+  const [docVisible, setDocVisible] = useState(() => (
+    Platform.OS !== 'web' || typeof document === 'undefined' ? true : !document.hidden
+  ));
   const [modelReady, setModelReady] = useState(false);
   const [showLoading, setShowLoading] = useState(false);
+
+  const kitPrimary = kit?.primary ?? PREVIEW_KIT.primary;
+  const kitSecondary = kit?.secondary ?? PREVIEW_KIT.secondary;
+  const resolvedKit = useMemo(
+    () => ({ primary: kitPrimary, secondary: kitSecondary }),
+    [kitPrimary, kitSecondary],
+  );
 
   // Only show "Carregando" if the 3D body takes longer than ~1 s to become ready.
   useEffect(() => {
@@ -618,6 +649,13 @@ const PlayerPreview: React.FC<PlayerPreviewProps> = ({
     const onChange = (state: AppStateStatus) => setAppActive(state === 'active');
     const sub = AppState.addEventListener('change', onChange);
     return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const onVis = () => setDocVisible(!document.hidden);
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
   }, []);
 
   const interactionRef = useRef<InteractionRef>({ yaw: 0, dragging: false, lastInteractAt: 0 });
@@ -740,12 +778,13 @@ const PlayerPreview: React.FC<PlayerPreviewProps> = ({
                 canvas?.addEventListener?.('webglcontextlost', () => setWebglLost(true), { once: true });
               }}
             >
-              <PreviewFrameDriver active={appActive} />
+              <PreviewFrameDriver active={active && appActive && docVisible} />
               <color attach="background" args={['#1c2428']} />
               <PreviewScene
                 playerInfo={playerInfo}
                 focus={focus}
                 heightCm={heightCm}
+                kit={resolvedKit}
                 profile={profile}
                 interactionRef={interactionRef}
                 onModelReady={() => setModelReady(true)}

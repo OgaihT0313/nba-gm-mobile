@@ -17,6 +17,7 @@ import './harness';
 import type { PlayerAttributes } from '../types';
 import { newCareer, simDay, simPlayoffs, runSummer, myTeam, seasonLineFor, seasonLabel } from '../services/career/careerLeague';
 import { answerPress, acceptExtension, declineExtension, extensionOffer, EXTENSION_GAME, contractEnding, freeAgencyOffers, agentPick, signOffer, relationsOf } from '../services/career/careerLife';
+import { chooseStoryOption } from '../services/career/careerStories';
 import { retire, hallOfFameProgress, legendRanks } from '../services/career/careerLegacy';
 import { roleOf, spendPoint, canSpend, gameScore } from '../services/career/careerTrust';
 import { CAREER_STYLES, finishCombine, runCombineTest, interviewScore, defaultWeight, HEIGHT_RANGE } from '../services/career/careerCreate';
@@ -85,7 +86,7 @@ for (let c = 0; c < CAREERS; c++) {
   const combine = finishCombine(
     runCombineTest(p0.attributes!.shooting, 'safe'), runCombineTest(p0.attributes!.athleticism, 'bold'), interviewScore('humble'));
   const prospect = { ...p0, ovr: p0.ovr + combine.ovrDelta, off: p0.off + combine.ovrDelta, def: p0.def + combine.ovrDelta };
-  s = runSummer({ ...s, combine }, { player: prospect, combine });
+  s = { ...runSummer({ ...s, combine }, { player: prospect, combine }), phase: 'season' };
   check('drafted player is on a roster', !!myTeam(s));
 
   let peak = 0;
@@ -96,6 +97,7 @@ for (let c = 0; c < CAREERS; c++) {
       s = simDay(s);
       if (s.league.gamesPlayed % 10 === 0) roles.push(roleOf(s).rank);
       s = spendAll(s);
+      if (s.story) s = chooseStoryOption(s, s.story.choices[0].id).state;
       if (s.press) { presses++; s = answerPress(s, s.press.answers[0].id); }
       if (s.league.gamesPlayed >= EXTENSION_GAME && s.extensionAnswered !== s.league.gmLegacy.seasons && extensionOffer(s)) {
         // Half the robots sign, half test the market (free agency gets exercised).

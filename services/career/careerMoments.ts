@@ -67,6 +67,8 @@ export interface Moment {
   situationIdx?: number;
   /** Explicit shot clock override shown above the backboard when the read specifies one (e.g. 5 s). */
   shotClock?: number;
+  /** Minha Carreira only: player stamina (0-100) entering the game. Undefined in neutral checks. */
+  stamina?: number;
 }
 
 export interface MomentResult {
@@ -176,11 +178,27 @@ const defenderFor = (me: Player, opp: Team, players: { [id: string]: Player }): 
 const firstName = (name: string) => name.split(' ')[0];
 
 /**
+ * Efeito linear do fôlego (0-100) na chance dos lances em Minha Carreira,
+ * centrado no titular normal (34-37 min -> fôlego estabiliza em ~50-60):
+ *   - abaixo de 42: reduz linearmente até -0,05 em 0;
+ *   - entre 42 e 72: neutro (0);
+ *   - acima de 72: aumenta linearmente até +0,05 em 100.
+ * Ausente (undefined): neutro (preserva check_moments).
+ */
+export const staminaMomentDelta = (stamina?: number): number => {
+  if (stamina === undefined || !Number.isFinite(stamina)) return 0;
+  const s = clamp(stamina, 0, 100);
+  if (s > 72) return 0.05 * ((s - 72) / 28);
+  if (s < 42) return -0.05 * ((42 - s) / 42);
+  return 0;
+};
+
+/**
  * Tonight's moments. Spread over the four quarters at times when you are
  * likely to be on the floor (the screen skips one that comes while you sit).
  */
 export const buildMoments = (
-  me: Player, opp: Team, players: { [id: string]: Player }, roleRank: number, rng: Rng = Math.random,
+  me: Player, opp: Team, players: { [id: string]: Player }, roleRank: number, rng: Rng = Math.random, stamina?: number,
 ): Moment[] => {
   const n = momentsForRole(roleRank);
   const def = defenderFor(me, opp, players);
@@ -217,6 +235,7 @@ export const buildMoments = (
       options: s.options,
       situationIdx,
       ...(s.shotClock !== undefined ? { shotClock: s.shotClock } : {}),
+      ...(stamina !== undefined ? { stamina } : {}),
     });
   }
   return out.sort((x, y) => x.quarter - y.quarter || x.at - y.at);
@@ -240,19 +259,20 @@ export const attributeChanceOf = (
 
 /** The chance this option works for you, against this defender, on this read. */
 export const chanceOf = (
-  m: Moment, o: MomentOption, me: Player, def: Player | undefined, execution?: ExecutionGrade,
+  m: Moment, o: MomentOption, me: Player, def: Player | undefined, execution?: ExecutionGrade, stamina?: number,
 ): number => {
   const mine = getPlayerAttributes(me)[o.mine];
   const theirs = def ? getPlayerAttributes(def)[o.theirs] : 75;
   const read = o.id === m.best ? READ_BONUS : o.id === m.worst ? -READ_BONUS * 0.6 : 0;
-  const baseChance = clamp(o.base + (mine - theirs) * PER_POINT + read, 0.08, 0.88);
+  const stDelta = staminaMomentDelta(stamina ?? m.stamina);
+  const baseChance = clamp(o.base + (mine - theirs) * PER_POINT + read + stDelta, 0.08, 0.88);
   if (!execution) return baseChance;
   return clamp(baseChance + EXECUTION_DELTA[execution], 0.05, 0.95);
 };
 
 /** What an option is worth to your team on average (defense: points saved). */
 const valueOf = (m: Moment, o: MomentOption, me: Player, def: Player | undefined) => {
-  const p = chanceOf(m, o, me, def);
+  const p = chanceOf(m, o, me, def, undefined, 75);
   return p * o.pts - (1 - p) * (o.missCost ?? 0);
 };
 
@@ -261,7 +281,7 @@ export const averageValue = (m: Moment, me: Player, def: Player | undefined) =>
   m.options.reduce((s, o) => s + valueOf(m, o, me, def), 0) / m.options.length;
 
 const averageMine = (m: Moment, me: Player, def: Player | undefined) =>
-  m.options.reduce((s, o) => s + (o.mePts ? chanceOf(m, o, me, def) * o.pts : 0), 0) / m.options.length;
+  m.options.reduce((s, o) => s + (o.mePts ? chanceOf(m, o, me, def, undefined, 75) * o.pts : 0), 0) / m.options.length;
 
 export const resolveMoment = (
   m: Moment,
@@ -270,10 +290,11 @@ export const resolveMoment = (
   players: { [id: string]: Player },
   rng: Rng = Math.random,
   execution?: ExecutionGrade,
+  stamina?: number,
 ): MomentResult => {
   const o = m.options.find((x) => x.id === optionId) ?? m.options[0];
   const def = players[m.defenderId];
-  const success = rng() < chanceOf(m, o, me, def, execution);
+  const success = rng() < chanceOf(m, o, me, def, execution, stamina);
   const avg = averageValue(m, me, def);
   const isDef = m.kind === 'defense';
   const value = success ? o.pts : -(o.missCost ?? 0);

@@ -124,6 +124,10 @@ export const initialRelationsForOrigin = (id: CareerOriginId | undefined): { loc
   };
 };
 
+/** Initial fame (0-100) for an origin: 30 for legacy, 15 for everyone else. */
+export const initialFameForOrigin = (id: CareerOriginId | undefined): number =>
+  id === 'legacy' ? 30 : 15;
+
 /** Multiplier applied to negative deltas on press conference answers. */
 export const pressLossMultiplier = (id: CareerOriginId | undefined): number =>
   originById(id).pressLossMult;

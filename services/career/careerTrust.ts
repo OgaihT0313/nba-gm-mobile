@@ -15,7 +15,54 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 
 /** Trust 0 -> -8 OVR in the coach's eyes, 100 -> +8. */
 export const FAVOR_SPAN = 8;
-export const favorFor = (trust: number) => ((clamp(trust, 0, 100) - 50) / 50) * FAVOR_SPAN;
+
+/**
+ * Efeito pequeno e linear do fôlego (0-100) nos minutos/avaliação do técnico na
+ * carreira, centrado no titular normal (42..72 neutro):
+ * até +1,2 OVR de favor em 100 e -1,2 em 0.
+ */
+export const staminaFavorDelta = (stamina?: number): number => {
+  if (stamina === undefined || !Number.isFinite(stamina)) return 0;
+  const s = clamp(stamina, 0, 100);
+  if (s > 72) return 1.2 * ((s - 72) / 28);
+  if (s < 42) return -1.2 * ((42 - s) / 42);
+  return 0;
+};
+
+/** Rótulo de fôlego (Inteiro / Normal / Cansado) e efeito real para acessibilidade. */
+export const staminaInfo = (stamina: number): {
+  word: 'Inteiro' | 'Normal' | 'Cansado';
+  momentDelta: number;
+  effectText: string;
+} => {
+  const s = clamp(Math.round(stamina), 0, 100);
+  if (s > 72) {
+    const d = 0.05 * ((s - 72) / 28);
+    const pct = (d * 100).toFixed(1).replace('.', ',').replace(/,0$/, '');
+    return {
+      word: 'Inteiro',
+      momentDelta: d,
+      effectText: `Fôlego ${s}%, Inteiro: +${pct}% de chance nos lances e leve ganho nos minutos.`,
+    };
+  }
+  if (s < 42) {
+    const d = -0.05 * ((42 - s) / 42);
+    const pct = (Math.abs(d) * 100).toFixed(1).replace('.', ',').replace(/,0$/, '');
+    return {
+      word: 'Cansado',
+      momentDelta: d,
+      effectText: `Fôlego ${s}%, Cansado: −${pct}% de chance nos lances e menos minutos na rotação.`,
+    };
+  }
+  return {
+    word: 'Normal',
+    momentDelta: 0,
+    effectText: `Fôlego ${s}%, Normal: sem bônus nem perda nos lances ou nos minutos.`,
+  };
+};
+
+export const favorFor = (trust: number, stamina?: number) =>
+  ((clamp(trust, 0, 100) - 50) / 50) * FAVOR_SPAN + staminaFavorDelta(stamina);
 
 /** Where a rookie starts with his coach: a top pick is somebody's plan. */
 export const initialTrust = (pick: number | null) => (pick === null ? 38 : pick <= 5 ? 62 : pick <= 14 ? 54 : 46);
@@ -71,12 +118,14 @@ export const expectedGameScore = (ovr: number, min: number) =>
 export const afterGame = (s: CareerState, line: CareerGame['line'], won: boolean): number => {
   const p = s.league.players[s.meId];
   let t = s.trust;
+  const stamina = clamp(100 - (p?.load ?? 0), 0, 100);
+  const fatigueShift = stamina > 72 ? 0.25 * ((stamina - 72) / 28) : stamina < 42 ? -0.25 * ((42 - stamina) / 42) : 0;
   if (line && p && line.min > 0) {
     const over = gameScore(line) - expectedGameScore(p.ovr, line.min);
-    t += clamp(over / 4, -1.6, 1.6) + (won ? 0.3 : -0.15);
+    t += clamp(over / 4, -1.6, 1.6) + (won ? 0.3 : -0.15) + fatigueShift;
   } else {
     // Out of the rotation: the coach sees you in practice, slowly.
-    t += s.training === 'film' ? 0.25 : 0.08;
+    t += (s.training === 'film' ? 0.25 : 0.08) + fatigueShift * 0.5;
   }
   // Memory fades toward neutral.
   t += (50 - t) * 0.015;

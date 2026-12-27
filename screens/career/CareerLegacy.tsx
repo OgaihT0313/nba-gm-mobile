@@ -29,7 +29,7 @@ export const LegacyBoxes: React.FC<{ career: CareerState; onRetire: () => void }
         <View style={{ height: 6, borderRadius: 3, backgroundColor: COLORS.sunken, overflow: 'hidden' }}>
           <View style={{ width: `${hof.frac * 100}%`, height: '100%', backgroundColor: hof.frac >= 1 ? COLORS.gold : COLORS.text }} />
         </View>
-        <Body size={12.5}>{hof.score.toFixed(1)} de {hof.needed} pontos. Conta MVP, MVP das Finais, Defensor do Ano, All-NBA, All-Star, títulos e pontos na carreira, como o Hall da liga. Atualiza no fim de cada temporada.</Body>
+        <Body size={13}>{hof.score.toFixed(1).replace('.', ',')} de {hof.needed} pontos. Conta MVP, MVP das Finais, Defensor do Ano, All-NBA, All-Star, títulos e pontos na carreira, como o Hall da liga. Atualiza no fim de cada temporada.</Body>
       </Box>
       <Box>
         <Label>Entre as carreiras da liga</Label>
@@ -39,10 +39,10 @@ export const LegacyBoxes: React.FC<{ career: CareerState; onRetire: () => void }
               <Text style={{ fontFamily: FONT.cond800, fontSize: 16, color: COLORS.text }}>{r.label}: {fmt(r.total)}</Text>
               <Text style={{ fontFamily: FONT.cond800, fontSize: 16, color: r.rank <= 10 ? COLORS.gold : COLORS.textSoft }}>{r.rank}º</Text>
             </View>
-            {r.next ? <Body size={12.5}>Próximo: {r.next.name}, {fmt(r.next.total)} ({fmt(r.next.total - r.total)} a mais)</Body> : <Body size={12.5} color={COLORS.gold}>Ninguém na liga tem mais.</Body>}
+            {r.next ? <Body size={13}>Próximo: {r.next.name}, {fmt(r.next.total)} ({fmt(r.next.total - r.total)} a mais)</Body> : <Body size={13} color={COLORS.gold}>Ninguém na liga tem mais.</Body>}
           </View>
         ))}
-        <Body size={12}>Carreiras reais dos jogadores em atividade e as que se formaram neste save.</Body>
+        <Body size={13}>Carreiras reais dos jogadores em atividade e as que se formaram neste save.</Body>
       </Box>
       {warn ? (
         <Box highlight={COLORS.warn}>
@@ -88,7 +88,7 @@ export const RetiredScreen: React.FC<{ career: CareerState; onNew: () => void; o
         <Text style={{ fontFamily: FONT.cond800, fontSize: 24, color: r?.inducted ? COLORS.gold : COLORS.text, textTransform: 'uppercase' }}>
           {r?.inducted ? 'Eleito' : 'Fora'}
         </Text>
-        <Body>{(r?.hofScore ?? 0).toFixed(1)} pontos de currículo (o corte é 25).</Body>
+        <Body>{(r?.hofScore ?? 0).toFixed(1).replace('.', ',')} pontos de currículo (o corte é 25).</Body>
       </Box>
       <Box>
         <Label>Números</Label>
@@ -96,7 +96,7 @@ export const RetiredScreen: React.FC<{ career: CareerState; onNew: () => void; o
           {[['Jogos', c?.gp ?? 0], ['Pontos', c?.pts ?? 0], ['Rebotes', c?.reb ?? 0], ['Assist.', c?.ast ?? 0]].map(([l, v], i) => (
             <View key={l as string} style={{ flex: 1, borderLeftWidth: i ? 1 : 0, borderLeftColor: COLORS.line, paddingHorizontal: 6 }}>
               <Text style={{ fontFamily: FONT.cond800, fontSize: 20, color: COLORS.text }}>{fmt(v as number)}</Text>
-              <Text style={{ fontFamily: FONT.cond700, fontSize: 11, letterSpacing: 1.1, color: COLORS.muted, textTransform: 'uppercase' }}>{l}</Text>
+              <Text style={{ fontFamily: FONT.cond700, fontSize: 13, letterSpacing: 0.9, color: COLORS.muted, textTransform: 'uppercase' }}>{l}</Text>
             </View>
           ))}
         </View>

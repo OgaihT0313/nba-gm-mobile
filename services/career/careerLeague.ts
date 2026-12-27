@@ -16,10 +16,18 @@ import { MAX_ROSTER_SIZE } from '../tradeService';
 import { eraById } from '../../data/eras';
 import { NO_TEAM, type CareerGame, type CareerSeasonLine, type CareerState, type CareerCreation, type CombineResult } from './careerTypes';
 import { buildCareerPlayer, rollPotential, startingOvrFor } from './careerCreate';
-import { initialRelationsForOrigin, originById } from './careerOrigin';
+import { initialFameForOrigin, initialRelationsForOrigin, originById } from './careerOrigin';
 import { afterGame, favorFor, roleOf, roleFromMinutes, initialTrust, applyWeeklyTraining, TRAINING_DAYS, capAtCeiling } from './careerTrust';
 import { trustFromMoments, momentTotals, type MomentResult } from './careerMoments';
 import { relationsAfterGame, tickPress } from './careerLife';
+import {
+  checkPromisesAfterGame,
+  onTeamChanged,
+  resetStoriesForNewSeason,
+  resolveStoryFallback,
+  tickStory,
+} from './careerStories';
+import { buildSeasonGoals, ensureSeasonGoals, settleSeasonGoals } from './careerGoals';
 
 /* ------------------------------------------------------------------ */
 /* Starting a career                                                    */
@@ -59,6 +67,8 @@ export const newCareer = (creation: CareerCreation, eraId?: string): CareerState
     ceiling,
     trust: Math.max(0, Math.min(100, 50 + origin.trustDelta)),
     relations: initialRelationsForOrigin(creation.origin),
+    fame: initialFameForOrigin(creation.origin),
+    money: 0,
     training: 'shooting',
     devPoints: 0,
     spent: {},
@@ -97,14 +107,18 @@ export const nextGame = (s: CareerState) => {
 /* One day                                                              */
 /* ------------------------------------------------------------------ */
 
-const withFavor = (league: SeasonState, meId: string, trust: number): SeasonState => ({
-  ...league,
-  teams: league.teams.map((t) => {
-    const mine = t.roster.includes(meId);
-    if (!mine && !t.favor) return t;
-    return { ...t, favor: mine ? { [meId]: favorFor(trust) } : undefined };
-  }),
-});
+const withFavor = (league: SeasonState, meId: string, trust: number): SeasonState => {
+  const p = league.players[meId];
+  const stamina = p ? Math.max(0, Math.min(100, 100 - (p.load ?? 0))) : undefined;
+  return {
+    ...league,
+    teams: league.teams.map((t) => {
+      const mine = t.roster.includes(meId);
+      if (!mine && !t.favor) return t;
+      return { ...t, favor: mine ? { [meId]: favorFor(trust, stamina) } : undefined };
+    }),
+  };
+};
 
 /**
  * One day of the regular season. The coach's trust goes into tonight's
@@ -123,23 +137,27 @@ export const PLAYED_BONUS = 0.3;
 
 export const simDay = (s: CareerState, played?: PlayedGame): CareerState => {
   if (s.league.status !== 'active') return s;
-  const before = s.league;
-  const teamBefore = myTeam(s);
-  const statsBefore = before.players[s.meId]?.seasonStats;
+  // Se uma história ficou pendente quando o tempo avança ("Até o fim" ou simulação headless),
+  // resolve pelo caminho seguro (fallback) e registra no feed.
+  const base = s.story ? resolveStoryFallback(s) : s;
+  const started = base.phase === 'season' ? ensureSeasonGoals(base) : base;
+  const before = started.league;
+  const teamBefore = myTeam(started);
+  const statsBefore = before.players[started.meId]?.seasonStats;
   const dayIdx = before.gamesPlayed + 1;
-  let league = simulateOneDay(withFavor(before, s.meId, s.trust), played?.pinned).season;
+  let league = simulateOneDay(withFavor(before, started.meId, started.trust), played?.pinned).season;
   // Your moments on top of the box score the engine split: it already counts a
   // player of your rating deciding like an average one, so only the
   // difference is added (careerMoments.ts).
-  if (played && league.players[s.meId]?.seasonStats) {
+  if (played && league.players[started.meId]?.seasonStats) {
     const add = momentTotals(played.results);
-    const st = league.players[s.meId].seasonStats!;
+    const st = league.players[started.meId].seasonStats!;
     const bump = (avg: number, delta: number) => Math.max(0, avg * st.gp + delta) / st.gp;
     league = {
       ...league,
       players: {
         ...league.players,
-        [s.meId]: { ...league.players[s.meId], seasonStats: { ...st, ppg: bump(st.ppg, add.pts), apg: bump(st.apg, add.ast), spg: bump(st.spg, add.stl) } },
+        [started.meId]: { ...league.players[started.meId], seasonStats: { ...st, ppg: bump(st.ppg, add.pts), apg: bump(st.apg, add.ast), spg: bump(st.spg, add.stl) } },
       },
     };
   }
@@ -148,11 +166,13 @@ export const simDay = (s: CareerState, played?: PlayedGame): CareerState => {
   // GM's clock, so make sure.)
   if (league.decisions?.length) league = { ...league, decisions: [] };
 
-  let next: CareerState = { ...s, league };
+  let next: CareerState = { ...started, league };
   const team = myTeam(next);
-  const feed = [...s.feed];
+  let feed = [...started.feed];
   if (teamBefore && team && teamBefore.id !== team.id) {
-    feed.unshift({ day: dayIdx, text: `Você foi trocado: agora joga pelo ${team.name}.` });
+    next = onTeamChanged(next, teamBefore.id, team.id);
+    feed = [{ day: dayIdx, text: `Você foi trocado: agora joga pelo ${team.name}.` }, ...next.feed];
+    next = { ...next, feed };
   }
 
   const game = teamBefore
@@ -160,27 +180,31 @@ export const simDay = (s: CareerState, played?: PlayedGame): CareerState => {
     : undefined;
   if (game && game.played) {
     const home = game.homeTeamId === teamBefore!.id;
-    const statsAfter = league.players[s.meId]?.seasonStats;
+    const statsAfter = league.players[started.meId]?.seasonStats;
     const line = gameLine(statsBefore, statsAfter);
     const teamScore = (home ? game.homeScore : game.awayScore) ?? 0;
     const oppScore = (home ? game.awayScore : game.homeScore) ?? 0;
     const momentsTrust = played ? trustFromMoments(played.results) + PLAYED_BONUS : 0;
-    const trust = Math.max(0, Math.min(100, afterGame(s, line, teamScore > oppScore) + momentsTrust));
+    const trust = Math.max(0, Math.min(100, afterGame(started, line, teamScore > oppScore) + momentsTrust));
     const g: CareerGame = {
       day: dayIdx, opponentId: home ? game.awayTeamId : game.homeTeamId, home, teamScore, oppScore, line, trust,
       played: played ? { moments: played.results.length, good: played.results.filter((r) => r.good).length, made: played.results.filter((r) => r.success).length } : undefined,
     };
+    const injuredToday = !!teamBefore!.playerAbsences?.[started.meId] || !!team?.playerAbsences?.[started.meId];
     next = {
-      ...next, trust, games: [...s.games, g],
-      relations: relationsAfterGame(s, teamScore > oppScore, line, played ? played.results.reduce((n, r) => n + r.ast, 0) : 0),
+      ...next, trust, games: [...started.games, g],
+      relations: relationsAfterGame(started, teamScore > oppScore, line, played ? played.results.reduce((n, r) => n + r.ast, 0) : 0),
     };
+    next = checkPromisesAfterGame(next, g, injuredToday);
     next = tickPress(next);
+    next = tickStory(next);
+    feed = [...next.feed];
     // A role change is news once it has held for ROLE_HOLD games: the
     // rotation's tail flickers night to night, and the feed shouldn't.
     const role = roleOf(next);
-    const announced = s.announcedRole ?? role.rank;
-    let pendingRole = s.pendingRole;
-    let announcedRole = s.announcedRole ?? role.rank;
+    const announced = started.announcedRole ?? role.rank;
+    let pendingRole = started.pendingRole;
+    let announcedRole = started.announcedRole ?? role.rank;
     if (role.rank === announced || role.label === 'Lesionado') pendingRole = undefined;
     else if (!pendingRole || pendingRole.rank !== role.rank) pendingRole = { rank: role.rank, since: dayIdx };
     else if (dayIdx - pendingRole.since >= ROLE_HOLD) {
@@ -194,7 +218,11 @@ export const simDay = (s: CareerState, played?: PlayedGame): CareerState => {
   next = { ...next, feed: feed.slice(0, 40) };
   // Your season's regular season is over (the one before your draft has no
   // playoffs of yours to speak of: it stays 'predraft').
-  if (league.status !== 'active' && s.phase === 'season') next = { ...next, phase: 'playoffs' };
+  if (league.status !== 'active' && started.phase === 'season') {
+    if (next.story) next = resolveStoryFallback(next);
+    next = settleSeasonGoals(next);
+    next = { ...next, phase: 'playoffs', promises: [] };
+  }
   return next;
 };
 
@@ -225,8 +253,9 @@ export const simToNextGame = (s: CareerState): CareerState => {
 
 /** One playoff round (the play-in counts as one). Crowns the champion at the end. */
 export const simPlayoffRound = (s: CareerState): CareerState => {
-  const lg = s.league;
-  if (!lg.playoff || lg.status === 'offseason') return s;
+  const base = s.story ? resolveStoryFallback(s) : s;
+  const lg = base.league;
+  if (!lg.playoff || lg.status === 'offseason') return base;
   const { updatedPlayoff, newChampion } = simulationEngine.advancePlayoffRound(lg.playoff, lg.players, lg.coaches, NO_TEAM);
   let league: SeasonState = { ...lg, playoff: updatedPlayoff };
   if (newChampion) {
@@ -242,7 +271,7 @@ export const simPlayoffRound = (s: CareerState): CareerState => {
       gmLegacy: { seasons: lg.gmLegacy.seasons + 1, titles: 0 },
     };
   }
-  return { ...s, league };
+  return { ...base, league };
 };
 
 /** Every remaining playoff round. */
@@ -298,10 +327,12 @@ export const seasonLineFor = (s: CareerState): CareerSeasonLine | null => {
  */
 export const runSummer = (s: CareerState, draftProspect?: { player: Player; combine?: CombineResult }): CareerState => {
   if (s.league.status !== 'offseason') return s;
-  const line = draftProspect ? null : seasonLineFor(s);
-  const mine = s.league.players[s.meId];
-  let league = s.league;
-  if (mine) league = { ...league, players: { ...league.players, [s.meId]: { ...mine, trainingFocus: trainingFocusOf(s) } } };
+  let base = s.story ? resolveStoryFallback(s) : s;
+  if (!draftProspect) base = settleSeasonGoals(base);
+  const line = draftProspect ? null : seasonLineFor(base);
+  const mine = base.league.players[base.meId];
+  let league = base.league;
+  if (mine) league = { ...league, players: { ...league.players, [base.meId]: { ...mine, trainingFocus: trainingFocusOf(base) } } };
   const extra = draftProspect ? (() => {
     const report = makeScoutReport(draftProspect.player);
     // A prospect the teams saw at the combine is a better-known one.
@@ -309,17 +340,17 @@ export const runSummer = (s: CareerState, draftProspect?: { player: Player; comb
     return { players: { [draftProspect.player.id]: draftProspect.player }, reports: { [draftProspect.player.id]: report } };
   })() : undefined;
   // keepIds: the summer never retires you -- that is your call (careerLegacy).
-  league = startOffseason(league, { extraProspects: extra, focusIds: [s.meId], keepIds: [s.meId] });
+  league = startOffseason(league, { extraProspects: extra, focusIds: [base.meId], keepIds: [base.meId] });
 
   // Draft night, settled: where you went, or that nobody called your name.
-  let draft = s.draft;
-  let draftNight = s.draftNight;
+  let draft = base.draft;
+  let draftNight = base.draftNight;
   if (draftProspect && league.draft) {
     draftNight = league.draft.picks.map((p) => ({
       pick: p.pick, teamId: p.teamId, playerId: p.playerId,
       name: league.players[p.playerId]?.name ?? '', pos: league.players[p.playerId]?.pos ?? '',
     }));
-    const pick = league.draft.picks.find((p) => p.playerId === s.meId);
+    const pick = league.draft.picks.find((p) => p.playerId === base.meId);
     draft = pick
       ? { teamId: pick.teamId, pick: pick.pick, label: `${pick.pick}ª escolha` }
       : { teamId: null, pick: null, label: 'Não escolhido no draft' };
@@ -327,8 +358,8 @@ export const runSummer = (s: CareerState, draftProspect?: { player: Player; comb
   // finishDraft sends anyone left on the board to free agency, undrafted.
   league = finishDraft(league);
   league = startSeason(league);
-  let next: CareerState = { ...s, league, draft, draftNight, phase: draftProspect ? 'draft' : 'season', games: [], lastTrainingDay: 0 };
-  if (line) next = { ...next, seasons: [...s.seasons, line] };
+  let next: CareerState = { ...base, league, draft, draftNight, phase: draftProspect ? 'draft' : 'season', games: [], lastTrainingDay: 0 };
+  if (line) next = { ...next, seasons: [...base.seasons, line] };
   next = ensureOnRoster(next);
   if (draftProspect) {
     const origin = originById(next.creation.origin);
@@ -341,9 +372,13 @@ export const runSummer = (s: CareerState, draftProspect?: { player: Player; comb
       // Origin trust shift survives the draft/summer onto opening night.
       trust: Math.max(0, Math.min(100, initialTrust(next.draft?.pick ?? null) + origin.trustDelta)),
       relations: initialRelationsForOrigin(next.creation.origin),
+      fame: initialFameForOrigin(next.creation.origin),
+      money: 0,
     };
   }
   next = capAtCeiling(next);
+  next = resetStoriesForNewSeason(next);
+  next = { ...next, goals: buildSeasonGoals(next), goalsSeason: next.league.gmLegacy.seasons };
   const t = myTeam(next);
   if (t) next = { ...next, feed: [{ day: 0, text: draftProspect ? `${next.draft?.label ?? ''}: você é do ${t.name}.` : `Nova temporada no ${t.name}.` }, ...next.feed].slice(0, 40) };
   return next;

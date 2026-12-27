@@ -18,6 +18,8 @@ import { spendPoint, roleOf, favorFor } from '../../services/career/careerTrust'
 import { buildMoments, resolveMoment, type Moment, type MomentResult } from '../../services/career/careerMoments';
 import WatchGameScreen from '../WatchGameScreen';
 import { answerPress, requestTrade, acceptExtension, declineExtension, freeAgencyOffers, signOffer } from '../../services/career/careerLife';
+import { chooseStoryOption, staminaOf, type StoryResolution } from '../../services/career/careerStories';
+import { ensureSeasonGoals } from '../../services/career/careerGoals';
 import { retire } from '../../services/career/careerLegacy';
 import { RetiredScreen } from './CareerLegacy';
 import { ERA_GROUPS, eraById } from '../../data/eras';
@@ -26,6 +28,7 @@ import CareerCreateScreen from './CareerCreateScreen';
 import CareerPreDraftScreen from './CareerPreDraftScreen';
 import CareerDraftScreen from './CareerDraftScreen';
 import CareerHub from './CareerHub';
+import CareerStoryScreen from './CareerStoryScreen';
 import { Page, Label, Body, Box, Option, Cta, Ghost } from './careerUi';
 import { showSeason } from '../../src/seasonOnScreen';
 import { loadPlayerBodyTemplate } from '../../components/court3d/SkinnedBody';
@@ -52,6 +55,15 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
   const [run, setRun] = useState<Run>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmNew, setConfirmNew] = useState(false);
+  // Tela cheia de história ou coletiva (mutuamente exclusiva com CareerHub: 1 canvas 3D por vez).
+  const [storyModal, setStoryModal] = useState<'story' | 'press' | null>(null);
+  // Desmonta o PlayerPreview ANTES de abrir a partida 3D.
+  const [launchingGame, setLaunchingGame] = useState(false);
+  const launchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (launchTimer.current) clearTimeout(launchTimer.current);
+  }, []);
 
   // Start loading the 3D player body & painter font as soon as Minha Carreira opens
   // so the creation preview appears immediately without waiting.
@@ -91,8 +103,13 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
         if (s.league.status === 'offseason') next = null;
       } else if (run.kind === 'days') {
         let left = run.left;
-        for (let i = 0; i < DAYS_PER_TICK && left > 0 && s.league.status === 'active'; i++) { s = simDay(s); left--; }
-        next = left > 0 && s.league.status === 'active' ? { kind: 'days', left } : null;
+        // "+7 dias" para imediatamente quando surgir uma história pendente.
+        for (let i = 0; i < DAYS_PER_TICK && left > 0 && s.league.status === 'active'; i++) {
+          s = simDay(s);
+          left--;
+          if (s.story) { left = 0; break; }
+        }
+        next = left > 0 && s.league.status === 'active' && !s.story ? { kind: 'days', left } : null;
       } else {
         for (let i = 0; i < DAYS_PER_TICK && s.league.status === 'active'; i++) s = simDay(s);
         next = s.league.status === 'active' ? run : null;
@@ -130,14 +147,18 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
     return runSummer(s, { player: prospect, combine: s.combine });
   });
 
-  // "Jogar": the days before your game go by, then the game opens in the 3D
-  // with your moments (fase 2).
+  // "Jogar": se houver história pendente, abre a história antes; senão, desmonta
+  // o PlayerPreview antes de abrir a partida 3D.
   const playGame = () => {
-    if (!career || busy) return;
+    if (!career || busy || launchingGame) return;
+    if (career.story) { setStoryModal('story'); return; }
     let s = career;
     const ng0 = nextGame(s);
     if (!ng0) return;
-    for (let guard = 0; guard < 10 && s.league.gamesPlayed + 1 < ng0.day && s.league.status === 'active'; guard++) s = simDay(s);
+    for (let guard = 0; guard < 10 && s.league.gamesPlayed + 1 < ng0.day && s.league.status === 'active'; guard++) {
+      s = simDay(s);
+      if (s.story) { setCareer(s); setStoryModal('story'); return; }
+    }
     const ng = nextGame(s);
     const mine = myTeam(s);
     const p = s.league.players[s.meId];
@@ -145,12 +166,18 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
     const opp = s.league.teams.find((t) => t.id === ng.opponentId)!;
     momentResults.current = [];
     setCareer(s);
-    setGame({
+    setLaunchingGame(true);
+    const payload = {
       homeId: ng.home ? mine.id : opp.id,
       awayId: ng.home ? opp.id : mine.id,
-      moments: buildMoments(p, opp, s.league.players, roleOf(s).rank),
-    });
-    setView('game');
+      moments: buildMoments(p, opp, s.league.players, roleOf(s).rank, Math.random, staminaOf(s)),
+    };
+    launchTimer.current = setTimeout(() => {
+      launchTimer.current = null;
+      setGame(payload);
+      setView('game');
+      setLaunchingGame(false);
+    }, 60);
   };
 
   const finishGame = (scoreHome: number, scoreAway: number, minutes?: { [id: string]: number }) => {
@@ -161,11 +188,33 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
     setView('play');
   };
 
+  const handleChooseStory = (choiceId: string): StoryResolution => {
+    if (!career) {
+      return { storyId: '', title: '', choiceId, choiceLabel: '', outcome: '', riskTriggered: false, changes: [] };
+    }
+    const { state, result } = chooseStoryOption(career, choiceId);
+    setCareer(state);
+    return result;
+  };
+
   const actions = {
     playGame,
-    simGame: () => { if (career && !busy) setCareer(simToNextGame(career)); },
-    simDays: (n: number) => { if (!busy) { setBusy('Simulando…'); setRun({ kind: 'days', left: n }); } },
-    simToEnd: () => { if (!busy) { setBusy('Simulando a temporada…'); setRun({ kind: 'season' }); } },
+    simGame: () => {
+      if (!career || busy || launchingGame) return;
+      if (career.story) { setStoryModal('story'); return; }
+      setCareer(simToNextGame(career));
+    },
+    simDays: (n: number) => {
+      if (!career || busy || launchingGame) return;
+      if (career.story) { setStoryModal('story'); return; }
+      setBusy('Simulando…');
+      setRun({ kind: 'days', left: n });
+    },
+    simToEnd: () => {
+      if (!career || busy || launchingGame) return;
+      setBusy('Simulando a temporada…');
+      setRun({ kind: 'season' });
+    },
     simPlayoffRound: () => heavy('Simulando a rodada…', simPlayoffRound),
     nextSeason: () => heavy('O verão passa…', (s) => runSummer(s)),
     setTraining: (t: WeeklyTraining) => setCareer((s) => (s ? { ...s, training: t } : s)),
@@ -177,6 +226,8 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
     declineExtension: () => setCareer((s) => (s ? declineExtension(s) : s)),
     loadOffers: () => setCareer((s) => (s ? { ...s, offers: freeAgencyOffers(s) } : s)),
     signOffer: (o: Parameters<typeof signOffer>[1]) => setCareer((s) => (s ? signOffer(s, o) : s)),
+    openStory: () => { if (career?.story) setStoryModal('story'); },
+    openPress: () => { if (career?.press) setStoryModal('press'); },
     exit: onExit,
   };
 
@@ -187,7 +238,7 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
     // simulated game (Team.favor).
     const withFavor = (id: string) => {
       const t = lg.teams.find((x) => x.id === id)!;
-      return t.roster.includes(career.meId) ? { ...t, favor: { [career.meId]: favorFor(career.trust) } } : t;
+      return t.roster.includes(career.meId) ? { ...t, favor: { [career.meId]: favorFor(career.trust, staminaOf(career)) } } : t;
     };
     const mineTeam = myTeam(career)!;
     const mineId = mineTeam.id;
@@ -207,7 +258,7 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
           meId: career.meId,
           moments: game.moments,
           onMoment: (m, optionId, execution) => {
-            const r = resolveMoment(m, optionId, lg.players[career.meId], lg.players, Math.random, execution);
+            const r = resolveMoment(m, optionId, lg.players[career.meId], lg.players, Math.random, execution, staminaOf(career));
             momentResults.current = [...momentResults.current, r];
             return r;
           },
@@ -253,7 +304,7 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
         // The main action in the dock, as on every other screen (it sat in
         // the middle of the page here).
         dock={
-          career && p && !pendingEra ? <Cta label="Continuar" sub={p.name} onPress={() => setView('play')} />
+          career && p && !pendingEra ? <Cta label="Continuar" sub={p.name} onPress={() => { setCareer((s) => (s ? ensureSeasonGoals(s) : s)); setView('play'); }} />
             : !career ? <Cta label="Criar jogador" sub={pendingEra ? eraById(pendingEra)?.seasonLabel : 'Liga atual'} onPress={() => setView('create')} />
               : <Cta label="Criar jogador nesta era" sub={eraById(pendingEra!)?.seasonLabel} onPress={() => setConfirmNew(true)} />
         }
@@ -312,7 +363,19 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
     return <RetiredScreen career={career} onNew={() => setView('create')} onExit={onExit} />;
   }
 
-  return <CareerHub career={career} busy={busy} actions={actions} />;
+  if (storyModal) {
+    return (
+      <CareerStoryScreen
+        career={career}
+        mode={storyModal}
+        onChooseStory={handleChooseStory}
+        onAnswerPress={actions.answerPress}
+        onDone={() => setStoryModal(null)}
+      />
+    );
+  }
+
+  return <CareerHub career={career} busy={busy} suspend3D={!!run || !!busy || launchingGame} actions={actions} />;
 };
 
 const BusyVeil: React.FC<{ label: string }> = ({ label }) => (

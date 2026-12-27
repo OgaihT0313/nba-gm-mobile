@@ -4,6 +4,7 @@
 import React from 'react';
 import { View, Text, Pressable, ScrollView, StyleProp, ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Svg, Path, Circle, Rect } from 'react-native-svg';
 
 import { COLORS, FONT, LAYOUT, SPACE, TYPE } from '../../src/theme/tokens';
 import { Panel, HeroTitle, BodyText, CtaButton, GhostButton, ContextBar, Dock } from '../../components/ui/kit';
@@ -62,7 +63,7 @@ export const Page: React.FC<{
 // names the career screens already use (layout pass, 2026-12): one kit, so a
 // fix to a button or a card lands in both modes at once.
 export const Label: React.FC<{ children: React.ReactNode; color?: string; style?: StyleProp<any> }> = ({ children, color = COLORS.muted, style }) => (
-  <Text style={[TYPE.label, { color }, style]}>{children}</Text>
+  <Text style={[TYPE.label, { fontSize: 13, lineHeight: 15, color }, style]}>{children}</Text>
 );
 
 export const Title: React.FC<{ children: React.ReactNode; size?: number; color?: string }> = ({ children, size = 30, color = COLORS.text }) => (
@@ -104,7 +105,7 @@ export const Option: React.FC<{
   >
     <View style={{ flex: 1, minWidth: 0 }}>
       <Text style={{ fontFamily: FONT.cond800, fontSize: 15.5, letterSpacing: 0.4, color: COLORS.text, textTransform: 'uppercase' }}>{label}</Text>
-      {sub ? <Text style={{ fontFamily: FONT.body500, fontSize: 12.5, lineHeight: 17, marginTop: 2, color: COLORS.muted }}>{sub}</Text> : null}
+      {sub ? <Text style={{ fontFamily: FONT.body500, fontSize: 13, lineHeight: 18, marginTop: 2, color: COLORS.muted }}>{sub}</Text> : null}
     </View>
     {active ? <Text style={{ fontFamily: FONT.cond800, fontSize: 16, color: COLORS.text }}>✓</Text> : null}
   </Pressable>
@@ -125,12 +126,14 @@ export const Stepper: React.FC<{ value: string; onMinus: () => void; onPlus: () 
   </View>
 );
 
-/** A horizontal bar with its number. */
-export const Bar: React.FC<{ label: string; value: number; max?: number; color?: string; right?: React.ReactNode }> = ({ label, value, max = 99, color = COLORS.text, right }) => (
+/** A horizontal bar with its number. `min` defaults to 40 (attributes); pass 0 for 0-100 scales. */
+export const Bar: React.FC<{ label: string; value: number; min?: number; max?: number; color?: string; right?: React.ReactNode }> = ({
+  label, value, min = 40, max = 99, color = COLORS.text, right,
+}) => (
   <View className="flex-row items-center" style={{ gap: 10 }}>
     <Text style={{ width: 104, fontFamily: FONT.cond700, fontSize: 13, letterSpacing: 0.6, color: COLORS.textSoft, textTransform: 'uppercase' }} numberOfLines={1}>{label}</Text>
     <View style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: COLORS.sunken, overflow: 'hidden' }}>
-      <View style={{ width: `${Math.max(0, Math.min(1, (value - 40) / (max - 40))) * 100}%`, height: '100%', backgroundColor: color }} />
+      <View style={{ width: `${Math.max(0, Math.min(1, (value - min) / Math.max(1, max - min))) * 100}%`, height: '100%', backgroundColor: color }} />
     </View>
     <Text style={{ width: 26, textAlign: 'right', fontFamily: FONT.cond800, fontSize: 15, color: COLORS.text }}>{Math.round(value)}</Text>
     {right}
@@ -152,7 +155,7 @@ export const Tabs = <T extends string>({ tabs, active, onChange, accent }: {
         return (
           <Pressable key={t.id} accessibilityRole="tab" accessibilityLabel={t.label} aria-selected={on} onPress={() => onChange(t.id)} className="flex-1 items-center active:opacity-70" style={{ gap: 7, paddingVertical: 4 }}>
             <View style={{ width: 20, height: 3, borderRadius: 2, backgroundColor: on ? accent : 'transparent' }} />
-            <Text style={[TYPE.label, { color: on ? COLORS.text : COLORS.dim }]}>{t.label}</Text>
+            <Text style={[TYPE.label, { fontSize: 13, lineHeight: 15, color: on ? COLORS.text : COLORS.dim }]}>{t.label}</Text>
           </Pressable>
         );
       })}
@@ -175,3 +178,34 @@ export const heightLabel = (cm: number) => {
   const inches = Math.round(cm / 2.54);
   return `${Math.floor(inches / 12)}'${inches % 12}" · ${cm} cm`;
 };
+
+export type CareerIconName = 'hoje' | 'evolucao' | 'time' | 'vida' | 'legado';
+
+const CAREER_ICON_PATHS: Record<CareerIconName, React.ReactNode> = {
+  hoje: <><Rect x="4" y="5" width="16" height="15" rx="2" /><Path d="M4 9.5h16M8 3v4M16 3v4" /></>,
+  evolucao: <Path d="M13 2.5 5 13h6l-1 8.5L19 11h-6l0-8.5z" />,
+  time: <><Path d="M7 4h10v4.5a5 5 0 0 1-10 0V4z" /><Path d="M7 5.5H4.8a1.8 1.8 0 0 0 0 3.6H7M17 5.5h2.2a1.8 1.8 0 0 1 0 3.6H17" /><Path d="M12 13.5V17" /><Path d="M8.5 20.5c0-1.6 1.1-3.5 3.5-3.5s3.5 1.9 3.5 3.5z" /></>,
+  vida: <><Circle cx="9" cy="8.5" r="3.2" /><Path d="M3.5 19.5c.4-3.1 2.5-5 5.5-5s5.1 1.9 5.5 5" /><Circle cx="16.5" cy="9.5" r="2.4" /><Path d="M16.5 14.5c2.1 0 3.7 1.3 4 3.8" /></>,
+  legado: <><Path d="M6.5 4h11v16.5L12 16.5l-5.5 4V4z" /><Path d="M10 8.5h4" /></>,
+};
+
+/** Line icons for Minha Carreira's navigation rail (local to Career, GM untouched). */
+export const CareerIcon: React.FC<{ name: CareerIconName; size?: number; color?: string; strokeWidth?: number }> = ({
+  name,
+  size = 21,
+  color = COLORS.textSoft,
+  strokeWidth = 1.9,
+}) => (
+  <Svg
+    viewBox="0 0 24 24"
+    width={size}
+    height={size}
+    fill="none"
+    stroke={color}
+    strokeWidth={strokeWidth}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    {CAREER_ICON_PATHS[name]}
+  </Svg>
+);

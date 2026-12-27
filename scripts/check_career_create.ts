@@ -51,6 +51,7 @@ import {
   requestTrade,
   signOffer,
 } from '../services/career/careerLife';
+import { chooseStoryOption } from '../services/career/careerStories';
 import { retire } from '../services/career/careerLegacy';
 import { canSpend, initialTrust, spendPoint } from '../services/career/careerTrust';
 import type { CareerCreation, CareerState } from '../services/career/careerTypes';
@@ -259,7 +260,7 @@ const runPreDraftAndDraft = (creation: CareerCreation, fixedCombineDelta?: numbe
     off: p0.off + combine.ovrDelta,
     def: p0.def + combine.ovrDelta,
   };
-  return runSummer({ ...s, combine }, { player: prospect, combine });
+  return { ...runSummer({ ...s, combine }, { player: prospect, combine }), phase: 'season' };
 };
 
 /* ------------------------------------------------------------------ */
@@ -275,7 +276,7 @@ const runPreDraftAndDraft = (creation: CareerCreation, fixedCombineDelta?: numbe
   while (s.league.status === 'active') s = simDay(s);
   s = simPlayoffs(s);
   const p0 = s.prospect!;
-  s = runSummer(s, { player: p0 });
+  s = { ...runSummer(s, { player: p0 }), phase: 'season' };
   s = JSON.parse(JSON.stringify(s)) as CareerState;
   check('look survives draft and JSON save/load', JSON.stringify(me(s)?.look) === JSON.stringify(roleLook));
   check('origin survives draft and JSON save/load', s.creation.origin === 'street');
@@ -335,7 +336,7 @@ const runPreDraftAndDraft = (creation: CareerCreation, fixedCombineDelta?: numbe
   let s = legacySave;
   while (s.league.status === 'active') s = simDay(s);
   s = simPlayoffs(s);
-  s = runSummer(s, { player: s.prospect! });
+  s = { ...runSummer(s, { player: s.prospect! }), phase: 'season' };
   check('legacy save gets drafted onto a roster', !!myTeam(s));
   check('legacy save keeps Player.look undefined (uses seeded look)', me(s)?.look === undefined);
   for (let d = 0; d < 20 && s.league.status === 'active'; d++) s = simDay(s);
@@ -435,6 +436,7 @@ for (const origin of CAREER_ORIGINS) {
       while (s.league.status === 'active') {
         s = simDay(s);
         s = spendAll(s);
+        if (s.story) s = chooseStoryOption(s, s.story.choices[0].id).state;
         if (s.press) s = answerPress(s, s.press.answers[0].id);
       }
       s = simPlayoffs(s);
