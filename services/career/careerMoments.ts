@@ -14,6 +14,16 @@
 import type { Player, PlayerAttributes, Team } from '../../types';
 import { getPlayerAttributes } from '../../constants';
 import { getRotationWeights } from '../simulationService';
+import {
+  courtStateAt,
+  prepareMomentPossession,
+  type CourtSide,
+  type Possession,
+  type QuarterPlan,
+} from '../watchDirector';
+import type { ExecutionGrade } from './momentTiming';
+
+export type { ExecutionGrade };
 
 type AttrKey = keyof PlayerAttributes;
 type Rng = () => number;
@@ -53,6 +63,10 @@ export interface Moment {
   defenderId: string;
   defenderName: string;
   options: MomentOption[];
+  /** Index into SITUATIONS so scheduling can re-render `read` for the actual on-court defender. */
+  situationIdx?: number;
+  /** Explicit shot clock override shown above the backboard when the read specifies one (e.g. 5 s). */
+  shotClock?: number;
 }
 
 export interface MomentResult {
@@ -72,6 +86,8 @@ export interface MomentResult {
   /** Your points over what the average choice would have given you. */
   meDelta: number;
   text: string;
+  /** Manual timing grade when execution was played; omitted when resolved by attribute only. */
+  execution?: ExecutionGrade;
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -80,26 +96,40 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 export const READ_BONUS = 0.17;
 /** Chance per attribute point over the defender's. */
 const PER_POINT = 0.011;
+/**
+ * Timing modifier applied on top of chanceOf when manual execution is active.
+ * Calibrated so a median player (35% perfect, 35% close, 30% early/late) stays
+ * within +-0.3 pts/game of baseline, all-perfect lifts +1.0..+3.0 pts/game,
+ * and best read + close still beats worst read + perfect.
+ */
+export const EXECUTION_DELTA: Record<ExecutionGrade, number> = {
+  perfect: 0.19,
+  close: 0,
+  early: -0.21,
+  late: -0.21,
+};
 
 /* ------------------------------------------------------------------ */
 /* The options                                                          */
 /* ------------------------------------------------------------------ */
 
+// Uniform +0.07 offense / +0.03 defense lift aligns random+median moment PPP with
+// planQuarter's half-court non-FT possessions while keeping every read's best option unchanged.
 const O = {
-  three: { id: 'three', label: 'Arremessar de três', detail: 'Pega e chuta.', mine: 'shooting', theirs: 'perimeterD', base: 0.36, pts: 3, mePts: true },
-  pullup: { id: 'pullup', label: 'Arremesso de meia distância', detail: 'Um drible e sobe.', mine: 'shooting', theirs: 'perimeterD', base: 0.44, pts: 2, mePts: true },
-  drive: { id: 'drive', label: 'Infiltrar', detail: 'Ataca a cesta.', mine: 'finishing', theirs: 'interiorD', base: 0.52, pts: 2, mePts: true },
-  pass: { id: 'pass', label: 'Passar para o livre', detail: 'Acha quem sobrou.', mine: 'playmaking', theirs: 'perimeterD', base: 0.5, pts: 2, mePts: false, assist: true },
-  post: { id: 'post', label: 'Jogar de costas', detail: 'Posiciona e gira.', mine: 'finishing', theirs: 'interiorD', base: 0.48, pts: 2, mePts: true },
-  hold: { id: 'hold', label: 'Segurar e reiniciar', detail: 'Gasta o relógio e arma de novo.', mine: 'playmaking', theirs: 'perimeterD', base: 0.38, pts: 2, mePts: false },
-  cut: { id: 'cut', label: 'Cortar para a cesta', detail: 'Pelas costas do marcador.', mine: 'athleticism', theirs: 'perimeterD', base: 0.46, pts: 2, mePts: true },
-  corner: { id: 'corner', label: 'Abrir na zona morta', detail: 'Espaça e espera o passe.', mine: 'shooting', theirs: 'perimeterD', base: 0.34, pts: 3, mePts: true },
-  screen: { id: 'screen', label: 'Bloquear para o companheiro', detail: 'Abre o caminho do seu armador.', mine: 'athleticism', theirs: 'interiorD', base: 0.47, pts: 2, mePts: false },
-  crash: { id: 'crash', label: 'Atacar o rebote', detail: 'Entra no garrafão no arremesso.', mine: 'rebounding', theirs: 'rebounding', base: 0.3, pts: 2, mePts: true },
-  deny: { id: 'deny', label: 'Antecipar o passe', detail: 'Arrisca o roubo.', mine: 'perimeterD', theirs: 'playmaking', base: 0.3, pts: 2, mePts: false, steal: true, missCost: 2 },
-  stay: { id: 'stay', label: 'Ficar no seu homem', detail: 'Defesa sólida, sem aposta.', mine: 'perimeterD', theirs: 'shooting', base: 0.5, pts: 1, mePts: false },
-  help: { id: 'help', label: 'Fechar o garrafão', detail: 'Ajuda no pivô deles.', mine: 'interiorD', theirs: 'finishing', base: 0.42, pts: 2, mePts: false, missCost: 1 },
-  contest: { id: 'contest', label: 'Contestar o arremesso', detail: 'Mão na cara do chutador.', mine: 'perimeterD', theirs: 'shooting', base: 0.42, pts: 2, mePts: false },
+  three: { id: 'three', label: 'Arremessar de três', detail: 'Pega e chuta.', mine: 'shooting', theirs: 'perimeterD', base: 0.43, pts: 3, mePts: true },
+  pullup: { id: 'pullup', label: 'Arremesso de meia distância', detail: 'Um drible e sobe.', mine: 'shooting', theirs: 'perimeterD', base: 0.51, pts: 2, mePts: true },
+  drive: { id: 'drive', label: 'Infiltrar', detail: 'Ataca a cesta.', mine: 'finishing', theirs: 'interiorD', base: 0.59, pts: 2, mePts: true },
+  pass: { id: 'pass', label: 'Passar para o livre', detail: 'Acha quem sobrou.', mine: 'playmaking', theirs: 'perimeterD', base: 0.57, pts: 2, mePts: false, assist: true },
+  post: { id: 'post', label: 'Jogar de costas', detail: 'Posiciona e gira.', mine: 'finishing', theirs: 'interiorD', base: 0.55, pts: 2, mePts: true },
+  hold: { id: 'hold', label: 'Segurar e reiniciar', detail: 'Gasta o relógio e arma de novo.', mine: 'playmaking', theirs: 'perimeterD', base: 0.45, pts: 2, mePts: false },
+  cut: { id: 'cut', label: 'Cortar para a cesta', detail: 'Pelas costas do marcador.', mine: 'athleticism', theirs: 'perimeterD', base: 0.53, pts: 2, mePts: true },
+  corner: { id: 'corner', label: 'Abrir na zona morta', detail: 'Espaça e espera o passe.', mine: 'shooting', theirs: 'perimeterD', base: 0.41, pts: 3, mePts: true },
+  screen: { id: 'screen', label: 'Bloquear para o companheiro', detail: 'Abre o caminho do seu armador.', mine: 'athleticism', theirs: 'interiorD', base: 0.54, pts: 2, mePts: false },
+  crash: { id: 'crash', label: 'Atacar o rebote', detail: 'Entra no garrafão no arremesso.', mine: 'rebounding', theirs: 'rebounding', base: 0.37, pts: 2, mePts: true },
+  deny: { id: 'deny', label: 'Antecipar o passe', detail: 'Arrisca o roubo.', mine: 'perimeterD', theirs: 'playmaking', base: 0.33, pts: 2, mePts: false, steal: true, missCost: 2 },
+  stay: { id: 'stay', label: 'Ficar no seu homem', detail: 'Defesa sólida, sem aposta.', mine: 'perimeterD', theirs: 'shooting', base: 0.53, pts: 1, mePts: false },
+  help: { id: 'help', label: 'Fechar o garrafão', detail: 'Ajuda no pivô deles.', mine: 'interiorD', theirs: 'finishing', base: 0.45, pts: 2, mePts: false, missCost: 1 },
+  contest: { id: 'contest', label: 'Contestar o arremesso', detail: 'Mão na cara do chutador.', mine: 'perimeterD', theirs: 'shooting', base: 0.45, pts: 2, mePts: false },
 } satisfies Record<string, MomentOption>;
 
 interface Situation {
@@ -110,6 +140,8 @@ interface Situation {
   worst: string;
   /** Who gets this read more: a style that lives on these attributes. */
   leans?: AttrKey[];
+  /** Shot clock seconds to display when the read calls out a clock situation. */
+  shotClock?: number;
 }
 
 const SITUATIONS: Situation[] = [
@@ -118,7 +150,7 @@ const SITUATIONS: Situation[] = [
   { kind: 'ball', read: () => 'A ajuda fecha o garrafão quando você ataca. Um companheiro sobra na ponta.', options: [O.drive, O.pass, O.pullup, O.hold], best: 'pass', worst: 'drive', leans: ['playmaking'] },
   { kind: 'ball', read: (d) => `Troca na marcação: ${d} fica com você na meia distância, lento para sair.`, options: [O.pullup, O.three, O.drive, O.pass], best: 'pullup', worst: 'pass', leans: ['shooting', 'finishing'] },
   { kind: 'ball', read: (d) => `Você recebe no poste baixo com ${d} nas costas, menor que você.`, options: [O.post, O.pass, O.pullup, O.hold], best: 'post', worst: 'hold', leans: ['finishing', 'rebounding'] },
-  { kind: 'ball', read: () => 'Fim do relógio de posse: 5 segundos e a defesa bem posicionada.', options: [O.pullup, O.three, O.drive, O.pass], best: 'drive', worst: 'pass' },
+  { kind: 'ball', read: () => 'Fim do relógio de posse: 5 segundos e a defesa bem posicionada.', options: [O.pullup, O.three, O.drive, O.pass], best: 'drive', worst: 'pass', shotClock: 5 },
   { kind: 'offball', read: (d) => `${d} vira a cabeça para acompanhar a bola. As costas dele ficam livres.`, options: [O.cut, O.corner, O.screen, O.crash], best: 'cut', worst: 'crash', leans: ['athleticism'] },
   { kind: 'offball', read: () => 'O armador ataca pelo meio e a defesa afunila. A zona morta esvazia.', options: [O.corner, O.cut, O.screen, O.crash], best: 'corner', worst: 'cut', leans: ['shooting'] },
   { kind: 'offball', read: (d) => `${d} pressiona alto o seu armador. Um bloqueio solta ele.`, options: [O.screen, O.cut, O.corner, O.crash], best: 'screen', worst: 'corner' },
@@ -156,21 +188,22 @@ export const buildMoments = (
   const out: Moment[] = [];
   // Situations weighted toward what you are: a shooter is left open more, a
   // big gets the post. Defense comes up about one time in four.
-  const pick = (): Situation => {
+  const pick = (): number => {
     const weights = SITUATIONS.map((s) => {
       let w = s.kind === 'defense' ? 0.55 : s.kind === 'offball' ? 0.8 : 1;
       (s.leans ?? []).forEach((k) => { w *= 1 + Math.max(0, a[k] - 72) / 25; });
       return w;
     });
     let r = rng() * weights.reduce((x, y) => x + y, 0);
-    for (let i = 0; i < SITUATIONS.length; i++) { r -= weights[i]; if (r <= 0) return SITUATIONS[i]; }
-    return SITUATIONS[0];
+    for (let i = 0; i < SITUATIONS.length; i++) { r -= weights[i]; if (r <= 0) return i; }
+    return 0;
   };
   for (let i = 0; i < n; i++) {
     // Even across the game, the last one late in the fourth.
     const quarter = Math.min(4, 1 + Math.floor((i * 4) / n));
     const at = 90 + rng() * 540;
-    const s = pick();
+    const situationIdx = pick();
+    const s = SITUATIONS[situationIdx];
     out.push({
       id: `m${i}`,
       quarter,
@@ -182,6 +215,8 @@ export const buildMoments = (
       defenderId: def?.id ?? '',
       defenderName: def?.name ?? 'o marcador',
       options: s.options,
+      situationIdx,
+      ...(s.shotClock !== undefined ? { shotClock: s.shotClock } : {}),
     });
   }
   return out.sort((x, y) => x.quarter - y.quarter || x.at - y.at);
@@ -191,12 +226,28 @@ export const buildMoments = (
 /* Resolving one                                                        */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Attribute-only matchup chance (without read bonus/penalty), shown on choice
+ * cards so the difficulty bar reflects your matchup without spoiling the read.
+ */
+export const attributeChanceOf = (
+  o: MomentOption, me: Player, def: Player | undefined,
+): number => {
+  const mine = getPlayerAttributes(me)[o.mine];
+  const theirs = def ? getPlayerAttributes(def)[o.theirs] : 75;
+  return clamp(o.base + (mine - theirs) * PER_POINT, 0.08, 0.88);
+};
+
 /** The chance this option works for you, against this defender, on this read. */
-export const chanceOf = (m: Moment, o: MomentOption, me: Player, def: Player | undefined): number => {
+export const chanceOf = (
+  m: Moment, o: MomentOption, me: Player, def: Player | undefined, execution?: ExecutionGrade,
+): number => {
   const mine = getPlayerAttributes(me)[o.mine];
   const theirs = def ? getPlayerAttributes(def)[o.theirs] : 75;
   const read = o.id === m.best ? READ_BONUS : o.id === m.worst ? -READ_BONUS * 0.6 : 0;
-  return clamp(o.base + (mine - theirs) * PER_POINT + read, 0.08, 0.88);
+  const baseChance = clamp(o.base + (mine - theirs) * PER_POINT + read, 0.08, 0.88);
+  if (!execution) return baseChance;
+  return clamp(baseChance + EXECUTION_DELTA[execution], 0.05, 0.95);
 };
 
 /** What an option is worth to your team on average (defense: points saved). */
@@ -213,11 +264,16 @@ const averageMine = (m: Moment, me: Player, def: Player | undefined) =>
   m.options.reduce((s, o) => s + (o.mePts ? chanceOf(m, o, me, def) * o.pts : 0), 0) / m.options.length;
 
 export const resolveMoment = (
-  m: Moment, optionId: string, me: Player, players: { [id: string]: Player }, rng: Rng = Math.random,
+  m: Moment,
+  optionId: string,
+  me: Player,
+  players: { [id: string]: Player },
+  rng: Rng = Math.random,
+  execution?: ExecutionGrade,
 ): MomentResult => {
   const o = m.options.find((x) => x.id === optionId) ?? m.options[0];
   const def = players[m.defenderId];
-  const success = rng() < chanceOf(m, o, me, def);
+  const success = rng() < chanceOf(m, o, me, def, execution);
   const avg = averageValue(m, me, def);
   const isDef = m.kind === 'defense';
   const value = success ? o.pts : -(o.missCost ?? 0);
@@ -242,12 +298,13 @@ export const resolveMoment = (
     momentId: m.id, optionId: o.id, success,
     good: o.id === m.best, bad: o.id === m.worst,
     pts, ast, stl, teamDelta, oppDelta, meDelta, text,
+    ...(execution ? { execution } : {}),
   };
 };
 
 /**
- * How the court plays a decided moment out (WatchGameScreen restages the next
- * trip with it): which set, who shoots, from where, and whether it falls.
+ * How the court plays a decided moment out (WatchGameScreen continues the
+ * frozen trip with it): which set, who shoots, from where, and whether it falls.
  * On defense it is THEIR trip, their man shooting, falling when you failed.
  */
 export interface MomentStage {
@@ -255,6 +312,8 @@ export interface MomentStage {
   shooter: 'me' | 'mate' | 'their';
   play: 'pick_roll' | 'pindown' | 'post_up' | 'iso';
   shotKind: 2 | 3;
+  /** True for rim attacks (drive/cut/post/crash), false for mid-range jumpers (pullup). */
+  rim?: boolean;
   made: boolean;
   points: number;
   /** You get the assist when it falls. */
@@ -270,17 +329,279 @@ export const stageOf = (m: Moment, r: MomentResult): MomentStage => {
     case 'corner':
       return { onDefense: false, shooter: 'me', play: 'pindown', shotKind: 3, made: r.success, points: 3, assist: false };
     case 'post':
-      return { onDefense: false, shooter: 'me', play: 'post_up', shotKind: 2, made: r.success, points: 2, assist: false };
+      return { onDefense: false, shooter: 'me', play: 'post_up', shotKind: 2, rim: true, made: r.success, points: 2, assist: false };
     case 'pullup':
+      return { onDefense: false, shooter: 'me', play: 'iso', shotKind: 2, rim: false, made: r.success, points: 2, assist: false };
     case 'drive':
     case 'cut':
     case 'crash':
-      return { onDefense: false, shooter: 'me', play: 'iso', shotKind: 2, made: r.success, points: 2, assist: false };
+      return { onDefense: false, shooter: 'me', play: 'iso', shotKind: 2, rim: true, made: r.success, points: 2, assist: false };
     case 'pass':
       return { onDefense: false, shooter: 'mate', play: 'pick_roll', shotKind: 2, made: r.success, points: 2, assist: true };
     default: // screen, hold: a teammate finishes the trip you set up
       return { onDefense: false, shooter: 'mate', play: 'pick_roll', shotKind: 2, made: r.success, points: 2, assist: false };
   }
+};
+
+/* ------------------------------------------------------------------ */
+/* Scheduling moments onto actual on-court half-court possessions      */
+/* ------------------------------------------------------------------ */
+
+/** Minimum separation between moments within the same quarter, game-seconds. */
+export const MOMENT_MIN_GAP = 40;
+
+/**
+ * Finds a half-court pre-shot timestamp in `p` whose frozen frame matches `kind`:
+ *   - `ball`: user's offense, `meId` holding the ball;
+ *   - `offball`: user's offense, a teammate holding the ball;
+ *   - `defense`: opponent's offense, `defenderId` (or user's slot matchup) holding the ball.
+ * Returns null if `p` cannot show a matching half-court freeze frame.
+ */
+export const findSceneTime = (
+  p: Possession,
+  kind: MomentKind,
+  meId: string,
+  userSide: CourtSide,
+  defenderId: string,
+): number | null => {
+  if (p.freeThrow || p.fastBreak) return null;
+  const oppSide: CourtSide = userSide === 'home' ? 'away' : 'home';
+  const expectedSide = kind === 'defense' ? oppSide : userSide;
+  if (p.side !== expectedSide) return null;
+
+  const myFive = userSide === 'home' ? p.fiveHome : p.fiveAway;
+  const myIdx = myFive?.players.findIndex((pl) => pl.playerId === meId) ?? -1;
+  if (myIdx < 0) return null;
+
+  const releaseIdx = p.beats.findIndex((bt) => bt.release);
+  if (releaseIdx < 2) return null;
+
+  // After advanceClock's cut-in (0.30 own / 0.42 theirs) and strictly before gather/shot.
+  const minCut = p.start + (p.end - p.start) * (p.side === userSide ? 0.34 : 0.44);
+  const gatherT = p.beats[releaseIdx - 1].t;
+  const maxT = Math.min(gatherT - 0.05, p.end - 2.4);
+
+  for (let i = 1; i <= releaseIdx - 2; i++) {
+    // Alley-oop lobs leave holder === null from beat -2 onward in courtStateAt.
+    if (p.style === 'alley_oop' && i >= releaseIdx - 2) continue;
+    const a = p.beats[i];
+    const b = p.beats[i + 1];
+    if (a.pass || a.handler === null) continue;
+    const lo = Math.max(a.t, minCut);
+    const hi = Math.min(b.t - 0.05, maxT);
+    if (lo >= hi) continue;
+
+    if (kind === 'ball' && a.handler !== myIdx) continue;
+    if (kind === 'offball' && a.handler === myIdx) continue;
+    if (kind === 'defense') {
+      // On defense, watchDirector matches def[myIdx] against off[myIdx], so your direct man holds the ball.
+      const wantIdx = myIdx;
+      if (a.handler !== wantIdx) continue;
+    }
+    return lo + (hi - lo) * 0.4;
+  }
+  return null;
+};
+
+const prestageShooterFor = (
+  p: Possession,
+  kind: MomentKind,
+  meId: string,
+  userSide: CourtSide,
+  _defenderId: string,
+  players: { [id: string]: Player },
+): string | null => {
+  const myFive = userSide === 'home' ? p.fiveHome : p.fiveAway;
+  const oppFive = userSide === 'home' ? p.fiveAway : p.fiveHome;
+  if (!myFive || !oppFive) return null;
+  const myIdx = myFive.players.findIndex((pl) => pl.playerId === meId);
+  if (myIdx < 0) return null;
+
+  if (kind === 'ball') return meId;
+  if (kind === 'offball') {
+    const mate = myFive.players
+      .filter((pl) => pl.playerId !== meId)
+      .sort((a, b) => (players[b.playerId]?.ovr ?? 0) - (players[a.playerId]?.ovr ?? 0))[0];
+    return mate?.playerId ?? null;
+  }
+  // Pre-stage the opponent at your slot so you are directly guarding the ball handler on screen.
+  return oppFive.players[myIdx]?.playerId ?? oppFive.players[0]?.playerId ?? null;
+};
+
+/**
+ * Syncs `defenderId`, `defenderName`, and `read` with the actual opposing player
+ * guarding `meId` in the frozen frame at `at` (nearest opponent on ball/offball,
+ * or the opponent you guard with the ball on defense).
+ */
+const syncMomentDefender = (
+  m: Moment,
+  plan: QuarterPlan,
+  possIdx: number,
+  at: number,
+  meId: string,
+  userSide: CourtSide,
+  players: { [id: string]: Player },
+): Moment => {
+  const poss = plan.possessions[possIdx];
+  if (!poss?.fiveHome || !poss.fiveAway) return m;
+  const court = courtStateAt(plan, at, poss.fiveHome, poss.fiveAway);
+  if (!court) return m;
+  const meState = court.players.find((pl) => pl.playerId === meId);
+  if (!meState) return m;
+  const opps = court.players.filter((pl) => pl.side !== userSide);
+  if (!opps.length) return m;
+
+  let actual = opps[0];
+  if (m.kind === 'defense') {
+    const holder = opps.find((pl) => pl.hasBall);
+    actual = holder
+      ?? [...opps].sort((a, b) => Math.hypot(a.x - meState.x, a.z - meState.z) - Math.hypot(b.x - meState.x, b.z - meState.z))[0];
+  } else {
+    // Closest opponent to you in the frozen frame is literally the man guarding you on screen.
+    actual = [...opps].sort((a, b) => Math.hypot(a.x - meState.x, a.z - meState.z) - Math.hypot(b.x - meState.x, b.z - meState.z))[0];
+  }
+
+  const defPlayer = players[actual.playerId];
+  const defName = defPlayer?.name ?? actual.name;
+  const sit = m.situationIdx !== undefined ? SITUATIONS[m.situationIdx] : undefined;
+  const nextRead = sit
+    ? sit.read(firstName(defName))
+    : (m.defenderName && firstName(m.defenderName) !== firstName(defName)
+      ? m.read.replace(firstName(m.defenderName), firstName(defName))
+      : m.read);
+
+  return {
+    ...m,
+    defenderId: actual.playerId,
+    defenderName: defName,
+    read: nextRead,
+  };
+};
+
+export interface ScheduleMomentsArgs {
+  plan: QuarterPlan;
+  moments: Moment[];
+  meId: string;
+  userSide: CourtSide;
+  players: { [id: string]: Player };
+  /** Earliest quarter-second eligible (defaults to plan.from). */
+  from?: number;
+  /** Minimum seconds between moments in the same quarter (defaults to 40). */
+  minGap?: number;
+}
+
+/**
+ * Repositions this quarter's pending moments onto real on-court half-court
+ * possessions spread at least `minGap` seconds apart. If the player sits out
+ * the quarter (or cannot fit all due moments), remaining moments carry over
+ * into the next quarter instead of being dropped. Pre-stages a possession's
+ * choreography (without changing its outcome) when none naturally matches the
+ * moment's read.
+ */
+export const scheduleMomentsForQuarter = (
+  args: ScheduleMomentsArgs,
+): { plan: QuarterPlan; moments: Moment[] } => {
+  const { meId, userSide, players } = args;
+  const q = args.plan.quarter;
+  const from = args.from ?? args.plan.from;
+  const minGap = args.minGap ?? MOMENT_MIN_GAP;
+  const oppSide: CourtSide = userSide === 'home' ? 'away' : 'home';
+
+  const due = args.moments.filter((m) => m.quarter <= q);
+  const later = args.moments.filter((m) => m.quarter > q);
+  if (due.length === 0) return { plan: args.plan, moments: [...args.moments] };
+
+  let curPlan = args.plan;
+  const onCourtIdx: number[] = [];
+  curPlan.possessions.forEach((p, idx) => {
+    if (p.start < from || p.freeThrow) return;
+    const myFive = userSide === 'home' ? p.fiveHome : p.fiveAway;
+    if (myFive?.players.some((pl) => pl.playerId === meId)) onCourtIdx.push(idx);
+  });
+
+  if (onCourtIdx.length === 0) {
+    const carried = due.map((m) => ({ ...m, quarter: q + 1 }));
+    return {
+      plan: curPlan,
+      moments: [...carried, ...later].sort((a, b) => a.quarter - b.quarter || a.at - b.at),
+    };
+  }
+
+  const usedPoss = new Set<number>();
+  const placedTimes: number[] = [];
+  const respectsGap = (t: number) => placedTimes.every((pt) => Math.abs(pt - t) >= minGap);
+
+  const scheduled: Moment[] = [];
+  const carried: Moment[] = [];
+
+  due.forEach((m, j) => {
+    const expectedSide = m.kind === 'defense' ? oppSide : userSide;
+    const slotPos = Math.min(onCourtIdx.length - 1, Math.floor(((j + 0.5) / due.length) * onCourtIdx.length));
+    const anchor = curPlan.possessions[onCourtIdx[slotPos]];
+    const targetT = anchor.start + (anchor.end - anchor.start) * 0.5;
+
+    // Pass 1: find an unused possession that already shows the right half-court scene.
+    let bestNat: { idx: number; at: number; cost: number } | null = null;
+    for (const idx of onCourtIdx) {
+      if (usedPoss.has(idx)) continue;
+      const p = curPlan.possessions[idx];
+      if (p.side !== expectedSide) continue;
+      const t = findSceneTime(p, m.kind, meId, userSide, m.defenderId);
+      if (t === null || t < from || !respectsGap(t)) continue;
+      const oppFive = userSide === 'home' ? p.fiveAway : p.fiveHome;
+      const defPenalty = m.kind === 'defense' && !oppFive?.players.some((pl) => pl.playerId === m.defenderId) ? 500 : 0;
+      const cost = Math.abs(t - targetT) + defPenalty;
+      if (!bestNat || cost < bestNat.cost) bestNat = { idx, at: t, cost };
+    }
+
+    if (bestNat) {
+      usedPoss.add(bestNat.idx);
+      placedTimes.push(bestNat.at);
+      scheduled.push(syncMomentDefender({ ...m, quarter: q, at: bestNat.at }, curPlan, bestNat.idx, bestNat.at, meId, userSide, players));
+      return;
+    }
+
+    // Pass 2: pre-stage an unused same-side possession into a matching half-court iso
+    // while keeping its pre-decision score/result untouched.
+    const candidates: { idx: number; cost: number }[] = [];
+    for (const idx of onCourtIdx) {
+      if (usedPoss.has(idx)) continue;
+      const p = curPlan.possessions[idx];
+      if (p.side !== expectedSide || p.end - p.start < 6) continue;
+      const estT = p.start + (p.end - p.start) * 0.61;
+      if (estT < from || p.end - estT < 2.4) continue;
+      if (!placedTimes.every((pt) => Math.abs(pt - estT) >= minGap - 1)) continue;
+      const oppFive = userSide === 'home' ? p.fiveAway : p.fiveHome;
+      const defPenalty = m.kind === 'defense' && !oppFive?.players.some((pl) => pl.playerId === m.defenderId) ? 500 : 0;
+      candidates.push({ idx, cost: Math.abs(estT - targetT) + defPenalty });
+    }
+    candidates.sort((a, b) => a.cost - b.cost);
+
+    let placed = false;
+    for (const cand of candidates) {
+      const shooterId = prestageShooterFor(curPlan.possessions[cand.idx], m.kind, meId, userSide, m.defenderId, players);
+      if (!shooterId) continue;
+      const nextPlan = prepareMomentPossession(curPlan, players, cand.idx, shooterId);
+      const t = findSceneTime(nextPlan.possessions[cand.idx], m.kind, meId, userSide, m.defenderId);
+      if (t !== null && t >= from && respectsGap(t)) {
+        curPlan = nextPlan;
+        usedPoss.add(cand.idx);
+        placedTimes.push(t);
+        scheduled.push(syncMomentDefender({ ...m, quarter: q, at: t }, curPlan, cand.idx, t, meId, userSide, players));
+        placed = true;
+        break;
+      }
+    }
+
+    if (!placed) {
+      carried.push({ ...m, quarter: q + 1 });
+    }
+  });
+
+  return {
+    plan: curPlan,
+    moments: [...scheduled, ...carried, ...later].sort((a, b) => a.quarter - b.quarter || a.at - b.at),
+  };
 };
 
 /** The coach notices how you decide, more than whether it fell. */

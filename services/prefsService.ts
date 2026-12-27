@@ -14,6 +14,8 @@ interface Prefs {
   activeSlot?: number;
   /** First-time tips already dismissed (components/ScreenTip). */
   seenTips?: string[];
+  /** Minha Carreira manual timing on moments; defaults to enabled. */
+  momentTiming?: boolean;
 }
 
 const load = (): Prefs => {
@@ -56,4 +58,10 @@ export const markTipSeen = (id: string): void => {
   const seen = new Set(prefs.seenTips ?? []);
   seen.add(id);
   writePrefs(JSON.stringify({ ...prefs, seenTips: [...seen] }));
+};
+
+export const loadMomentTiming = (): boolean => load().momentTiming !== false;
+
+export const saveMomentTiming = (enabled: boolean): void => {
+  writePrefs(JSON.stringify({ ...load(), momentTiming: enabled }));
 };

@@ -2239,6 +2239,27 @@ export interface Restage {
     after: number;
 }
 
+/** Undoes highlight staging on the trip after `idx` and re-stages it against the updated trip `idx`. */
+const refreshFollowingTrip = (possessions: Possession[], idx: number) => {
+    if (idx + 1 >= possessions.length) return;
+    const next = possessions[idx + 1];
+    if (next.fastBreak || next.orig) {
+        const restored: Possession = {
+            ...next,
+            beats: next.orig ? cloneBeats(next.orig.beats) : cloneBeats(next.beats),
+            passer: next.orig ? next.orig.passer : next.passer,
+            style: next.orig ? next.orig.style : next.style,
+            fastBreak: undefined,
+            blockedBy: undefined,
+            blockVariant: undefined,
+            blockAt: undefined,
+            orig: undefined,
+        };
+        possessions[idx + 1] = restored;
+        stagePossessionHighlights(possessions, idx + 1, true);
+    }
+};
+
 /**
  * Rebuild the next trip of `side` that starts after `after` with `mustHave`
  * on the floor, so the court plays out the choice the user just made: his
@@ -2280,30 +2301,52 @@ export const restagePossession = (
     poss.energy = old.energy;
     const possessions = [...list];
     possessions[idx] = poss;
-    // If the next trip was staged as a fast break (or had highlights depending on the old
-    // trip's miss/rebound), undo its staging and re-stage against the new trip.
-    if (idx + 1 < possessions.length) {
-        const next = possessions[idx + 1];
-        if (next.fastBreak || next.orig) {
-            const restored: Possession = {
-                ...next,
-                beats: next.orig ? cloneBeats(next.orig.beats) : cloneBeats(next.beats),
-                passer: next.orig ? next.orig.passer : next.passer,
-                style: next.orig ? next.orig.style : next.style,
-                fastBreak: undefined,
-                blockedBy: undefined,
-                blockVariant: undefined,
-                blockAt: undefined,
-                orig: undefined,
-            };
-            possessions[idx + 1] = restored;
-            stagePossessionHighlights(possessions, idx + 1, true);
-        }
-    }
+    refreshFollowingTrip(possessions, idx);
     stitch(possessions);
     const before = old.made ? old.points : 0;
     const after = poss.made ? poss.points : 0;
     return { plan: { ...plan, possessions }, delta: after - before, shotAt: poss.shotAt };
+};
+
+/**
+ * Re-stages one possession into a half-court iso for `shooterId` so a career
+ * moment freezes on a matching scene (handler in half-court before the shot),
+ * without altering the possession's pre-decision outcome or points.
+ */
+export const prepareMomentPossession = (
+    plan: QuarterPlan, players: { [key: string]: Player }, idx: number, shooterId: string,
+): QuarterPlan => {
+    const old = plan.possessions[idx];
+    if (!old || old.freeThrow) return plan;
+    const five = old.side === 'home' ? old.fiveHome : old.fiveAway;
+    if (!five) return plan;
+    const found = five.players.findIndex((pl) => pl.playerId === shooterId);
+    const shooter = found >= 0 ? found : old.shooter;
+    const scorer = five.players[shooter];
+    const shotKind: 2 | 3 = old.shotKind === 3 || old.points >= 3 ? 3 : 2;
+    const built = buildPossession({
+        side: old.side,
+        play: 'iso',
+        start: old.start,
+        duration: old.end - old.start,
+        made: old.made,
+        points: old.made ? old.points : 0,
+        shotKind,
+        shooter,
+        shooterId: scorer?.playerId,
+        scorerName: scorer?.name ?? old.scorerName,
+        dunk: old.made && shotKind === 2 && Math.random() < dunkChance(players[scorer?.playerId ?? '']),
+    });
+    const { assistable, ...poss } = built;
+    void assistable;
+    poss.fiveHome = old.fiveHome;
+    poss.fiveAway = old.fiveAway;
+    poss.energy = old.energy;
+    const possessions = [...plan.possessions];
+    possessions[idx] = poss;
+    refreshFollowingTrip(possessions, idx);
+    stitch(possessions);
+    return { ...plan, possessions };
 };
 
 /* ------------------------------------------------------------------ */
@@ -3098,4 +3141,245 @@ export const courtStateAt = (
         handlerName: holder !== null ? offFive.players[holder]?.name ?? null : null,
         play: poss.play,
     };
+};
+
+export interface ContinuePossession {
+    /** Exact quarter-second where the moment froze the active possession. */
+    at: number;
+    side: CourtSide;
+    mustHave: string;
+    shooterId?: string;
+    play: WatchPlay;
+    made: boolean;
+    points: number;
+    shotKind: 2 | 3;
+    /** True for rim attacks (drive/cut/post/crash), false for mid-range jumpers (pullup). */
+    rim?: boolean;
+    assistId?: string;
+}
+
+/**
+ * Continues the currently frozen possession from `r.at` into the player's
+ * chosen play so the action unfolds immediately from the paused scene instead
+ * of waiting for the next trip. Preserves exact player/ball coordinates at `r.at`.
+ */
+export const continuePossession = (
+    plan: QuarterPlan, players: { [key: string]: Player }, r: ContinuePossession,
+): { plan: QuarterPlan; delta: number; shotAt: number } | null => {
+    const list = plan.possessions;
+    const idx = list.findIndex((p) => p.start <= r.at && r.at < p.end);
+    if (idx < 0) return null;
+    const old = list[idx];
+    if (old.side !== r.side || old.freeThrow) return null;
+    if (r.at >= old.shotAt - 0.2 || old.end - r.at < 2.0) return null;
+    const fives = [old.fiveHome, old.fiveAway];
+    if (!fives.some((f) => f?.players.some((pl) => pl.playerId === r.mustHave))) return null;
+
+    const five = r.side === 'home' ? old.fiveHome : old.fiveAway;
+    if (!five) return null;
+    const found = r.shooterId ? five.players.findIndex((pl) => pl.playerId === r.shooterId) : -1;
+    const shooter = found >= 0 ? found : old.shooter;
+    const scorer = five.players[shooter];
+
+    // Snapshot the exact frozen pose at r.at so resuming never snaps any body.
+    const seg = segmentAt(old.beats, r.at);
+    const a = old.beats[seg];
+    const b = old.beats[Math.min(seg + 1, old.beats.length - 1)];
+    const u = b.t > a.t ? clampNum((r.at - a.t) / (b.t - a.t), 0, 1) : 1;
+    const curOff = a.off.map((_, k) => pathAt(old.beats, seg, u, offPick(k)));
+    const curDef = a.def.map((_, k) => pathAt(old.beats, seg, u, defPick(k)));
+    const curHandler = a.pass ? null : a.handler;
+    const curBall: Vec3 = curHandler !== null
+        ? { x: curOff[curHandler].x, y: CARRY_Y, z: curOff[curHandler].z }
+        : {
+            x: lerp(a.ball.x, b.ball.x, u),
+            y: lerp(a.ball.y, b.ball.y, u) + Math.sin(Math.PI * u) * a.arc,
+            z: lerp(a.ball.z, b.ball.z, u),
+        };
+
+    const curOffA = curOff.map((v) => toAttack(r.side, v));
+    const fromSpot = curOffA[shooter];
+    const w = (s: Spot) => toWorld(r.side, s);
+
+    // Choose a realistic shot spot reachable from the frozen position.
+    let spot: Spot;
+    if (r.shotKind === 3) {
+        const fromRim = Math.hypot(HOOP_AX - fromSpot.ax, fromSpot.az);
+        if (fromRim >= 23.9 || (Math.abs(fromSpot.az) >= 22.2 && fromSpot.ax >= 33)) {
+            spot = fromSpot;
+        } else {
+            const target = THREE_SPOT[shooter];
+            const travel = Math.hypot(target.ax - fromSpot.ax, target.az - fromSpot.az);
+            spot = travel > MAX_CUT
+                ? { ax: fromSpot.ax + ((target.ax - fromSpot.ax) * MAX_CUT) / travel, az: fromSpot.az + ((target.az - fromSpot.az) * MAX_CUT) / travel }
+                : target;
+            const spotRim = Math.hypot(HOOP_AX - spot.ax, spot.az);
+            if (spotRim < 23.9) {
+                const dx = spot.ax - HOOP_AX;
+                const dz = spot.az;
+                const len = Math.hypot(dx, dz) || 1;
+                spot = {
+                    ax: clampNum(HOOP_AX + (dx / len) * 24.4, 12, 40.5),
+                    az: clampNum((dz / len) * 24.4, -22.5, 22.5),
+                };
+            }
+        }
+    } else {
+        const target = r.rim === true
+            ? nudge(RIM_SPOT[shooter], 0.4)
+            : r.rim === false
+                ? nudge(MID_SPOT[shooter], 0.8)
+                : shotSpotFor(r.play, shooter, 2);
+        const travel = Math.hypot(target.ax - fromSpot.ax, target.az - fromSpot.az);
+        spot = travel > MAX_CUT
+            ? { ax: fromSpot.ax + ((target.ax - fromSpot.ax) * MAX_CUT) / travel, az: fromSpot.az + ((target.az - fromSpot.az) * MAX_CUT) / travel }
+            : target;
+    }
+
+    const rimDist = Math.hypot(HOOP_AX - spot.ax, spot.az);
+    let finish: Finish = r.shotKind === 2 && rimDist < RIM_RANGE ? 'layup' : 'shot';
+    if (finish === 'layup' && r.made && Math.random() < dunkChance(players[scorer?.playerId ?? ''])) finish = 'dunk';
+
+    const needsPass = curHandler !== null && curHandler !== shooter;
+    const shooterKey = scorer?.playerId ?? old.scorerName;
+    let style: ShotStyle;
+    if (finish === 'shot') {
+        if (r.play === 'post_up' && r.shotKind === 2) style = rimDist < 12 ? 'hook' : 'turnaround';
+        else if (!needsPass && spot.ax < fromSpot.ax - 1.2) style = 'step_back';
+        else style = needsPass ? 'catch_shoot' : 'pull_up';
+    } else if (finish === 'layup') {
+        if (rimDist >= 6.3) style = 'floater';
+        else style = (Math.abs(spot.az) >= 0.5 ? spot.az : fromSpot.az) <= 0 ? 'right' : 'left';
+    } else {
+        style = detUnit(old.start, r.side, shooter, shooterKey, 'contDunk') < 0.5 ? 'two_hand' : 'one_hand';
+    }
+
+    const rem = old.end - r.at;
+    const gatherT = r.at + rem * (needsPass ? 0.30 : 0.36);
+    const releaseT = r.at + rem * 0.56;
+    const shotAt = r.at + rem * 0.80;
+
+    const gatherOffA = place(curOffA, { [shooter]: spot });
+    const gatherDefA = place(guard(gatherOffA, shooter), { [shooter]: closeout(spot, finish !== 'shot') });
+    const gatherOffW = gatherOffA.map(w);
+    const gatherDefW = gatherDefA.map(w);
+
+    const prefix = old.beats.filter((bt) => bt.t < r.at - 0.02);
+    const resumeBeat: Beat = {
+        t: r.at,
+        off: curOff,
+        def: curDef,
+        ball: curBall,
+        handler: curHandler,
+        arc: 0,
+    };
+    if (needsPass && curHandler !== null) {
+        const passDist = Math.hypot(gatherOffW[shooter].x - curOff[curHandler].x, gatherOffW[shooter].z - curOff[curHandler].z);
+        resumeBeat.pass = true;
+        resumeBeat.passVariant = passDist > 22
+            ? 'overhead'
+            : defenderInPassLane(curOff[curHandler], gatherOffW[shooter], curDef) ? 'bounce' : 'chest';
+        resumeBeat.arc = resumeBeat.passVariant === 'overhead' ? 2.4 : 1.2;
+        resumeBeat.real = passReal(passDist);
+    } else if (curHandler === shooter) {
+        resumeBeat.dribbleVariant = r.play === 'iso' ? 'cross' : 'normal';
+        resumeBeat.dribbleHand = 'right';
+    }
+
+    const gatherBeat: Beat = {
+        t: gatherT,
+        off: gatherOffW,
+        def: gatherDefW,
+        ball: { x: gatherOffW[shooter].x, y: CARRY_Y, z: gatherOffW[shooter].z },
+        handler: shooter,
+        arc: 0,
+        real: gatherReal(finish, false),
+    };
+
+    const hoop: Vec3 = { x: dirOf(r.side) * HOOP_AX, y: RIM_Y, z: 0 };
+    const shooterAt = gatherOffW[shooter];
+    const flightDist = Math.hypot(hoop.x - shooterAt.x, hoop.z - shooterAt.z);
+    const releaseBeat: Beat = {
+        t: releaseT,
+        off: gatherOffW,
+        def: gatherDefW,
+        ball: { x: shooterAt.x, y: RELEASE[finish].y, z: shooterAt.z },
+        handler: null,
+        arc: RELEASE[finish].arc(flightDist),
+        release: true,
+        real: flightReal(finish, flightDist),
+    };
+
+    let rimOff = gatherOffW;
+    if (finish !== 'shot') {
+        const dx = HOOP_AX - spot.ax;
+        const dz = -spot.az;
+        const len = Math.hypot(dx, dz) || 1;
+        const under = Math.max(0, len - 2.2);
+        const glide = w({ ax: spot.ax + (dx / len) * under, az: spot.az + (dz / len) * under });
+        rimOff = gatherOffW.map((p, i) => (i === shooter ? glide : p));
+    }
+
+    const tailBeats: Beat[] = [];
+    if (r.made) {
+        tailBeats.push({ t: shotAt, off: rimOff, def: gatherDefW, ball: hoop, handler: null, arc: 0 });
+        const endBall = madeDrop(r.side, (old.end - shotAt) / NET_RATE);
+        tailBeats.push({ t: old.end, off: rimOff, def: gatherDefW, ball: endBall, handler: null, arc: 0 });
+    } else {
+        const dx = shooterAt.x - hoop.x;
+        const dz = shooterAt.z - hoop.z;
+        const len = Math.hypot(dx, dz) || 1;
+        const front = Math.random() < 0.55 ? 0.62 : -0.62;
+        const rimBall: Vec3 = {
+            x: hoop.x + (dx / len) * front,
+            y: RIM_Y + 0.25,
+            z: hoop.z + (dz / len) * front + (Math.random() - 0.5) * 0.5,
+        };
+        const rv = Math.random();
+        const rebounder = rv < 0.5 ? 4 : rv < 0.8 ? 3 : Math.floor(Math.random() * 3);
+        const angle = (Math.random() - 0.5) * 2.2;
+        const out = 4.5 + Math.random() * 6;
+        const carom: Spot = { ax: HOOP_AX - Math.cos(angle) * out, az: Math.sin(angle) * out };
+        const c = w(carom);
+        const boxOut = (p: Vec2, frac: number): Vec2 => ({ x: p.x + (c.x - p.x) * frac, z: p.z + (c.z - p.z) * frac });
+        const defRim = gatherDefW.map((p, i) => (i === rebounder ? boxOut(p, 0.6) : p));
+        const defEnd = gatherDefW.map((p, i) => (i === rebounder ? c : p));
+        const crasher = shooter === 4 ? 3 : 4;
+        const crashSpot = w({ ax: carom.ax + 2, az: carom.az + (carom.az >= 0 ? -2 : 2) });
+        const crash = (p: Vec2, frac: number): Vec2 => ({ x: p.x + (crashSpot.x - p.x) * frac, z: p.z + (crashSpot.z - p.z) * frac });
+        const offRim = rimOff.map((p, i) => (i === crasher ? crash(p, 0.5) : p));
+        const offEnd = rimOff.map((p, i) => (i === crasher ? crash(p, 0.75) : p));
+        tailBeats.push({ t: shotAt, off: offRim, def: defRim, ball: rimBall, handler: null, arc: 2.8, rebounder });
+        tailBeats.push({ t: old.end, off: offEnd, def: defEnd, ball: { x: c.x, y: 8.6, z: c.z }, handler: null, arc: 0 });
+    }
+
+    const assist = r.made && r.assistId ? five.players.find((pl) => pl.playerId === r.assistId) : undefined;
+    const poss: Possession = {
+        side: old.side,
+        start: old.start,
+        end: old.end,
+        play: r.play,
+        made: r.made,
+        points: r.made ? r.points : 0,
+        shooter,
+        passer: needsPass ? curHandler : null,
+        scorerName: scorer?.name ?? old.scorerName,
+        assistName: assist && assist.playerId !== scorer?.playerId ? assist.name : null,
+        shotAt,
+        beats: [...prefix, resumeBeat, gatherBeat, releaseBeat, ...tailBeats],
+        finish,
+        style,
+        shotKind: r.shotKind,
+        fiveHome: old.fiveHome,
+        fiveAway: old.fiveAway,
+        energy: old.energy,
+    };
+
+    const possessions = [...list];
+    possessions[idx] = poss;
+    refreshFollowingTrip(possessions, idx);
+    stitch(possessions);
+    const before = old.made ? old.points : 0;
+    const after = poss.made ? poss.points : 0;
+    return { plan: { ...plan, possessions }, delta: after - before, shotAt };
 };

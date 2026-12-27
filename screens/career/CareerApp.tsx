@@ -197,8 +197,8 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
         career={{
           meId: career.meId,
           moments: game.moments,
-          onMoment: (m, optionId) => {
-            const r = resolveMoment(m, optionId, lg.players[career.meId], lg.players);
+          onMoment: (m, optionId, execution) => {
+            const r = resolveMoment(m, optionId, lg.players[career.meId], lg.players, Math.random, execution);
             momentResults.current = [...momentResults.current, r];
             return r;
           },

@@ -4,6 +4,12 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber/native';
 import * as THREE from 'three';
 
 import type { CourtState } from '../../services/watchDirector';
+import {
+  computeMomentCamera,
+  momentAnchorWorld,
+  momentFovForAspect,
+  type MomentShotSpec,
+} from '../../services/career/momentCamera';
 import EraTVPass from './EraTVFilter';
 import Arena, { RIM_X, type CrowdHype, type JumboData, type ScoreboardData } from './Arena';
 import { buildArenaEnvMap } from './arenaEnv';
@@ -19,7 +25,7 @@ import { defaultQuality3D, QUALITY_PROFILES, type Quality3D, type QualityProfile
 import { buildApronDecal, buildCenterDecal } from './richTextures';
 import { buildBallTexture, buildFloorPbrMaps, buildFloorTexture, buildShadowTexture, hexToRgb, FLOOR_L, FLOOR_W } from './textures';
 
-export type { ScoreboardData, CrowdHype, JumboData, Quality3D, BenchPerson, BenchRosterData };
+export type { ScoreboardData, CrowdHype, JumboData, Quality3D, BenchPerson, BenchRosterData, MomentShotSpec };
 
 /** What the court hears: the ball off the floor, a sneaker on it. */
 export type CourtSound = 'bounce' | 'squeak';
@@ -176,6 +182,10 @@ interface Court3DProps {
   benches?: BenchRosterData;
   /** Adaptive 3D quality tier ('ultra' | 'high' | 'low'). Defaults to Ultra on web, High on mobile. */
   quality?: Quality3D;
+  /** Minha Carreira over-the-shoulder framing for active moments (memoized by caller). */
+  momentShot?: MomentShotSpec | null;
+  /** Screen-space projection of `momentShot.anchor` once the moment camera settles (or on resize). */
+  onMomentAnchor?: (pt: { x: number; y: number } | null) => void;
 }
 
 const DEFAULT_FLOOR_COLOR = '#caa271'; // light maple
@@ -206,6 +216,11 @@ export interface CameraDragState {
 
 /** Seconds a switch between camera modes takes, eased in and out. */
 const MODE_BLEND = 0.9;
+/** Moment camera transition timings, seconds. */
+const MOMENT_ENTER_DUR = 0.45;
+const MOMENT_TIGHT_DUR = 0.35;
+const MOMENT_HOLD_DUR = 0.5;
+const MOMENT_EXIT_DUR = 0.55;
 /** The bowl, for keeping the camera out of it (see Arena.tsx's Bowl). */
 const BOWL = { insetL: 62, insetW: 37, rowDepth: 2.7, rowRise: 1.7, rows: 14 };
 /** Feet the camera keeps above whatever is under it: floor or stands. */
@@ -223,12 +238,15 @@ const groundUnder = (x: number, z: number) => {
 const smoothstep = (t: number) => t * t * (3 - 2 * t);
 
 function CameraRig({
-  stateRef, preset, courtRef, insets,
+  stateRef, preset, courtRef, insets, momentShot, onAnchorRef, renderScale,
 }: {
   stateRef: React.MutableRefObject<CameraDragState>;
   preset: CameraPreset;
   courtRef: React.MutableRefObject<CourtState | null>;
   insets?: { top: number; bottom: number; left?: number; right?: number };
+  momentShot?: MomentShotSpec | null;
+  onAnchorRef: React.MutableRefObject<((pt: { x: number; y: number } | null) => void) | undefined>;
+  renderScale: number;
 }) {
   const target = useMemo(() => new THREE.Vector3(0, 5, 0), []);
   const lastCut = useRef<number | undefined>(undefined);
@@ -240,10 +258,163 @@ function CameraRig({
   const fovInit = useRef(false);
   const probe = useMemo(() => new THREE.Vector3(), []);
   const viewShift = useRef('');
+  const lastShotKey = useRef('');
+  const normalPos = useMemo(() => new THREE.Vector3(), []);
+  const mc = useRef({
+    mode: 'off' as 'off' | 'active' | 'hold' | 'exit',
+    fromPos: new THREE.Vector3(),
+    fromTarget: new THREE.Vector3(),
+    fromFov: BASE_FOV,
+    toPos: new THREE.Vector3(),
+    toTarget: new THREE.Vector3(),
+    toFov: BASE_FOV,
+    curPos: new THREE.Vector3(),
+    curTarget: new THREE.Vector3(),
+    curFov: BASE_FOV,
+    t: 0,
+    dur: MOMENT_ENTER_DUR,
+    anchorKey: '',
+    holdPlayerId: '',
+    lastAspect: 0,
+  });
 
   useFrame(({ camera, size }, dt) => {
     const s = stateRef.current;
     const k = 1 - Math.pow(0.02, dt); // frame-rate independent easing
+    const court = courtRef.current;
+
+    // Keep view offset synchronized with current HUD insets in every mode so projection matches layout.
+    let shiftKey = '';
+    if (camera instanceof THREE.PerspectiveCamera) {
+      const shiftX = insets ? Math.round(((insets.left ?? 0) - (insets.right ?? 0)) / 2) : 0;
+      const shiftY = insets ? Math.round((insets.top - insets.bottom) / 2) : 0;
+      shiftKey = `${shiftX},${shiftY}:${size.width}x${size.height}`;
+      if (shiftKey !== viewShift.current) {
+        viewShift.current = shiftKey;
+        if (shiftX === 0 && shiftY === 0) camera.clearViewOffset();
+        else camera.setViewOffset(size.width, size.height, -shiftX, -shiftY, size.width, size.height);
+      }
+    }
+
+    // Moment over-the-shoulder camera state transitions (enter -> tight -> hold -> smooth exit).
+    const mState = mc.current;
+    const aspect = size.width / Math.max(1, size.height);
+    const shotKey = momentShot
+      ? `${momentShot.playerId}|${momentShot.hoopSide}|${momentShot.kind}|${momentShot.tight ? 1 : 0}|${momentShot.anchor ?? ''}|${momentShot.defenderId ?? ''}|${momentShot.targetPlayerId ?? ''}`
+      : '';
+    const aspectChanged = mState.mode === 'active' && Math.abs(aspect - mState.lastAspect) > 0.05;
+    if (preset.instant && mState.mode !== 'off') {
+      mState.mode = 'off';
+      lastShotKey.current = '';
+      onAnchorRef.current?.(null);
+    } else if (shotKey !== lastShotKey.current || aspectChanged) {
+      const wasActive = lastShotKey.current !== '';
+      lastShotKey.current = shotKey;
+      if (momentShot && court) {
+        const pose = computeMomentCamera(court, momentShot, aspect);
+        if (pose) {
+          mState.fromPos.copy(camera.position);
+          mState.fromTarget.copy(mState.mode === 'off' ? target : mState.curTarget);
+          mState.fromFov = camera instanceof THREE.PerspectiveCamera ? camera.fov : BASE_FOV;
+          mState.toPos.set(pose.pos.x, pose.pos.y, pose.pos.z);
+          mState.toTarget.set(pose.target.x, pose.target.y, pose.target.z);
+          mState.toFov = pose.fov;
+          mState.t = aspectChanged ? 1 : 0;
+          mState.dur = wasActive ? MOMENT_TIGHT_DUR : MOMENT_ENTER_DUR;
+          mState.mode = 'active';
+          mState.anchorKey = '';
+          mState.holdPlayerId = momentShot.playerId;
+          mState.lastAspect = aspect;
+          if (!momentShot.anchor) onAnchorRef.current?.(null);
+        }
+      } else if (!momentShot && wasActive && mState.mode === 'active') {
+        mState.mode = 'hold';
+        mState.t = 0;
+        mState.dur = MOMENT_HOLD_DUR;
+        mState.anchorKey = '';
+        onAnchorRef.current?.(null);
+      }
+    }
+
+    if (mState.mode === 'active') {
+      if (court) lastCut.current = court.cut;
+      mState.t = Math.min(1, mState.t + dt / Math.max(0.01, mState.dur));
+      const e = smoothstep(mState.t);
+      mState.curPos.lerpVectors(mState.fromPos, mState.toPos, e);
+      mState.curTarget.lerpVectors(mState.fromTarget, mState.toTarget, e);
+      const desiredFov = momentFovForAspect(mState.toFov, aspect);
+      mState.curFov = mState.fromFov + (desiredFov - mState.fromFov) * e;
+      if (camera instanceof THREE.PerspectiveCamera && Math.abs(camera.fov - mState.curFov) > 1e-3) {
+        camera.fov = mState.curFov;
+        camera.updateProjectionMatrix();
+      }
+      const floor = groundUnder(mState.curPos.x, mState.curPos.z) + CAMERA_CLEARANCE;
+      if (mState.curPos.y < floor) mState.curPos.y = floor;
+      camera.position.copy(mState.curPos);
+      camera.lookAt(mState.curTarget);
+      camera.updateMatrixWorld();
+
+      if (mState.t >= 1 && momentShot?.anchor && court) {
+        const projKey = `${shotKey}|${shiftKey}`;
+        if (projKey !== mState.anchorKey) {
+          mState.anchorKey = projKey;
+          const settledPose = {
+            pos: { x: mState.curPos.x, y: mState.curPos.y, z: mState.curPos.z },
+            target: { x: mState.curTarget.x, y: mState.curTarget.y, z: mState.curTarget.z },
+            fov: mState.toFov,
+          };
+          const worldPt = momentAnchorWorld(court, momentShot, settledPose, aspect);
+          if (worldPt) {
+            probe.set(worldPt.x, worldPt.y, worldPt.z).project(camera);
+            if (probe.z <= 1) {
+              const scale = renderScale || 1;
+              onAnchorRef.current?.({
+                x: ((probe.x + 1) * 0.5) * (size.width / scale),
+                y: ((1 - probe.y) * 0.5) * (size.height / scale),
+              });
+            } else {
+              onAnchorRef.current?.(null);
+            }
+          } else {
+            onAnchorRef.current?.(null);
+          }
+        }
+      }
+      return;
+    }
+
+    if (mState.mode === 'hold') {
+      if (court && court.cut !== lastCut.current) {
+        // Explicit skip/cut while holding: return straight to broadcast framing.
+        mState.mode = 'off';
+      } else {
+        mState.t = Math.min(1, mState.t + dt / MOMENT_HOLD_DUR);
+        if (court) {
+          // Keep both the player and the ball framed during the 0.5 s hold (especially on narrow portrait).
+          const mePl = court.players.find((pl) => pl.playerId === mState.holdPlayerId);
+          const wantX = mePl ? mePl.x * 0.55 + court.ball.x * 0.45 : court.ball.x;
+          const wantZ = mePl ? mePl.z * 0.55 + court.ball.z * 0.45 : court.ball.z;
+          const wantY = Math.max(4.0, Math.min(7.5, court.ball.y * 0.5 + 2.4));
+          const track = 1 - Math.pow(0.08, dt);
+          mState.curTarget.x = THREE.MathUtils.lerp(mState.curTarget.x, wantX, track);
+          mState.curTarget.y = THREE.MathUtils.lerp(mState.curTarget.y, wantY, track);
+          mState.curTarget.z = THREE.MathUtils.lerp(mState.curTarget.z, wantZ, track);
+        }
+        camera.position.copy(mState.curPos);
+        camera.lookAt(mState.curTarget);
+        if (mState.t >= 1) {
+          mState.fromPos.copy(mState.curPos);
+          mState.fromTarget.copy(mState.curTarget);
+          mState.fromFov = camera instanceof THREE.PerspectiveCamera ? camera.fov : BASE_FOV;
+          mState.t = 0;
+          mState.dur = MOMENT_EXIT_DUR;
+          mState.mode = 'exit';
+        }
+        return;
+      }
+    }
+
+    const exitingMoment = mState.mode === 'exit';
     let instantSwitch = false;
     if (lastPreset.current !== preset) {
       if (preset.instant || lastPreset.current.instant) {
@@ -286,7 +457,6 @@ function CameraRig({
     }
 
     let cut = false;
-    const court = courtRef.current;
     if (court) {
       const portrait = THREE.MathUtils.clamp((1.1 - size.width / Math.max(1, size.height)) / 0.6, 0, 1);
       // Possessions turn over every few seconds of screen time; a lazy
@@ -345,7 +515,7 @@ function CameraRig({
       probe.set(ax * follow, 4, az * zFollow);
       probe.project(camera);
       const outOfFrame = Math.abs(probe.x) > 0.9 || Math.abs(probe.y) > 0.9;
-      if (cut || (outOfFrame && !blend.current)) {
+      if (cut || (outOfFrame && !blend.current && !exitingMoment)) {
         target.x = ax * follow;
         target.z = az * zFollow;
       }
@@ -359,45 +529,59 @@ function CameraRig({
     // the camera centered on it. Wide shots open up until they cover +-24 ft;
     // the close camera (which rides the ball) keeps the tight lens, and phone
     // landscape TV uses its own [minFov, maxFov] range (~27° on 832x384).
+    let nextFov = camera instanceof THREE.PerspectiveCamera ? camera.fov : BASE_FOV;
     if (camera instanceof THREE.PerspectiveCamera) {
       const aspect = size.width / Math.max(1, size.height);
       const refDist = activeBlend ? preset.dist : s.dist;
       const wantHalf = (preset.halfWidth ?? (preset.actionTrack ? 0 : 24)) / Math.max(1, refDist);
       const vfov = wantHalf > 0 ? THREE.MathUtils.radToDeg(2 * Math.atan(wantHalf / aspect)) : BASE_FOV;
       const fov = THREE.MathUtils.clamp(vfov, preset.minFov ?? BASE_FOV, preset.maxFov ?? 60);
-      let nextFov = camera.fov;
-      if (!fovInit.current || instantSwitch || (cut && !activeBlend)) {
+      if (!fovInit.current || instantSwitch || (cut && !activeBlend && !exitingMoment)) {
         fovInit.current = true;
         nextFov = fov;
       } else if (activeBlend) {
         nextFov = activeBlend.from.fov + (fov - activeBlend.from.fov) * blendE;
+      } else if (exitingMoment) {
+        nextFov = fov;
       } else if (Math.abs(camera.fov - fov) > 0.05) {
         nextFov = THREE.MathUtils.lerp(camera.fov, fov, k);
       }
-      if (Math.abs(camera.fov - nextFov) > 1e-3) {
-        camera.fov = nextFov;
-        camera.updateProjectionMatrix();
-      }
-      // Aim at the middle of the rectangle the HUD leaves free, shifting both
-      // horizontally (right-hand huddle/final panel) and vertically (top/bottom HUD).
-      const shiftX = insets ? Math.round(((insets.left ?? 0) - (insets.right ?? 0)) / 2) : 0;
-      const shiftY = insets ? Math.round((insets.top - insets.bottom) / 2) : 0;
-      const shiftKey = `${shiftX},${shiftY}:${size.width}x${size.height}`;
-      if (shiftKey !== viewShift.current) {
-        viewShift.current = shiftKey;
-        if (shiftX === 0 && shiftY === 0) camera.clearViewOffset();
-        else camera.setViewOffset(size.width, size.height, -shiftX, -shiftY, size.width, size.height);
-      }
     }
-    camera.position.set(
+    normalPos.set(
       target.x + Math.cos(s.angle) * s.dist * Math.cos(s.elev),
       target.y + Math.sin(s.elev) * s.dist,
       target.z + Math.sin(s.angle) * s.dist * Math.cos(s.elev),
     );
-    // Never inside the floor or the stands: the camera stays a few feet above
-    // whatever is under it, however low a drag takes it.
-    const floor = groundUnder(camera.position.x, camera.position.z) + CAMERA_CLEARANCE;
-    if (camera.position.y < floor) camera.position.y = floor;
+    const normalFloor = groundUnder(normalPos.x, normalPos.z) + CAMERA_CLEARANCE;
+    if (normalPos.y < normalFloor) normalPos.y = normalFloor;
+
+    if (exitingMoment) {
+      if (cut) {
+        mState.mode = 'off';
+      } else {
+        mState.t = Math.min(1, mState.t + dt / MOMENT_EXIT_DUR);
+        const e = smoothstep(mState.t);
+        mState.curPos.lerpVectors(mState.fromPos, normalPos, e);
+        mState.curTarget.lerpVectors(mState.fromTarget, target, e);
+        const exitFloor = groundUnder(mState.curPos.x, mState.curPos.z) + CAMERA_CLEARANCE;
+        if (mState.curPos.y < exitFloor) mState.curPos.y = exitFloor;
+        const blendedFov = mState.fromFov + (nextFov - mState.fromFov) * e;
+        if (camera instanceof THREE.PerspectiveCamera && Math.abs(camera.fov - blendedFov) > 1e-3) {
+          camera.fov = blendedFov;
+          camera.updateProjectionMatrix();
+        }
+        camera.position.copy(mState.curPos);
+        camera.lookAt(mState.curTarget);
+        if (mState.t >= 1) mState.mode = 'off';
+        return;
+      }
+    }
+
+    if (camera instanceof THREE.PerspectiveCamera && Math.abs(camera.fov - nextFov) > 1e-3) {
+      camera.fov = nextFov;
+      camera.updateProjectionMatrix();
+    }
+    camera.position.copy(normalPos);
     camera.lookAt(target);
   });
   return null;
@@ -1486,6 +1670,7 @@ function Scene({
 export default function Court3D({
   home, away, courtRef, visual, cameraView = 'iso', homeLabel, bodies, scoreboard, insets, banners,
   homeNickname, homeCity, crowd, onSound, onTap, replay, jumbo, benches, tvYear = null, quality,
+  momentShot = null, onMomentAnchor,
 }: Court3DProps) {
   const profile = QUALITY_PROFILES[quality ?? defaultQuality3D()];
   const era = eraArenaFor(tvYear);
@@ -1499,6 +1684,10 @@ export default function Court3D({
   soundRef.current = onSound;
   const onTapRef = useRef(onTap);
   onTapRef.current = onTap;
+  const onAnchorRef = useRef(onMomentAnchor);
+  onAnchorRef.current = onMomentAnchor;
+  const momentActiveRef = useRef(!!momentShot);
+  momentActiveRef.current = !!momentShot;
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
   const landscapePhone = !!box && box.h < 500 && box.w > box.h;
   const replaySide = replay?.hoopSide ?? 0;
@@ -1527,13 +1716,14 @@ export default function Court3D({
       PanResponder.create({
         onStartShouldSetPanResponder: () => true,
         onPanResponderGrant: (e: GestureResponderEvent) => {
-          camState.current.dragging = true;
+          if (!momentActiveRef.current) camState.current.dragging = true;
           const x = e.nativeEvent.pageX;
           const y = e.nativeEvent.pageY;
           last.current = { x, y };
           tapStart.current = { x, y, t: Date.now(), moved: false };
         },
         onPanResponderMove: (e: GestureResponderEvent) => {
+          if (momentActiveRef.current) return;
           const x = e.nativeEvent.pageX;
           const y = e.nativeEvent.pageY;
           const dx = x - last.current.x;
@@ -1595,7 +1785,15 @@ export default function Court3D({
             <FrameDriver />
             <color attach="background" args={['#06080f']} />
             <fog attach="fog" args={['#06080f', 175, 540]} />
-            <CameraRig stateRef={camState} preset={preset} courtRef={courtRef} insets={scaledInsets} />
+            <CameraRig
+              stateRef={camState}
+              preset={preset}
+              courtRef={courtRef}
+              insets={scaledInsets}
+              momentShot={momentShot}
+              onAnchorRef={onAnchorRef}
+              renderScale={renderScale}
+            />
             {__DEV__ ? <RenderProbe /> : null}
             {SPIKE_ENABLED ? <SkinnedSpike pbr={profile.pbr} /> : null}
             <Scene

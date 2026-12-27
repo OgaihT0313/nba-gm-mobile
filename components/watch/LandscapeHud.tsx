@@ -37,9 +37,11 @@ import {
 } from '../../services/watchDirector';
 import type { BoxPlayer, PeriodEntry } from '../../services/watchBox';
 import { TRAITS, analystAccuracy } from '../../services/staffService';
-import type { Moment } from '../../services/career/careerMoments';
+import type { Moment, MomentOption, MomentResult } from '../../services/career/careerMoments';
+import { difficultyOf, type ExecutionGrade, type TimingSpec } from '../../services/career/momentTiming';
 import type { CameraView } from '../court3d/Court3D';
 import { COLORS, FONT, darken, onAccent, ovrColor, withAlpha } from '../../src/theme/tokens';
+import MomentAction, { MomentResultCard, OptionDifficultyRow, TouchGradePill } from './MomentAction';
 import { PeriodTable, ScoreBar, TeamTag, landscapePanelWidth } from './ScoreTable';
 
 type Phase = 'huddle' | 'live' | 'final';
@@ -91,7 +93,7 @@ export interface LandscapeHudProps {
   onSkipToEnd: () => void;
   cameraView: CameraView;
   onSelectCamera: (view: CameraView) => void;
-  banner: { text: string; sub: string; color: string } | null;
+  banner: { text: string; sub: string; shortSub?: string; color: string } | null;
   replaying: boolean;
   replayInfo: ReplayCardInfo | null;
   onEndReplay: () => void;
@@ -108,7 +110,16 @@ export interface LandscapeHudProps {
     momentsSoFar: string;
     hasMoreMoments: boolean;
     activeMoment: Moment | null;
+    activeMomentChances?: { [optionId: string]: number };
+    executingMoment?: { moment: Moment; option: MomentOption; spec: TimingSpec } | null;
+    anchorPoint?: { x: number; y: number } | null;
+    touchFeedback?: { grade: ExecutionGrade; key: number } | null;
+    resultCard?: { moment: Moment; result: MomentResult } | null;
+    onDismissResultCard?: () => void;
+    momentTimingEnabled: boolean;
+    onToggleMomentTiming: () => void;
     onDecideMoment: (optionId: string) => void;
+    onCompleteExecution: (grade: ExecutionGrade) => void;
     onSkipToNextMoment: () => void;
   };
 }
@@ -307,6 +318,8 @@ const LandscapeHud: React.FC<LandscapeHudProps> = ({
   const margin = userSide === 'home' ? score.home - score.away : score.away - score.home;
   const userWon = margin > 0;
   const activeMoment = career?.activeMoment ?? null;
+  const executingMoment = career?.executingMoment ?? null;
+  const momentOpen = !!(activeMoment || executingMoment);
 
   // Native screen reader check (react-native-web always resolves true, so web
   // relies on keyboard Tab focus on HUD controls instead).
@@ -378,7 +391,7 @@ const LandscapeHud: React.FC<LandscapeHudProps> = ({
   // Returning to live play (from quarter break, timeout, replay, or career moment)
   // always reveals the controls and restarts the 5 s countdown.
   useEffect(() => {
-    if (phase === 'live' && !replaying && !activeMoment) {
+    if (phase === 'live' && !replaying && !momentOpen) {
       setControlsVisible(true);
       bumpActivity();
     } else {
@@ -386,13 +399,13 @@ const LandscapeHud: React.FC<LandscapeHudProps> = ({
       hudFocusCount.current = 0;
       setHudFocused(false);
     }
-  }, [phase, quarter, isTimeoutHuddle, replaying, activeMoment]);
+  }, [phase, quarter, isTimeoutHuddle, replaying, momentOpen]);
 
   // Court tap toggles controls on/off during live play (or dismisses the camera menu).
   useEffect(() => {
     if (tapSignal === lastTapRef.current) return;
     lastTapRef.current = tapSignal;
-    if (phase !== 'live' || replaying || activeMoment) return;
+    if (phase !== 'live' || replaying || momentOpen) return;
     if (cameraMenuOpen) {
       setCameraMenuOpen(false);
       bumpActivity();
@@ -407,7 +420,7 @@ const LandscapeHud: React.FC<LandscapeHudProps> = ({
       if (next) bumpActivity();
       return next;
     });
-  }, [tapSignal, phase, replaying, activeMoment, cameraMenuOpen, screenReader, hudFocused]);
+  }, [tapSignal, phase, replaying, momentOpen, cameraMenuOpen, screenReader, hudFocused]);
 
   // Auto-hide after 5 s of live play without input, unless a menu, screen reader, or web keyboard focus is active.
   useEffect(() => {
@@ -415,10 +428,10 @@ const LandscapeHud: React.FC<LandscapeHudProps> = ({
       setControlsVisible(true);
       return;
     }
-    if (phase !== 'live' || replaying || activeMoment || !controlsVisible || cameraMenuOpen) return;
+    if (phase !== 'live' || replaying || momentOpen || !controlsVisible || cameraMenuOpen) return;
     const id = setTimeout(() => setControlsVisible(false), AUTO_HIDE_MS);
     return () => clearTimeout(id);
-  }, [phase, replaying, activeMoment, controlsVisible, cameraMenuOpen, screenReader, hudFocused, activityTick]);
+  }, [phase, replaying, momentOpen, controlsVisible, cameraMenuOpen, screenReader, hudFocused, activityTick]);
 
   // Fade faded-out live controls in ~200 ms on the native driver.
   useEffect(() => {
@@ -741,6 +754,54 @@ const LandscapeHud: React.FC<LandscapeHudProps> = ({
               <Text style={{ fontFamily: FONT.body500, fontSize: 13, lineHeight: 18, color: COLORS.muted }}>
                 O anel amarelo no chão é você.
               </Text>
+              <Pressable
+                accessibilityRole="switch"
+                accessibilityLabel="Toque no tempo certo"
+                aria-checked={career.momentTimingEnabled && !screenReader}
+                aria-disabled={screenReader}
+                onPress={screenReader ? undefined : career.onToggleMomentTiming}
+                className="active:opacity-75"
+                style={{
+                  marginTop: 4,
+                  minHeight: 48,
+                  borderRadius: 12,
+                  paddingVertical: 9,
+                  paddingHorizontal: 12,
+                  backgroundColor: COLORS.surface2,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 10,
+                  opacity: screenReader ? 0.6 : 1,
+                }}
+              >
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 15, color: COLORS.text }}>
+                    Toque no tempo certo
+                  </Text>
+                  <Text numberOfLines={2} style={{ fontFamily: FONT.body500, fontSize: 13, lineHeight: 17, color: COLORS.textSoft }}>
+                    {screenReader
+                      ? 'Desligado com leitor de tela'
+                      : career.momentTimingEnabled
+                        ? 'Você executa cada lance no tempo certo'
+                        : 'Resolve direto pelo seu atributo'}
+                  </Text>
+                </View>
+                <View
+                  style={{
+                    width: 44,
+                    height: 26,
+                    borderRadius: 13,
+                    backgroundColor: career.momentTimingEnabled && !screenReader ? darken(COLORS.good, 0.25) : COLORS.bg,
+                    borderWidth: career.momentTimingEnabled && !screenReader ? 0 : 1,
+                    borderColor: COLORS.ghostBorder,
+                    justifyContent: 'center',
+                    paddingHorizontal: 3,
+                    alignItems: career.momentTimingEnabled && !screenReader ? 'flex-end' : 'flex-start',
+                  }}
+                >
+                  <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: COLORS.text }} />
+                </View>
+              </Pressable>
             </ScrollView>
 
             <Pressable
@@ -779,8 +840,10 @@ const LandscapeHud: React.FC<LandscapeHudProps> = ({
       : margin < 0
         ? `Perdendo por ${-margin}`
         : 'Jogo empatado';
+    // Timeout is deducted on resume (startQuarter), so display what remains after this one.
+    const remainingAfterTimeout = Math.max(0, timeoutsLeft - 1);
     const baseSub = isTimeoutHuddle
-      ? `Restam ${timeoutsLeft}`
+      ? (remainingAfterTimeout === 1 ? 'Resta 1' : `Restam ${remainingAfterTimeout}`)
       : quarter === 1
         ? 'Plano do 1º quarto'
         : `${marginLabel} · ${timeoutsLeft} tempo${timeoutsLeft === 1 ? '' : 's'}`;
@@ -1265,10 +1328,36 @@ const LandscapeHud: React.FC<LandscapeHudProps> = ({
   }
 
   /* ---------------------------------------------------------------- */
-  /* Screen 11: Career Active Moment                                  */
+  /* Screens 9-12: Career Active Moment (Choose + Execute)            */
   /* ---------------------------------------------------------------- */
   const liveScoreW = Math.min(320, Math.max(264, winW - padL - padR - 256));
   const liveCenterClock = `${shortPeriodLabel(quarter)} · ${clockText}`;
+
+  if (phase === 'live' && executingMoment && career) {
+    return (
+      <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+        <View pointerEvents="box-none" style={{ position: 'absolute', top: padT, left: 0, right: 0, alignItems: 'center' }}>
+          <ScoreBar
+            home={home}
+            away={away}
+            score={score}
+            userSide={userSide}
+            centerLabel={liveCenterClock}
+            width={liveScoreW}
+          />
+        </View>
+        <MomentAction
+          option={executingMoment.option}
+          spec={executingMoment.spec}
+          layout="landscape"
+          insets={insets}
+          topOffset={padT + 44 + 12}
+          anchorPoint={career.anchorPoint}
+          onComplete={career.onCompleteExecution}
+        />
+      </View>
+    );
+  }
 
   if (phase === 'live' && activeMoment && career) {
     const split = Math.ceil(activeMoment.options.length / 2);
@@ -1283,23 +1372,25 @@ const LandscapeHud: React.FC<LandscapeHudProps> = ({
 
     const renderOption = (o: Moment['options'][number]) => {
       const longLabel = o.label.length > 20;
+      const chance = career.activeMomentChances?.[o.id] ?? 0.45;
+      const diff = difficultyOf(chance);
       return (
         <Pressable
           key={o.id}
           accessibilityRole="button"
-          accessibilityLabel={`${o.label}. ${o.detail}`}
+          accessibilityLabel={`${o.label}. ${diff.label}. ${o.detail}`}
           onPress={() => career.onDecideMoment(o.id)}
           className="active:opacity-75"
           style={{
-            minHeight: 64,
+            minHeight: 66,
             borderRadius: 14,
             paddingHorizontal: 14,
             paddingVertical: 8,
             backgroundColor: cardBg,
             borderWidth: 1.5,
-            borderColor: COLORS.dim,
+            borderColor: '#6B6872',
             justifyContent: 'center',
-            gap: 2,
+            gap: 6,
           }}
         >
           <Text
@@ -1314,9 +1405,7 @@ const LandscapeHud: React.FC<LandscapeHudProps> = ({
           >
             {o.label}
           </Text>
-          <Text numberOfLines={2} style={{ fontFamily: FONT.body500, fontSize: 13, lineHeight: 16, color: COLORS.textSoft }}>
-            {o.detail}
-          </Text>
+          <OptionDifficultyRow chance={chance} />
         </Pressable>
       );
     };
@@ -1334,12 +1423,37 @@ const LandscapeHud: React.FC<LandscapeHudProps> = ({
           />
         </View>
 
+        {!screenReader ? (
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityLabel="Toque no tempo certo"
+            aria-checked={career.momentTimingEnabled}
+            onPress={career.onToggleMomentTiming}
+            className="active:opacity-75"
+            style={{
+              position: 'absolute',
+              top: padT,
+              right: padR,
+              height: 44,
+              minWidth: 44,
+              paddingHorizontal: 12,
+              borderRadius: 12,
+              backgroundColor: glassBg,
+              justifyContent: 'center',
+            }}
+          >
+            <Text style={{ fontFamily: FONT.cond700, fontSize: 13, letterSpacing: 0.7, color: career.momentTimingEnabled ? COLORS.good : COLORS.textSoft, textTransform: 'uppercase' }}>
+              Toque: {career.momentTimingEnabled ? 'Ligado' : 'Desligado'}
+            </Text>
+          </Pressable>
+        ) : null}
+
         <View
           style={{
             position: 'absolute',
             left: padL,
             top: padT + 44 + 10,
-            maxWidth: Math.min(240, Math.round(winW * 0.34)),
+            maxWidth: Math.min(230, Math.round(winW * 0.34)),
             borderRadius: 12,
             paddingVertical: 10,
             paddingHorizontal: 14,
@@ -1347,8 +1461,8 @@ const LandscapeHud: React.FC<LandscapeHudProps> = ({
             gap: 2,
           }}
         >
-          <Text style={{ fontFamily: FONT.cond700, fontSize: 13, letterSpacing: 1.1, color: COLORS.warn, textTransform: 'uppercase' }}>
-            Seu lance · {kindLabel}
+          <Text style={{ fontFamily: FONT.cond700, fontSize: 13, letterSpacing: 1.0, color: COLORS.warn, textTransform: 'uppercase' }}>
+            Leia a defesa · {kindLabel}
           </Text>
           <Text style={{ fontFamily: FONT.body500, fontSize: 14, lineHeight: 19, color: COLORS.text }}>
             {activeMoment.read}
@@ -1436,7 +1550,7 @@ const LandscapeHud: React.FC<LandscapeHudProps> = ({
                   minimumFontScale={0.78}
                   style={{ fontFamily: FONT.cond700, fontSize: 15, color: banner.color }}
                 >
-                  {banner.text} · {banner.sub}
+                  {banner.text} · {banner.shortSub ?? banner.sub}
                 </Text>
               ) : null}
             </>
@@ -1446,7 +1560,7 @@ const LandscapeHud: React.FC<LandscapeHudProps> = ({
                 {banner.text}
               </Text>
               <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 14, color: COLORS.text }}>
-                {banner.sub}
+                {banner.shortSub ?? banner.sub}
               </Text>
             </>
           ) : null}
@@ -1471,13 +1585,21 @@ const LandscapeHud: React.FC<LandscapeHudProps> = ({
             {banner.text}
           </Text>
           <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 14, color: COLORS.text }}>
-            {banner.sub}
+            {banner.shortSub ?? banner.sub}
           </Text>
         </View>
       ) : null}
 
-      {/* Bottom-left: Career "Você" card (always stays) OR GM 5-player energy bar / exhausted alert */}
+      {/* Bottom-left: Career Result Card (when a moment lands) or "Você" card, OR GM 5-player energy bar / exhausted alert */}
       {career ? (
+        career.resultCard ? (
+          <MomentResultCard
+            moment={career.resultCard.moment}
+            result={career.resultCard.result}
+            onDismiss={career.onDismissResultCard ?? (() => {})}
+            style={{ position: 'absolute', left: padL, bottom: padB, maxWidth: Math.min(270, winW - padL - padR - 200) }}
+          />
+        ) : (
         <View
           accessibilityLabel={`Você, ${career.mePlayer?.name ?? ''}, ${meOnCourt ? `fôlego ${Math.round(meEnergy)}` : 'no banco'}, ${career.meStats.pts} pontos, ${career.meStats.ast} assistências`}
           style={{
@@ -1530,6 +1652,7 @@ const LandscapeHud: React.FC<LandscapeHudProps> = ({
             </Text>
           </View>
         </View>
+        )
       ) : (
         <>
           {liveFive.length === 5 ? (
@@ -1607,6 +1730,14 @@ const LandscapeHud: React.FC<LandscapeHudProps> = ({
           ) : null}
         </>
       )}
+
+      {/* Immediate timing-grade callout near the action button while the play unfolds */}
+      {career?.touchFeedback ? (
+        <TouchGradePill
+          grade={career.touchFeedback.grade}
+          style={{ position: 'absolute', right: padR, bottom: padB + 58 }}
+        />
+      ) : null}
 
       {/* Bottom-right actions */}
       <View
