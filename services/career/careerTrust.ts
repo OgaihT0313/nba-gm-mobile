@@ -147,14 +147,95 @@ export const TRAINING_META: Record<CareerState['training'], { label: string; blu
   rest: { label: 'Descanso', blurb: 'Recupera o desgaste acumulado e reduz o risco de lesão.' },
 };
 
+/** Standout games already logged since the last weekly training tick. */
+export const standoutGamesThisWeek = (s: CareerState): number => {
+  const p = s.league.players[s.meId];
+  if (!p) return 0;
+  const week = s.games.filter((g) => g.day > s.lastTrainingDay);
+  return week.filter((g) => g.line && gameScore(g.line) - expectedGameScore(p.ovr, g.line.min) >= 7).length;
+};
+
+/** Days until the next weekly training payout (0 if the regular season is not active). */
+export const daysToNextTraining = (s: CareerState): number => {
+  if (s.league.status !== 'active') return 0;
+  return Math.max(1, TRAINING_DAYS - (s.league.gamesPlayed - s.lastTrainingDay));
+};
+
+export interface TrainingFocusNumbers {
+  id: CareerState['training'];
+  label: string;
+  /** Real weekly gain from applyWeeklyTraining (devPoints / trust / stamina). */
+  devPoints: number;
+  trustDelta: number;
+  staminaDelta: number;
+  /** Short concrete summary line of the real weekly effect. */
+  weeklyLine: string;
+  /** Short secondary note (offseason / wear effect). */
+  extraLine: string;
+}
+
+/** Exact per-week numbers matching applyWeeklyTraining for all 5 focuses. */
+export const weeklyTrainingPreview = (s: CareerState): TrainingFocusNumbers[] => {
+  const p = s.league.players[s.meId];
+  const young = p && p.age <= 23 ? 1 : 0;
+  const pts = 1 + young;
+  const ptWord = pts === 1 ? 'ponto' : 'pontos';
+  return [
+    {
+      id: 'shooting',
+      label: TRAINING_META.shooting.label,
+      devPoints: pts,
+      trustDelta: 0,
+      staminaDelta: 0,
+      weeklyLine: `+${pts} ${ptWord} de evolução por semana`,
+      extraLine: 'No verão, puxa a evolução para o ataque.',
+    },
+    {
+      id: 'defense',
+      label: TRAINING_META.defense.label,
+      devPoints: pts,
+      trustDelta: 0,
+      staminaDelta: 0,
+      weeklyLine: `+${pts} ${ptWord} de evolução por semana`,
+      extraLine: 'No verão, puxa a evolução para a defesa.',
+    },
+    {
+      id: 'physical',
+      label: TRAINING_META.physical.label,
+      devPoints: pts,
+      trustDelta: 0,
+      staminaDelta: 0,
+      weeklyLine: `+${pts} ${ptWord} de evolução por semana`,
+      extraLine: 'Segura o desgaste do corpo com a idade.',
+    },
+    {
+      id: 'film',
+      label: TRAINING_META.film.label,
+      devPoints: 0,
+      trustDelta: 1.5,
+      staminaDelta: 0,
+      weeklyLine: '+1,5 de confiança do técnico por semana',
+      extraLine: 'Não gera pontos fixos de evolução.',
+    },
+    {
+      id: 'rest',
+      label: TRAINING_META.rest.label,
+      devPoints: 0,
+      trustDelta: 0,
+      staminaDelta: 15,
+      weeklyLine: '+15% de fôlego por semana',
+      extraLine: 'Reduz o desgaste acumulado e o risco de lesão.',
+    },
+  ];
+};
+
 /** One week of training, applied every TRAINING_DAYS days of the season. */
 export const applyWeeklyTraining = (s: CareerState): CareerState => {
   const p = s.league.players[s.meId];
   const base = { ...s, lastTrainingDay: s.league.gamesPlayed };
   if (!p) return base;
   // A good week on the floor counts too: games well above what's expected.
-  const week = s.games.filter((g) => g.day > s.lastTrainingDay);
-  const standout = week.filter((g) => g.line && gameScore(g.line) - expectedGameScore(p.ovr, g.line.min) >= 7).length;
+  const standout = standoutGamesThisWeek(s);
   if (s.training === 'film') return { ...base, trust: clamp(s.trust + 1.5, 0, 100), devPoints: s.devPoints + standout };
   if (s.training === 'rest') {
     const rested = { ...p, load: Math.max(0, (p.load ?? 0) - 15) };
@@ -190,6 +271,28 @@ export const canSpend = (s: CareerState, key: AttrKey): { ok: boolean; reason?: 
 };
 
 const sumSpent = (spent: CareerState['spent'], keys: AttrKey[]) => keys.reduce((n, k) => n + (spent[k] ?? 0), 0);
+
+/** Progress toward the next +1 Ataque and +1 Defesa (every 4 attribute points spent). */
+export const ratingProgress = (s: CareerState): {
+  perRating: number;
+  offDone: number;
+  offLeft: number;
+  defDone: number;
+  defLeft: number;
+} => {
+  const ath = s.spent.athleticism ?? 0;
+  const offUnits = sumSpent(s.spent, OFF_ATTRS) + Math.floor(ath / 2);
+  const defUnits = sumSpent(s.spent, DEF_ATTRS) + Math.ceil(ath / 2);
+  const offDone = offUnits % ATTR_PER_RATING;
+  const defDone = defUnits % ATTR_PER_RATING;
+  return {
+    perRating: ATTR_PER_RATING,
+    offDone,
+    offLeft: ATTR_PER_RATING - offDone,
+    defDone,
+    defLeft: ATTR_PER_RATING - defDone,
+  };
+};
 
 export const spendPoint = (s: CareerState, key: AttrKey): CareerState => {
   if (!canSpend(s, key).ok) return s;

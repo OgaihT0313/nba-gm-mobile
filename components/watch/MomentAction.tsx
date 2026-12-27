@@ -38,37 +38,45 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 
 const HARD_CORAL = '#FF7A7F';
 
-/** Zone-width bar + Fácil/Médio/Difícil tag shown inside each moment choice card. */
-export const OptionDifficultyRow: React.FC<{ chance: number }> = ({ chance }) => {
+/** Zone-width bar + Fácil/Médio/Difícil tag (+ optional active skill badge) shown inside each moment choice card. */
+export const OptionDifficultyRow: React.FC<{ chance: number; skillTags?: string[] }> = ({ chance, skillTags }) => {
   const { tier, label, width } = difficultyOf(chance);
   const color = tier === 'easy' ? COLORS.good : tier === 'medium' ? COLORS.warn : HARD_CORAL;
   const pct = Math.round(width * 100);
   const leftPct = Math.round(((1 - width) / 2) * 100);
+  const tagText = skillTags && skillTags.length > 0 ? skillTags.slice(0, 2).join(' · ') : null;
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
-      <View
-        style={{
-          width: 78,
-          height: 9,
-          borderRadius: 5,
-          backgroundColor: '#4A4A52',
-          overflow: 'hidden',
-        }}
-      >
+    <View style={{ gap: 3 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
         <View
           style={{
-            position: 'absolute',
-            top: 0,
-            bottom: 0,
-            left: `${leftPct}%`,
-            width: `${pct}%`,
-            backgroundColor: color,
+            width: 78,
+            height: 9,
+            borderRadius: 5,
+            backgroundColor: '#4A4A52',
+            overflow: 'hidden',
           }}
-        />
+        >
+          <View
+            style={{
+              position: 'absolute',
+              top: 0,
+              bottom: 0,
+              left: `${leftPct}%`,
+              width: `${pct}%`,
+              backgroundColor: color,
+            }}
+          />
+        </View>
+        <Text style={{ fontFamily: FONT.cond700, fontSize: 14, lineHeight: 16, color }}>
+          {label}
+        </Text>
       </View>
-      <Text style={{ fontFamily: FONT.cond700, fontSize: 14, lineHeight: 16, color }}>
-        {label}
-      </Text>
+      {tagText ? (
+        <Text style={{ fontFamily: FONT.cond700, fontSize: 13, lineHeight: 15, color: COLORS.good }}>
+          {tagText}
+        </Text>
+      ) : null}
     </View>
   );
 };
@@ -76,8 +84,10 @@ export const OptionDifficultyRow: React.FC<{ chance: number }> = ({ chance }) =>
 /** Brief timing-only callout shown right on release/tap without spoiling make/miss. */
 export const TouchGradePill: React.FC<{
   grade: ExecutionGrade;
+  /** Short note when a skill rescued the timing error (e.g. Troca de mão). */
+  note?: string;
   style?: StyleProp<ViewStyle>;
-}> = ({ grade, style }) => {
+}> = ({ grade, note, style }) => {
   const color = grade === 'perfect' ? COLORS.good : grade === 'close' ? COLORS.warn : HARD_CORAL;
   return (
     <View
@@ -93,6 +103,7 @@ export const TouchGradePill: React.FC<{
           borderColor: color,
           justifyContent: 'center',
           alignItems: 'center',
+          gap: 1,
         },
         style,
       ]}
@@ -109,6 +120,18 @@ export const TouchGradePill: React.FC<{
       >
         {touchFeedbackLabel(grade)}
       </Text>
+      {note ? (
+        <Text
+          style={{
+            fontFamily: FONT.cond700,
+            fontSize: 13,
+            lineHeight: 15,
+            color: COLORS.good,
+          }}
+        >
+          {note}
+        </Text>
+      ) : null}
     </View>
   );
 };
@@ -122,10 +145,11 @@ export const MomentResultCard: React.FC<{
 }> = ({ moment, result, onDismiss, style }) => {
   const copy = resultCardCopy(moment.kind, result);
   const eyebrowColor = copy.tone === 'good' ? COLORS.good : copy.tone === 'bad' ? HARD_CORAL : COLORS.warn;
+  const skillsLine = result.skillsUsed && result.skillsUsed.length > 0 ? result.skillsUsed.join(' · ') : null;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${copy.eyebrow}. ${copy.headline}. ${copy.body}. Toque para fechar`}
+      accessibilityLabel={`${copy.eyebrow}. ${copy.headline}. ${copy.body}${skillsLine ? `. Habilidade: ${skillsLine}` : ''}. Toque para fechar`}
       onPress={onDismiss}
       className="active:opacity-85"
       style={[
@@ -179,6 +203,19 @@ export const MomentResultCard: React.FC<{
       >
         {copy.body}
       </Text>
+      {skillsLine ? (
+        <Text
+          style={{
+            marginTop: 2,
+            fontFamily: FONT.cond700,
+            fontSize: 13,
+            lineHeight: 16,
+            color: COLORS.good,
+          }}
+        >
+          {skillsLine}
+        </Text>
+      ) : null}
     </Pressable>
   );
 };

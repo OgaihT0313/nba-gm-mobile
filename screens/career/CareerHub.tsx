@@ -22,8 +22,8 @@ import { useDesktop } from '../../components/desktop/useDesktop';
 import PlayerPreview from '../../components/court3d/PlayerPreview';
 import type { CareerState, WeeklyTraining } from '../../services/career/careerTypes';
 import { me, myTeam, nextGame, seasonLabel } from '../../services/career/careerLeague';
-import { roleOf, TRAINING_META, canSpend, pointCost, getRotationWeightsFor, staminaInfo } from '../../services/career/careerTrust';
-import { styleById } from '../../services/career/careerCreate';
+import { roleOf, TRAINING_META, getRotationWeightsFor, staminaInfo } from '../../services/career/careerTrust';
+import { hasAvailableSkill, type SkillId } from '../../services/career/careerSkills';
 import { lookFromSeed, normalizeCareerLook } from '../../services/career/careerLook';
 import { contractEnding, extensionOffer, lockerHome } from '../../services/career/careerLife';
 import { canRetire, LAST_AGE } from '../../services/career/careerLegacy';
@@ -32,9 +32,10 @@ import { nextMatchupLine, staminaOf } from '../../services/career/careerStories'
 import { STAFF_ROLES, ROLE_LABEL, trainerDurationMult } from '../../services/staffService';
 import { MemberCard } from '../../components/StaffPanel';
 import {
-  Page, Label, Title, Body, Box, Option, Bar, Tabs, Cta, Ghost, CareerChrome,
+  Page, Label, Title, Body, Box, Option, Tabs, Cta, Ghost, CareerChrome,
   CareerIcon, type CareerIconName,
 } from './careerUi';
+import CareerEvolution from './CareerEvolution';
 import { LifeTab, ExtensionCard, OffersCard, extensionOpen, type LifeActions } from './CareerLife';
 import { LegacyBoxes } from './CareerLegacy';
 
@@ -46,11 +47,6 @@ const TABS: { id: Tab; label: string; icon: CareerIconName }[] = [
   { id: 'vida', label: 'Vida', icon: 'vida' },
   { id: 'carreira', label: 'Legado', icon: 'legado' },
 ];
-
-const ATTR_LABEL: Record<keyof PlayerAttributes, string> = {
-  shooting: 'Arremesso', finishing: 'Finalização', playmaking: 'Armação', perimeterD: 'Def. perímetro',
-  interiorD: 'Def. interior', rebounding: 'Rebote', athleticism: 'Atletismo',
-};
 
 const WEEKDAYS = ['SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB', 'DOM'] as const;
 
@@ -64,6 +60,7 @@ export interface HubActions extends LifeActions {
   nextSeason: () => void;
   setTraining: (t: WeeklyTraining) => void;
   spend: (k: keyof PlayerAttributes) => void;
+  openSkill: (id: SkillId) => void;
   openStory: () => void;
   openPress: () => void;
   exit: () => void;
@@ -71,7 +68,6 @@ export interface HubActions extends LifeActions {
 
 const trustLabel = (t: number) => (t >= 75 ? 'O técnico confia em você' : t >= 58 ? 'Ganhando a confiança' : t >= 42 ? 'Ainda te avaliando' : t >= 25 ? 'Pouca confiança' : 'Na geladeira');
 const trustColor = (t: number) => (t >= 58 ? COLORS.good : t >= 42 ? COLORS.text : t >= 25 ? COLORS.warn : COLORS.bad);
-const staminaColor = (s: number) => (s > 72 ? COLORS.good : s >= 42 ? COLORS.text : COLORS.warn);
 const fmtDec = (v: number, d = 1) => v.toFixed(d).replace('.', ',');
 const moneyM = (v: number) => `$${(v / 1_000_000).toFixed(1).replace('.', ',')}M`;
 
@@ -174,13 +170,15 @@ const CareerHub: React.FC<{
   const posLabel = p ? (POSITIONS[p.pos] ?? p.pos) : '';
   const meta = `${team ? getTeamNickname(team) : 'Sem time'} · ${seasonLabel(career)}`;
   const hasTodayAlert = !!career.story || !!career.press || extensionOpen(career) || (career.league.status === 'offseason' && contractEnding(career));
+  const hasSkillReady = useMemo(() => hasAvailableSkill(career), [career]);
+  const isEvoTab = tab === 'treino';
 
   const body = (
     <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
       {tab === 'hoje' ? (
         <Today career={career} busy={busy} suspend3D={suspend3D || !!busy} actions={actions} />
       ) : null}
-      {tab === 'treino' ? <Training career={career} actions={actions} /> : null}
+      {tab === 'treino' ? <CareerEvolution career={career} actions={actions} /> : null}
       {tab === 'time' ? <TeamTab career={career} /> : null}
       {tab === 'vida' ? <LifeTab career={career} actions={actions} /> : null}
       {tab === 'carreira' ? <CareerTab career={career} actions={actions} /> : null}
@@ -209,12 +207,13 @@ const CareerHub: React.FC<{
             {TABS.map((item) => {
               const active = tab === item.id;
               const ink = active ? COLORS.text : COLORS.muted;
-              const showDot = item.id === 'hoje' && hasTodayAlert;
+              const showDot = (item.id === 'hoje' && hasTodayAlert) || (item.id === 'treino' && hasSkillReady);
+              const dotReason = item.id === 'treino' ? 'habilidade disponível' : 'novidade pendente';
               return (
                 <Pressable
                   key={item.id}
                   accessibilityRole="tab"
-                  accessibilityLabel={showDot ? `${item.label}, novidade pendente` : item.label}
+                  accessibilityLabel={showDot ? `${item.label}, ${dotReason}` : item.label}
                   aria-selected={active}
                   onPress={() => setTab(item.id)}
                   className="active:opacity-75"
@@ -266,8 +265,9 @@ const CareerHub: React.FC<{
             })}
           </View>
 
-          {/* Conteúdo: faixa do topo + aba ativa */}
+          {/* Conteúdo: faixa do topo (substituída pelas abas na Evolução) + aba ativa */}
           <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+            {isEvoTab ? null : (
             <LandscapeTopBar
               includeTopInset
               left={(
@@ -329,6 +329,7 @@ const CareerHub: React.FC<{
                 </View>
               )}
             />
+            )}
             {body}
           </View>
         </View>
@@ -361,12 +362,13 @@ const CareerHub: React.FC<{
               </View>
               {TABS.map((t) => {
                 const on = t.id === tab;
-                const showDot = t.id === 'hoje' && hasTodayAlert;
+                const showDot = (t.id === 'hoje' && hasTodayAlert) || (t.id === 'treino' && hasSkillReady);
+                const dotReason = t.id === 'treino' ? 'habilidade disponível' : 'novidade pendente';
                 return (
                   <Pressable
                     key={t.id}
                     accessibilityRole="tab"
-                    accessibilityLabel={showDot ? `${t.label}, novidade pendente` : t.label}
+                    accessibilityLabel={showDot ? `${t.label}, ${dotReason}` : t.label}
                     aria-selected={on}
                     onPress={() => setTab(t.id)}
                     className="active:opacity-75"
@@ -398,15 +400,22 @@ const CareerHub: React.FC<{
     );
   }
 
-  // Em pé: barra de contexto no topo + abas embaixo.
+  // Em pé: barra de contexto no topo (substituída pelas abas na Evolução) + abas embaixo.
+  const portraitTabs = TABS.map((t) => {
+    const dot = (t.id === 'hoje' && hasTodayAlert) || (t.id === 'treino' && hasSkillReady);
+    const dotReason = t.id === 'treino' ? 'habilidade disponível' : 'novidade pendente';
+    return { ...t, dot, a11yLabel: dot ? `${t.label}, ${dotReason}` : t.label };
+  });
   return (
     <CareerChrome.Provider value={{ framed: true }}>
       <View style={{ flex: 1, backgroundColor: COLORS.bg }}>
-        <View style={{ paddingTop: insets.top, backgroundColor: COLORS.bg }}>
-          <ContextBar title="Minha carreira" meta={meta} onBack={actions.exit} backA11y="Início e saves" />
-        </View>
+        {isEvoTab ? null : (
+          <View style={{ paddingTop: insets.top, backgroundColor: COLORS.bg }}>
+            <ContextBar title="Minha carreira" meta={meta} onBack={actions.exit} backA11y="Início e saves" />
+          </View>
+        )}
         {body}
-        <Tabs tabs={TABS} active={tab} onChange={setTab} accent={accent.primary} />
+        <Tabs tabs={portraitTabs} active={tab} onChange={setTab} accent={accent.primary} />
       </View>
     </CareerChrome.Provider>
   );
@@ -1438,58 +1447,6 @@ const Today: React.FC<{
         </Box>
       ) : null}
       {sheets}
-    </Page>
-  );
-};
-
-/* ------------------------------------------------------------------ */
-/* Evolução (antigo Treino)                                             */
-/* ------------------------------------------------------------------ */
-
-const Training: React.FC<{ career: CareerState; actions: HubActions }> = ({ career, actions }) => {
-  const p = me(career)!;
-  const style = styleById(career.creation.style);
-  return (
-    <Page>
-      <Label>Evolução · semana a semana</Label>
-      <Title>Evolução</Title>
-      <Box>
-        <Label>Foco da semana</Label>
-        <View style={{ gap: 6 }}>
-          {(Object.keys(TRAINING_META) as WeeklyTraining[]).map((t) => (
-            <Option key={t} label={TRAINING_META[t].label} sub={TRAINING_META[t].blurb} active={career.training === t} onPress={() => actions.setTraining(t)} />
-          ))}
-        </View>
-      </Box>
-      <Box>
-        <View className="flex-row items-center justify-between">
-          <Label>Pontos de evolução</Label>
-          <Text style={{ fontFamily: FONT.cond800, fontSize: 22, color: COLORS.text }}>{career.devPoints}</Text>
-        </View>
-        <Body size={13}>Vêm do treino, de objetivos cumpridos e de jogos de destaque. Cada ponto de atributo custa mais quanto melhor você já é nele; a cada quatro, sobe o seu ataque ou a sua defesa.</Body>
-        <View style={{ gap: 8, marginTop: 4 }}>
-          {(Object.keys(ATTR_LABEL) as (keyof PlayerAttributes)[]).map((k) => {
-            const v = p.attributes?.[k] ?? 60;
-            const ok = canSpend(career, k);
-            return (
-              <Bar key={k} label={ATTR_LABEL[k]} value={v}
-                color={style.strengths.includes(k) ? COLORS.good : k === style.weakness ? COLORS.warn : COLORS.text}
-                right={(
-                  <Pressable accessibilityRole="button" accessibilityLabel={`Melhorar ${ATTR_LABEL[k]}`} onPress={ok.ok ? () => actions.spend(k) : undefined} className="active:opacity-70"
-                    style={{ minWidth: 56, minHeight: 36, borderRadius: 8, backgroundColor: ok.ok ? COLORS.text : COLORS.sunken, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 }}>
-                    <Text style={{ fontFamily: FONT.cond800, fontSize: 14, color: ok.ok ? COLORS.bg : COLORS.dim }}>+1 · {pointCost(v)}</Text>
-                  </Pressable>
-                )} />
-            );
-          })}
-        </View>
-        {p.ovr >= career.ceiling ? <Body color={COLORS.warn}>Você chegou ao teto do seu talento por enquanto. Os pontos ficam guardados.</Body> : null}
-      </Box>
-      <Box>
-        <View className="flex-row justify-between"><Label>Ataque</Label><Text style={{ fontFamily: FONT.cond800, fontSize: 18, color: COLORS.text }}>{p.off}</Text></View>
-        <View className="flex-row justify-between"><Label>Defesa</Label><Text style={{ fontFamily: FONT.cond800, fontSize: 18, color: COLORS.text }}>{p.def}</Text></View>
-        <View className="flex-row justify-between"><Label>Fôlego</Label><Text style={{ fontFamily: FONT.cond800, fontSize: 18, color: staminaColor(staminaOf(career)) }}>{staminaOf(career)}%</Text></View>
-      </Box>
     </Page>
   );
 };

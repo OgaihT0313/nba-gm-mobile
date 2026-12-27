@@ -34,7 +34,8 @@ import {
 } from '../services/watchDirector';
 import { ROLE_LABEL, TRAITS, analystAccuracy } from '../services/staffService';
 import {
-  attributeChanceOf,
+  cardChanceOf,
+  cardSkillTags,
   chanceOf,
   scheduleMomentsForQuarter,
   stageOf,
@@ -43,6 +44,7 @@ import {
   type MomentOption,
   type MomentResult,
 } from '../services/career/careerMoments';
+import type { CareerGameSkillState } from '../services/career/careerSkills';
 import { anchorForOption, createTimingSpec, difficultyOf, type TimingSpec } from '../services/career/momentTiming';
 import { selectPassTarget } from '../services/career/momentCamera';
 import { loadMomentTiming, saveMomentTiming } from '../services/prefsService';
@@ -193,6 +195,8 @@ interface WatchGameScreenProps {
   career?: {
     meId: string;
     moments: Moment[];
+    /** Per-game skill state (Mão quente streak, Troca de mão availability). */
+    skillState?: CareerGameSkillState;
     /** Decides one; the career keeps the result. */
     onMoment: (m: Moment, optionId: string, execution?: ExecutionGrade) => MomentResult;
   };
@@ -344,7 +348,7 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
   const [executingMoment, setExecutingMoment] = useState<{ moment: Moment; option: MomentOption; spec: TimingSpec; targetPlayerId?: string } | null>(null);
   const [anchorPoint, setAnchorPoint] = useState<{ x: number; y: number } | null>(null);
   const [momentCardH, setMomentCardH] = useState(0);
-  const [touchFeedback, setTouchFeedback] = useState<{ grade: ExecutionGrade; key: number } | null>(null);
+  const [touchFeedback, setTouchFeedback] = useState<{ grade: ExecutionGrade; note?: string; key: number } | null>(null);
   const pendingResultCard = useRef<{ quarter: number; at: number; moment: Moment; result: MomentResult } | null>(null);
   const [resultCard, setResultCard] = useState<{ moment: Moment; result: MomentResult } | null>(null);
   const [momentTimingEnabled, setMomentTimingEnabled] = useState<boolean>(() => loadMomentTiming());
@@ -1052,6 +1056,7 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
         points: st.points,
         shotKind: st.shotKind,
         rim: st.rim,
+        preferDunk: st.dunk,
         assistId: st.assist ? career.meId : undefined,
       }) ?? restagePossession(planRef.current, players, {
         side: tripSide,
@@ -1061,6 +1066,7 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
         made: st.made,
         points: st.points,
         shotKind: st.shotKind,
+        preferDunk: st.dunk,
         assistId: st.assist ? career.meId : undefined,
         after: clockRef.current,
       });
@@ -1083,7 +1089,15 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
       if (r.success && r.pts >= 2) sound.current?.swish();
     }
     setMomentLog((l) => [...l, r]);
-    if (execution) setTouchFeedback({ grade: execution, key: Date.now() });
+    if (execution) {
+      const effectiveGrade = r.execution ?? execution;
+      const rescuedByCrossover = (execution === 'early' || execution === 'late') && effectiveGrade === 'close';
+      setTouchFeedback({
+        grade: effectiveGrade,
+        note: rescuedByCrossover ? 'Troca de mão salvou' : undefined,
+        key: Date.now(),
+      });
+    }
     setExecutingMoment(null);
     setAnchorPoint(null);
     setActiveMoment(null);
@@ -1110,8 +1124,13 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
       return;
     }
     const mePlayer = players[career.meId];
-    // Execution uses the real chance (including read bonus/penalty), so a good read widens the zone.
-    const chance = mePlayer ? chanceOf(activeMoment, option, mePlayer, players[activeMoment.defenderId]) : 0.45;
+    // Execution uses the real chance (including read bonus/penalty and active skills), so a good read and skills widen the zone.
+    const chance = mePlayer
+      ? chanceOf(activeMoment, option, mePlayer, players[activeMoment.defenderId], undefined, activeMoment.stamina, {
+          timingEnabled: true,
+          gameState: career.skillState,
+        })
+      : 0.45;
     const spec = createTimingSpec(option.id, chance);
     setAnchorPoint(null);
     setExecutingMoment({ moment: activeMoment, option, spec, targetPlayerId: passTargetId });
@@ -1220,16 +1239,30 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
       : `${getTeamNickname(away)} vence`;
   }, [score, home, away]);
 
-  // Choice cards display attribute-only difficulty so the bar never spoils which option the read favors.
+  const timingActive = momentTimingEnabled && !screenReader;
+
+  // Choice cards display attribute + public active skill difficulty (never leaking Pés plantados or the read).
   const activeMomentChances = useMemo(() => {
     if (!career || !activeMoment) return undefined;
     const mePlayer = players[career.meId];
     if (!mePlayer) return undefined;
     const def = players[activeMoment.defenderId];
     const map: { [optionId: string]: number } = {};
-    activeMoment.options.forEach((o) => { map[o.id] = attributeChanceOf(o, mePlayer, def); });
+    activeMoment.options.forEach((o) => {
+      map[o.id] = cardChanceOf(activeMoment, o, mePlayer, def, timingActive, career.skillState);
+    });
     return map;
-  }, [career, activeMoment, players]);
+  }, [career, activeMoment, players, timingActive]);
+
+  const activeMomentSkillTags = useMemo(() => {
+    if (!career || !activeMoment) return undefined;
+    const map: { [optionId: string]: string[] } = {};
+    activeMoment.options.forEach((o) => {
+      const tags = cardSkillTags(activeMoment, o, timingActive, career.skillState);
+      if (tags.length > 0) map[o.id] = tags;
+    });
+    return map;
+  }, [career, activeMoment, timingActive]);
 
   // Minha Carreira's break: you don't call the play, you go back out. What
   // your moments have done so far, and the button.
@@ -1303,17 +1336,18 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
         {activeMoment.options.map((o) => {
           const chance = activeMomentChances?.[o.id] ?? 0.45;
           const diff = difficultyOf(chance);
+          const tags = activeMomentSkillTags?.[o.id];
           return (
             <Pressable
               key={o.id}
               accessibilityRole="button"
-              accessibilityLabel={`${o.label}. ${diff.label}. ${o.detail}`}
+              accessibilityLabel={`${o.label}. ${diff.label}${tags?.length ? `. Habilidade: ${tags.join(', ')}` : ''}. ${o.detail}`}
               onPress={() => decideMoment(o.id)}
               className="active:opacity-75"
-              style={{ minHeight: 58, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 12, backgroundColor: COLORS.surface2, justifyContent: 'center', gap: 5 }}
+              style={{ minHeight: 54, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 12, backgroundColor: COLORS.surface2, justifyContent: 'center', gap: 4 }}
             >
               <Text style={{ fontFamily: FONT.cond800, fontSize: 16, color: COLORS.text, textTransform: 'uppercase' }}>{o.label}</Text>
-              <OptionDifficultyRow chance={chance} />
+              <OptionDifficultyRow chance={chance} skillTags={tags} />
             </Pressable>
           );
         })}
@@ -1683,6 +1717,7 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
             hasMoreMoments,
             activeMoment,
             activeMomentChances,
+            activeMomentSkillTags,
             executingMoment,
             anchorPoint,
             touchFeedback,
@@ -1777,6 +1812,7 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
       {phase === 'live' && touchFeedback && !activeMoment && !executingMoment ? (
         <TouchGradePill
           grade={touchFeedback.grade}
+          note={touchFeedback.note}
           style={{
             position: 'absolute',
             right: desktop ? 24 : 14,

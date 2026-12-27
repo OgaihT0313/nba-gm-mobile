@@ -104,6 +104,8 @@ export interface CareerState {
   /** Unspent development points, and where the spent ones went. */
   devPoints: number;
   spent: Partial<PlayerAttributes>;
+  /** Unlocked career skills (etapa 4). Optional: older saves start with none. */
+  skills?: string[];
   /** Off/def points bought but not yet worth a whole OVR point. */
   ratingCarry: number;
   /** Before the draft the player isn't in the league yet: here he is. */

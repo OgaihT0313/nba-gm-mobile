@@ -111,9 +111,10 @@ export interface LandscapeHudProps {
     hasMoreMoments: boolean;
     activeMoment: Moment | null;
     activeMomentChances?: { [optionId: string]: number };
+    activeMomentSkillTags?: { [optionId: string]: string[] };
     executingMoment?: { moment: Moment; option: MomentOption; spec: TimingSpec } | null;
     anchorPoint?: { x: number; y: number } | null;
-    touchFeedback?: { grade: ExecutionGrade; key: number } | null;
+    touchFeedback?: { grade: ExecutionGrade; note?: string; key: number } | null;
     resultCard?: { moment: Moment; result: MomentResult } | null;
     onDismissResultCard?: () => void;
     momentTimingEnabled: boolean;
@@ -1374,38 +1375,39 @@ const LandscapeHud: React.FC<LandscapeHudProps> = ({
       const longLabel = o.label.length > 20;
       const chance = career.activeMomentChances?.[o.id] ?? 0.45;
       const diff = difficultyOf(chance);
+      const tags = career.activeMomentSkillTags?.[o.id];
       return (
         <Pressable
           key={o.id}
           accessibilityRole="button"
-          accessibilityLabel={`${o.label}. ${diff.label}. ${o.detail}`}
+          accessibilityLabel={`${o.label}. ${diff.label}${tags?.length ? `. Habilidade: ${tags.join(', ')}` : ''}. ${o.detail}`}
           onPress={() => career.onDecideMoment(o.id)}
           className="active:opacity-75"
           style={{
-            minHeight: 66,
+            minHeight: 62,
             borderRadius: 14,
-            paddingHorizontal: 14,
-            paddingVertical: 8,
+            paddingHorizontal: 13,
+            paddingVertical: 6,
             backgroundColor: cardBg,
             borderWidth: 1.5,
             borderColor: '#6B6872',
             justifyContent: 'center',
-            gap: 6,
+            gap: 4,
           }}
         >
           <Text
             numberOfLines={2}
             style={{
               fontFamily: FONT.cond800,
-              fontSize: longLabel ? 15 : 18,
-              lineHeight: longLabel ? 17 : 20,
+              fontSize: longLabel ? 14.5 : 17,
+              lineHeight: longLabel ? 16 : 19,
               color: COLORS.text,
               textTransform: 'uppercase',
             }}
           >
             {o.label}
           </Text>
-          <OptionDifficultyRow chance={chance} />
+          <OptionDifficultyRow chance={chance} skillTags={tags} />
         </Pressable>
       );
     };
@@ -1735,6 +1737,7 @@ const LandscapeHud: React.FC<LandscapeHudProps> = ({
       {career?.touchFeedback ? (
         <TouchGradePill
           grade={career.touchFeedback.grade}
+          note={career.touchFeedback.note}
           style={{ position: 'absolute', right: padR, bottom: padB + 58 }}
         />
       ) : null}

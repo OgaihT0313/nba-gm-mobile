@@ -142,7 +142,7 @@ export const Bar: React.FC<{ label: string; value: number; min?: number; max?: n
 
 /** The career's bottom tabs. */
 export const Tabs = <T extends string>({ tabs, active, onChange, accent }: {
-  tabs: { id: T; label: string }[];
+  tabs: { id: T; label: string; dot?: boolean; a11yLabel?: string }[];
   active: T;
   onChange: (id: T) => void;
   accent: string;
@@ -153,9 +153,12 @@ export const Tabs = <T extends string>({ tabs, active, onChange, accent }: {
       {tabs.map((t) => {
         const on = t.id === active;
         return (
-          <Pressable key={t.id} accessibilityRole="tab" accessibilityLabel={t.label} aria-selected={on} onPress={() => onChange(t.id)} className="flex-1 items-center active:opacity-70" style={{ gap: 7, paddingVertical: 4 }}>
+          <Pressable key={t.id} accessibilityRole="tab" accessibilityLabel={t.a11yLabel ?? t.label} aria-selected={on} onPress={() => onChange(t.id)} className="flex-1 items-center active:opacity-70" style={{ gap: 7, paddingVertical: 4 }}>
             <View style={{ width: 20, height: 3, borderRadius: 2, backgroundColor: on ? accent : 'transparent' }} />
-            <Text style={[TYPE.label, { fontSize: 13, lineHeight: 15, color: on ? COLORS.text : COLORS.dim }]}>{t.label}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <Text style={[TYPE.label, { fontSize: 13, lineHeight: 15, color: on ? COLORS.text : COLORS.dim }]}>{t.label}</Text>
+              {t.dot ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: COLORS.warn }} /> : null}
+            </View>
           </Pressable>
         );
       })}

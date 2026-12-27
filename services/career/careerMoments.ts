@@ -22,6 +22,11 @@ import {
   type QuarterPlan,
 } from '../watchDirector';
 import type { ExecutionGrade } from './momentTiming';
+import {
+  computeSkillBonus,
+  effectiveMissCost,
+  type CareerGameSkillState,
+} from './careerSkills';
 
 export type { ExecutionGrade };
 
@@ -69,6 +74,8 @@ export interface Moment {
   shotClock?: number;
   /** Minha Carreira only: player stamina (0-100) entering the game. Undefined in neutral checks. */
   stamina?: number;
+  /** Minha Carreira only: unlocked skills entering the game. Undefined when none / in neutral checks. */
+  skills?: string[];
 }
 
 export interface MomentResult {
@@ -90,6 +97,10 @@ export interface MomentResult {
   text: string;
   /** Manual timing grade when execution was played; omitted when resolved by attribute only. */
   execution?: ExecutionGrade;
+  /** True when Enterrada turns a made cut/drive into a dunk on court. */
+  dunk?: boolean;
+  /** Short names of skills that applied to this moment (including Pés plantados, shown only after resolution). */
+  skillsUsed?: string[];
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -198,7 +209,7 @@ export const staminaMomentDelta = (stamina?: number): number => {
  * likely to be on the floor (the screen skips one that comes while you sit).
  */
 export const buildMoments = (
-  me: Player, opp: Team, players: { [id: string]: Player }, roleRank: number, rng: Rng = Math.random, stamina?: number,
+  me: Player, opp: Team, players: { [id: string]: Player }, roleRank: number, rng: Rng = Math.random, stamina?: number, skills?: string[],
 ): Moment[] => {
   const n = momentsForRole(roleRank);
   const def = defenderFor(me, opp, players);
@@ -236,6 +247,7 @@ export const buildMoments = (
       situationIdx,
       ...(s.shotClock !== undefined ? { shotClock: s.shotClock } : {}),
       ...(stamina !== undefined ? { stamina } : {}),
+      ...(skills && skills.length > 0 ? { skills: [...skills] } : {}),
     });
   }
   return out.sort((x, y) => x.quarter - y.quarter || x.at - y.at);
@@ -257,22 +269,104 @@ export const attributeChanceOf = (
   return clamp(o.base + (mine - theirs) * PER_POINT, 0.08, 0.88);
 };
 
+/**
+ * Choice-card chance including active non-read skills (e.g. Mão quente, Bola do jogo,
+ * Da zona morta) while strictly hiding Pés plantados so the bar never spoils the read.
+ */
+export const cardChanceOf = (
+  m: Moment,
+  o: MomentOption,
+  me: Player,
+  def: Player | undefined,
+  timingEnabled = true,
+  gameState?: CareerGameSkillState,
+): number => {
+  const mine = getPlayerAttributes(me)[o.mine];
+  const theirs = def ? getPlayerAttributes(def)[o.theirs] : 75;
+  const skillBonus = m.skills?.length
+    ? computeSkillBonus({
+        skills: m.skills,
+        optionId: o.id,
+        quarter: m.quarter,
+        at: m.at,
+        isBestRead: o.id === m.best,
+        revealRead: false,
+        gameState,
+        timingEnabled,
+        missCost: o.missCost,
+      }).bonus
+    : 0;
+  return clamp(o.base + (mine - theirs) * PER_POINT + skillBonus, 0.08, 0.88);
+};
+
+/**
+ * Short skill tags shown on an option card before choosing (never leaks Pés plantados).
+ */
+export const cardSkillTags = (
+  m: Moment,
+  o: MomentOption,
+  timingEnabled = true,
+  gameState?: CareerGameSkillState,
+): string[] => {
+  if (!m.skills?.length) return [];
+  return computeSkillBonus({
+    skills: m.skills,
+    optionId: o.id,
+    quarter: m.quarter,
+    at: m.at,
+    isBestRead: o.id === m.best,
+    revealRead: false,
+    gameState,
+    timingEnabled,
+    missCost: o.missCost,
+  }).activeLabels;
+};
+
+export interface ChanceSkillOptions {
+  gameState?: CareerGameSkillState;
+  timingEnabled?: boolean;
+  /** Used by averageValue/averageMine so skills remain pure gain above baseline. */
+  ignoreSkills?: boolean;
+}
+
 /** The chance this option works for you, against this defender, on this read. */
 export const chanceOf = (
-  m: Moment, o: MomentOption, me: Player, def: Player | undefined, execution?: ExecutionGrade, stamina?: number,
+  m: Moment,
+  o: MomentOption,
+  me: Player,
+  def: Player | undefined,
+  execution?: ExecutionGrade,
+  stamina?: number,
+  skillOpts?: ChanceSkillOptions,
 ): number => {
   const mine = getPlayerAttributes(me)[o.mine];
   const theirs = def ? getPlayerAttributes(def)[o.theirs] : 75;
   const read = o.id === m.best ? READ_BONUS : o.id === m.worst ? -READ_BONUS * 0.6 : 0;
   const stDelta = staminaMomentDelta(stamina ?? m.stamina);
-  const baseChance = clamp(o.base + (mine - theirs) * PER_POINT + read + stDelta, 0.08, 0.88);
-  if (!execution) return baseChance;
-  return clamp(baseChance + EXECUTION_DELTA[execution], 0.05, 0.95);
+  const skillOut = !skillOpts?.ignoreSkills && m.skills?.length
+    ? computeSkillBonus({
+        skills: m.skills,
+        optionId: o.id,
+        quarter: m.quarter,
+        at: m.at,
+        isBestRead: o.id === m.best,
+        revealRead: true,
+        gameState: skillOpts?.gameState,
+        timingEnabled: skillOpts?.timingEnabled,
+        execution,
+        missCost: o.missCost,
+      })
+    : null;
+  const skillDelta = skillOut?.bonus ?? 0;
+  const effExecution = skillOut?.effectiveExecution ?? execution;
+  const baseChance = clamp(o.base + (mine - theirs) * PER_POINT + read + stDelta + skillDelta, 0.08, 0.88);
+  if (!effExecution) return baseChance;
+  return clamp(baseChance + EXECUTION_DELTA[effExecution], 0.05, 0.95);
 };
 
 /** What an option is worth to your team on average (defense: points saved). */
 const valueOf = (m: Moment, o: MomentOption, me: Player, def: Player | undefined) => {
-  const p = chanceOf(m, o, me, def, undefined, 75);
+  const p = chanceOf(m, o, me, def, undefined, 75, { ignoreSkills: true });
   return p * o.pts - (1 - p) * (o.missCost ?? 0);
 };
 
@@ -281,7 +375,7 @@ export const averageValue = (m: Moment, me: Player, def: Player | undefined) =>
   m.options.reduce((s, o) => s + valueOf(m, o, me, def), 0) / m.options.length;
 
 const averageMine = (m: Moment, me: Player, def: Player | undefined) =>
-  m.options.reduce((s, o) => s + (o.mePts ? chanceOf(m, o, me, def, undefined, 75) * o.pts : 0), 0) / m.options.length;
+  m.options.reduce((s, o) => s + (o.mePts ? chanceOf(m, o, me, def, undefined, 75, { ignoreSkills: true }) * o.pts : 0), 0) / m.options.length;
 
 export const resolveMoment = (
   m: Moment,
@@ -291,19 +385,46 @@ export const resolveMoment = (
   rng: Rng = Math.random,
   execution?: ExecutionGrade,
   stamina?: number,
+  gameState?: CareerGameSkillState,
 ): MomentResult => {
   const o = m.options.find((x) => x.id === optionId) ?? m.options[0];
   const def = players[m.defenderId];
-  const success = rng() < chanceOf(m, o, me, def, execution, stamina);
+  const skillOut = m.skills?.length
+    ? computeSkillBonus({
+        skills: m.skills,
+        optionId: o.id,
+        quarter: m.quarter,
+        at: m.at,
+        isBestRead: o.id === m.best,
+        revealRead: true,
+        gameState,
+        timingEnabled: execution !== undefined,
+        execution,
+        missCost: o.missCost,
+      })
+    : null;
+  const effExecution = skillOut?.effectiveExecution ?? execution;
+  const success = rng() < chanceOf(m, o, me, def, execution, stamina, { gameState, timingEnabled: execution !== undefined });
   const avg = averageValue(m, me, def);
   const isDef = m.kind === 'defense';
-  const value = success ? o.pts : -(o.missCost ?? 0);
+  const missCost = effectiveMissCost(o.missCost ?? 0, m.skills);
+  const value = success ? o.pts : -missCost;
   const pts = success && o.mePts ? o.pts : 0;
   const ast = success && o.assist ? 1 : 0;
   const stl = success && o.steal ? 1 : 0;
   const teamDelta = isDef ? 0 : value - avg;
   const oppDelta = isDef ? -(value - avg) : 0;
   const meDelta = pts - averageMine(m, me, def);
+  const dunk = !!(skillOut?.canDunk && success);
+
+  const skillsUsed: string[] = skillOut ? [...skillOut.activeLabels] : [];
+  if (!success && (o.missCost ?? 0) > 0 && skillOut && skillOut.missCostMult < 1 && !skillsUsed.includes('Parede')) {
+    skillsUsed.push('Parede');
+  }
+  if (dunk && !skillsUsed.includes('Enterrada')) {
+    skillsUsed.push('Enterrada');
+  }
+
   const defName = firstName(m.defenderName);
   let text: string;
   if (isDef) {
@@ -319,7 +440,9 @@ export const resolveMoment = (
     momentId: m.id, optionId: o.id, success,
     good: o.id === m.best, bad: o.id === m.worst,
     pts, ast, stl, teamDelta, oppDelta, meDelta, text,
-    ...(execution ? { execution } : {}),
+    ...(effExecution ? { execution: effExecution } : {}),
+    ...(dunk ? { dunk: true } : {}),
+    ...(skillsUsed.length > 0 ? { skillsUsed } : {}),
   };
 };
 
@@ -335,6 +458,8 @@ export interface MomentStage {
   shotKind: 2 | 3;
   /** True for rim attacks (drive/cut/post/crash), false for mid-range jumpers (pullup). */
   rim?: boolean;
+  /** True when Enterrada skill asks for the existing dunk finish (only if geometry allows). */
+  dunk?: boolean;
   made: boolean;
   points: number;
   /** You get the assist when it falls. */
@@ -355,6 +480,7 @@ export const stageOf = (m: Moment, r: MomentResult): MomentStage => {
       return { onDefense: false, shooter: 'me', play: 'iso', shotKind: 2, rim: false, made: r.success, points: 2, assist: false };
     case 'drive':
     case 'cut':
+      return { onDefense: false, shooter: 'me', play: 'iso', shotKind: 2, rim: true, ...(r.dunk ? { dunk: true } : {}), made: r.success, points: 2, assist: false };
     case 'crash':
       return { onDefense: false, shooter: 'me', play: 'iso', shotKind: 2, rim: true, made: r.success, points: 2, assist: false };
     case 'pass':

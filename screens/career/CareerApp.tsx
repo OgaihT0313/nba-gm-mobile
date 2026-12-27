@@ -15,6 +15,13 @@ import type { PlayerAttributes } from '../../types';
 import type { CareerCreation, CareerState, CombineResult, WeeklyTraining } from '../../services/career/careerTypes';
 import { newCareer, simDay, simToNextGame, simPlayoffRound, runSummer, myTeam, me, nextGame, seasonLineFor } from '../../services/career/careerLeague';
 import { spendPoint, roleOf, favorFor } from '../../services/career/careerTrust';
+import {
+  advanceGameSkillState,
+  initialGameSkillState,
+  openSkill,
+  type CareerGameSkillState,
+  type SkillId,
+} from '../../services/career/careerSkills';
 import { buildMoments, resolveMoment, type Moment, type MomentResult } from '../../services/career/careerMoments';
 import WatchGameScreen from '../WatchGameScreen';
 import { answerPress, requestTrade, acceptExtension, declineExtension, freeAgencyOffers, signOffer } from '../../services/career/careerLife';
@@ -52,6 +59,8 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
   // The game you play: who, where, your moments, and their results so far.
   const [game, setGame] = useState<{ homeId: string; awayId: string; moments: Moment[] } | null>(null);
   const momentResults = useRef<MomentResult[]>([]);
+  const gameSkillStateRef = useRef<CareerGameSkillState>(initialGameSkillState());
+  const [gameSkillState, setGameSkillState] = useState<CareerGameSkillState>(initialGameSkillState);
   const [run, setRun] = useState<Run>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmNew, setConfirmNew] = useState(false);
@@ -165,12 +174,15 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
     if (!ng || !mine || !p) { setCareer(s); return; }
     const opp = s.league.teams.find((t) => t.id === ng.opponentId)!;
     momentResults.current = [];
+    const freshSkillState = initialGameSkillState();
+    gameSkillStateRef.current = freshSkillState;
+    setGameSkillState(freshSkillState);
     setCareer(s);
     setLaunchingGame(true);
     const payload = {
       homeId: ng.home ? mine.id : opp.id,
       awayId: ng.home ? opp.id : mine.id,
-      moments: buildMoments(p, opp, s.league.players, roleOf(s).rank, Math.random, staminaOf(s)),
+      moments: buildMoments(p, opp, s.league.players, roleOf(s).rank, Math.random, staminaOf(s), s.skills),
     };
     launchTimer.current = setTimeout(() => {
       launchTimer.current = null;
@@ -219,6 +231,7 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
     nextSeason: () => heavy('O verão passa…', (s) => runSummer(s)),
     setTraining: (t: WeeklyTraining) => setCareer((s) => (s ? { ...s, training: t } : s)),
     spend: (k: keyof PlayerAttributes) => setCareer((s) => (s ? spendPoint(s, k) : s)),
+    openSkill: (id: SkillId) => setCareer((s) => (s ? openSkill(s, id) : s)),
     retire: () => setCareer((s) => (s ? retire(s, seasonLineFor(s)) : s)),
     answerPress: (id: string) => setCareer((s) => (s ? answerPress(s, id) : s)),
     requestTrade: () => setCareer((s) => (s ? requestTrade(s) : s)),
@@ -257,8 +270,13 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
         career={{
           meId: career.meId,
           moments: game.moments,
+          skillState: gameSkillState,
           onMoment: (m, optionId, execution) => {
-            const r = resolveMoment(m, optionId, lg.players[career.meId], lg.players, Math.random, execution, staminaOf(career));
+            const curState = gameSkillStateRef.current;
+            const r = resolveMoment(m, optionId, lg.players[career.meId], lg.players, Math.random, execution, staminaOf(career), curState);
+            const nextState = advanceGameSkillState(curState, m.skills, optionId, r.success, execution);
+            gameSkillStateRef.current = nextState;
+            setGameSkillState(nextState);
             momentResults.current = [...momentResults.current, r];
             return r;
           },

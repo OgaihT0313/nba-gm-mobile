@@ -2235,6 +2235,8 @@ export interface Restage {
     shotKind: 2 | 3;
     /** Credited with the assist when it falls. */
     assistId?: string;
+    /** Prefer existing dunk finish when geometry puts the shooter at the rim (Minha Carreira). */
+    preferDunk?: boolean;
     /** Earliest second it may start (the clock now): a trip already under way is left alone. */
     after: number;
 }
@@ -2290,7 +2292,7 @@ export const restagePossession = (
         made: r.made, points: r.made ? r.points : 0, shotKind: r.shotKind, shooter,
         shooterId: scorer?.playerId,
         scorerName: scorer?.name ?? old.scorerName,
-        dunk: r.made && r.shotKind === 2 && Math.random() < dunkChance(players[scorer?.playerId ?? '']),
+        dunk: r.made && r.shotKind === 2 && (!!r.preferDunk || Math.random() < dunkChance(players[scorer?.playerId ?? ''])),
     });
     const { assistable, ...poss } = built;
     void assistable;
@@ -3155,6 +3157,8 @@ export interface ContinuePossession {
     shotKind: 2 | 3;
     /** True for rim attacks (drive/cut/post/crash), false for mid-range jumpers (pullup). */
     rim?: boolean;
+    /** Prefer existing dunk finish when geometry puts the shooter at the rim (Minha Carreira). */
+    preferDunk?: boolean;
     assistId?: string;
 }
 
@@ -3238,7 +3242,7 @@ export const continuePossession = (
 
     const rimDist = Math.hypot(HOOP_AX - spot.ax, spot.az);
     let finish: Finish = r.shotKind === 2 && rimDist < RIM_RANGE ? 'layup' : 'shot';
-    if (finish === 'layup' && r.made && Math.random() < dunkChance(players[scorer?.playerId ?? ''])) finish = 'dunk';
+    if (finish === 'layup' && r.made && (r.preferDunk || Math.random() < dunkChance(players[scorer?.playerId ?? '']))) finish = 'dunk';
 
     const needsPass = curHandler !== null && curHandler !== shooter;
     const shooterKey = scorer?.playerId ?? old.scorerName;
