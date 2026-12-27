@@ -1087,6 +1087,7 @@ const CareerEvolution: React.FC<{
       <View style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: COLORS.bg }}>
         {topBar}
         <ScrollView
+          key={subTab}
           style={{ flex: 1 }}
           contentContainerStyle={{
             width: '100%',
@@ -1172,6 +1173,7 @@ const CareerEvolution: React.FC<{
     <View style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: COLORS.bg }}>
       {topBar}
       <ScrollView
+        key={subTab}
         style={{ flex: 1 }}
         contentContainerStyle={{
           paddingHorizontal: 12,

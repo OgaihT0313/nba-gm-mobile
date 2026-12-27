@@ -1274,6 +1274,7 @@ export const LifeTab: React.FC<{ career: CareerState; actions: LifeActions }> = 
       <View style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: COLORS.bg }}>
         {topBar}
         <View
+          key={subTab}
           style={{
             flex: 1,
             minHeight: 0,
@@ -1318,6 +1319,7 @@ export const LifeTab: React.FC<{ career: CareerState; actions: LifeActions }> = 
       <View style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: COLORS.bg }}>
         {topBar}
         <ScrollView
+          key={subTab}
           style={{ flex: 1 }}
           contentContainerStyle={{
             width: '100%',
@@ -1360,6 +1362,7 @@ export const LifeTab: React.FC<{ career: CareerState; actions: LifeActions }> = 
     <View style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: COLORS.bg }}>
       {topBar}
       <ScrollView
+        key={subTab}
         style={{ flex: 1 }}
         contentContainerStyle={{
           paddingHorizontal: 12,

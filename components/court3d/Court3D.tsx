@@ -142,6 +142,23 @@ const TV_LANDSCAPE_PRESET: CameraPreset = {
   leadRim: 0.22,
 };
 
+// Phone landscape close framing: ~20 ft either side against the TV's 28. The
+// shared `close` preset is sized for an upright phone, and on a wide screen it
+// showed more court than the TV did (Galaxy A57, 2026-12-27).
+const CLOSE_LANDSCAPE_PRESET: CameraPreset = {
+  angle: Math.PI / 2 - 0.2,
+  elev: 0.3,
+  dist: 42,
+  autoRotate: false,
+  follow: 1,
+  targetY: 5,
+  lag: 0.02,
+  halfWidth: 20,
+  minFov: 23,
+  maxFov: 30,
+  actionTrack: true,
+};
+
 interface Court3DProps {
   /** The season (end year) for the old-broadcast look; null: modern. */
   tvYear?: number | null;
@@ -1695,7 +1712,10 @@ export default function Court3D({
     angle: replaySide > 0 ? -0.5 : Math.PI + 0.5,
     elev: 0.2, dist: 42, autoRotate: false, follow: 1, targetY: 6, lag: 0.02, instant: true, halfWidth: 9, actionTrack: true,
   }), [replaySide]);
-  const preset = replayPreset ?? (cameraView === 'tv' && landscapePhone ? TV_LANDSCAPE_PRESET : CAMERA_PRESETS[cameraView]);
+  const landscapePreset = !landscapePhone ? null
+    : cameraView === 'tv' ? TV_LANDSCAPE_PRESET
+      : cameraView === 'close' ? CLOSE_LANDSCAPE_PRESET : null;
+  const preset = replayPreset ?? landscapePreset ?? CAMERA_PRESETS[cameraView];
   const camState = useRef<CameraDragState>({
     angle: CAMERA_PRESETS.iso.angle, elev: CAMERA_PRESETS.iso.elev, dist: CAMERA_PRESETS.iso.dist, dragging: false,
   });
