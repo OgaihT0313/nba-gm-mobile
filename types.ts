@@ -449,6 +449,10 @@ export interface PlayoffState {
   // applyDeciderResult once that game is over.
   pendingDecider?: PendingDeciderRef;
   format?: PlayoffFormat;
+  /** Postseason games each team has played (play-in included), by team id:
+   * what an injury carried into the playoffs is served against
+   * (healthService.fitForPlayoffs). Absent in older saves, read as 0. */
+  played?: { [teamId: string]: number };
 }
 
 // The user's emphasis for one quarter of his Game 7, picked in the 3D huddle

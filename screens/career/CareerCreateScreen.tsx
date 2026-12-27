@@ -7,6 +7,7 @@
 // Estado único: voltar passos ou girar o celular nunca perde escolhas.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BackHandler,
   Image,
   KeyboardAvoidingView,
   Platform,
@@ -718,6 +719,14 @@ const CareerCreateScreen: React.FC<{ onDone: (c: CareerCreation) => void; onBack
     if (step === 1) onBack();
     else setStep((s) => (s - 1) as Step);
   };
+  // Android's back button does what "Voltar" does: one step, not the whole creation.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (step === 1) onBack(); else setStep((step - 1) as Step);
+      return true;
+    });
+    return () => sub.remove();
+  }, [step, onBack]);
 
   /* ---------------------------------------------------------------- */
   /* Step 1: Seu visual (3D preview + Rosto / Corpo / Uniforme / Tênis) */

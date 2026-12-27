@@ -11,7 +11,7 @@ import { simulationEngine, getRotationWeights } from '../simulationService';
 import { simulateOneDay, type PinnedGameResult } from '../seasonRunner';
 import { makeScoutReport } from '../draftService';
 import { startOffseason, finishDraft, startSeason } from '../offseasonService';
-import { createSeason } from '../seasonLifecycle';
+import { createSeason, withPlayoff } from '../seasonLifecycle';
 import { MAX_ROSTER_SIZE } from '../tradeService';
 import { eraById } from '../../data/eras';
 import { NO_TEAM, type CareerGame, type CareerSeasonLine, type CareerState, type CareerCreation, type CombineResult } from './careerTypes';
@@ -257,7 +257,7 @@ export const simPlayoffRound = (s: CareerState): CareerState => {
   const lg = base.league;
   if (!lg.playoff || lg.status === 'offseason') return base;
   const { updatedPlayoff, newChampion } = simulationEngine.advancePlayoffRound(lg.playoff, lg.players, lg.coaches, NO_TEAM);
-  let league: SeasonState = { ...lg, playoff: updatedPlayoff };
+  let league: SeasonState = withPlayoff(lg, updatedPlayoff);
   if (newChampion) {
     league = {
       ...league,

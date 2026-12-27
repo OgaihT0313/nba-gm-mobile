@@ -13,6 +13,7 @@
 // Contracts go through the league's own rules: the salary is askingSalary,
 // and a deal is written the way the GM's extension writes it (contractYears
 // one past the summer tick, nextSalary for the new money).
+import { settleHealth } from '../healthService';
 import type { Player, Team } from '../../types';
 import { askingSalary, newContractYears } from '../freeAgencyService';
 import { getRotationWeights } from '../simulationService';
@@ -251,7 +252,7 @@ export const requestTrade = (s: CareerState, rng: () => number = Math.random): C
   });
   return {
     ...s,
-    league: { ...s.league, teams },
+    league: { ...s.league, teams: settleHealth(teams) },
     tradeRequestSeason: season,
     // A new coach, a clean slate -- a little better than a rookie's.
     trust: 50,

@@ -6,7 +6,7 @@
 // timers, like the GM's day loop: RN has no worker thread, and a season in one
 // call would freeze the screen for seconds on a phone.
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, Pressable } from 'react-native';
+import { View, Text, Pressable, BackHandler } from 'react-native';
 
 import { COLORS, FONT } from '../../src/theme/tokens';
 import { getTeamNickname } from '../../constants';
@@ -23,7 +23,7 @@ import { ensureSeasonGoals } from '../../services/career/careerGoals';
 import { retire } from '../../services/career/careerLegacy';
 import { RetiredScreen } from './CareerLegacy';
 import { ERA_GROUPS, eraById } from '../../data/eras';
-import { loadCareer, saveCareer, deleteCareer } from '../../services/career/careerSave';
+import { loadCareer, saveCareer, deleteCareer, careerUnreadable } from '../../services/career/careerSave';
 import CareerCreateScreen from './CareerCreateScreen';
 import CareerPreDraftScreen from './CareerPreDraftScreen';
 import CareerDraftScreen from './CareerDraftScreen';
@@ -44,6 +44,8 @@ type Run = { kind: 'days'; left: number } | { kind: 'season' } | { kind: 'predra
 
 const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
   const [career, setCareer] = useState<CareerState | null>(() => loadCareer());
+  // A career file that won't open: say so, and ask before writing over it.
+  const [unreadable, setUnreadable] = useState(careerUnreadable);
   // The career's league, when it is an era one, names its teams by its season.
   showSeason(career?.league);
   const [view, setView] = useState<'start' | 'create' | 'play' | 'game' | 'eras'>('start');
@@ -64,6 +66,23 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
   useEffect(() => () => {
     if (launchTimer.current) clearTimeout(launchTimer.current);
   }, []);
+
+  // Android's back button, one step at a time. App.tsx lets it through while
+  // Minha Carreira is open; the creation steps and the hub's tabs answer for
+  // themselves (false here), whichever order the listeners were added in.
+  const hubOpen = view === 'play' && !!career && career.phase === 'season' && !storyModal;
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (view === 'create' || (hubOpen && !busy && !run && !launchingGame)) return false;
+      // Mid-game (as in the GM's) or mid-simulation, leaving would lose it.
+      if (view === 'game' || launchingGame || busy) return true;
+      if (view === 'eras') { setView('start'); return true; }
+      if (view === 'play' && storyModal) { setStoryModal(null); return true; }
+      onExit();
+      return true;
+    });
+    return () => sub.remove();
+  }, [view, hubOpen, storyModal, busy, run, launchingGame, onExit]);
 
   // Start loading the 3D player body & painter font as soon as Minha Carreira opens
   // so the creation preview appears immediately without waiting.
@@ -134,6 +153,7 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
 
   const begin = (c: CareerCreation) => {
     deleteCareer();
+    setUnreadable(false);
     const fresh = newCareer(c, pendingEra);
     setCareer(fresh);
     setView('play');
@@ -298,6 +318,15 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
   if (view === 'start' || !career) {
     const p = career ? me(career) : undefined;
     const team = career ? myTeam(career) : undefined;
+    const askNew = (
+      <View style={{ gap: 8 }}>
+        <Body color={COLORS.warn}>Começar outra apaga esta carreira. Tem certeza?</Body>
+        <View className="flex-row" style={{ gap: 8 }}>
+          <Ghost label="Apagar e criar" onPress={() => { setConfirmNew(false); setView('create'); }} style={{ flex: 1 }} />
+          <Ghost label="Cancelar" onPress={() => setConfirmNew(false)} style={{ flex: 1 }} />
+        </View>
+      </View>
+    );
     return (
       <Page
         header={{ title: 'Minha carreira', eyebrow: 'Outro modo · jogador', onBack: onExit, backA11y: 'Início e saves' }}
@@ -305,7 +334,7 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
         // the middle of the page here).
         dock={
           career && p && !pendingEra ? <Cta label="Continuar" sub={p.name} onPress={() => { setCareer((s) => (s ? ensureSeasonGoals(s) : s)); setView('play'); }} />
-            : !career ? <Cta label="Criar jogador" sub={pendingEra ? eraById(pendingEra)?.seasonLabel : 'Liga atual'} onPress={() => setView('create')} />
+            : !career ? <Cta label="Criar jogador" sub={pendingEra ? eraById(pendingEra)?.seasonLabel : 'Liga atual'} onPress={() => (unreadable ? setConfirmNew(true) : setView('create'))} />
               : <Cta label="Criar jogador nesta era" sub={eraById(pendingEra!)?.seasonLabel} onPress={() => setConfirmNew(true)} />
         }
       >
@@ -316,20 +345,19 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
             <Text style={{ fontFamily: FONT.cond800, fontSize: 26, color: COLORS.text, textTransform: 'uppercase' }}>{p.name}</Text>
             <Body>{team ? `${getTeamNickname(team)} · ` : ''}{p.ovr} de geral · {career.seasons.length + 1}ª temporada</Body>
             {pendingEra ? <Ghost label="Continuar esta carreira" onPress={() => setView('play')} /> : null}
-            {confirmNew ? (
-              <View style={{ gap: 8 }}>
-                <Body color={COLORS.warn}>Começar outra apaga esta carreira. Tem certeza?</Body>
-                <View className="flex-row" style={{ gap: 8 }}>
-                  <Ghost label="Apagar e criar" onPress={() => { setConfirmNew(false); setView('create'); }} style={{ flex: 1 }} />
-                  <Ghost label="Cancelar" onPress={() => setConfirmNew(false)} style={{ flex: 1 }} />
-                </View>
-              </View>
-            ) : <Ghost label="Nova carreira" onPress={() => setConfirmNew(true)} />}
+            {confirmNew ? askNew : <Ghost label="Nova carreira" onPress={() => setConfirmNew(true)} />}
+          </Box>
+        ) : null}
+        {!career && unreadable ? (
+          <Box>
+            <Label>Carreira que não abriu</Label>
+            <Body>Há uma carreira guardada neste aparelho, mas o arquivo está danificado ou veio de uma versão mais nova do jogo. Ele só é apagado se você criar outro jogador.</Body>
+            {confirmNew ? askNew : null}
           </Box>
         ) : null}
         <Box>
           <Label>Onde começar</Label>
-          <Option label="Liga atual" sub="O draft de 2027, com os elencos de 2026-27." active={!pendingEra} onPress={() => { setPendingEra(undefined); if (career) setConfirmNew(true); else setView('create'); }} />
+          <Option label="Liga atual" sub="O draft de 2027, com os elencos de 2026-27." active={!pendingEra} onPress={() => { setPendingEra(undefined); if (career || unreadable) setConfirmNew(true); else setView('create'); }} />
           <Option label="Eras" sub={pendingEra ? `${eraById(pendingEra)?.seasonLabel}: ${eraById(pendingEra)?.label}` : 'Entrar numa temporada da história, na classe de draft real.'} active={!!pendingEra} onPress={() => setView('eras')} />
         </Box>
       </Page>

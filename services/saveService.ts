@@ -7,8 +7,9 @@
 // way: a Map added to the state would save as {} without any error.
 
 import type { SeasonState } from '../types';
-import { readSave, writeSave, removeSave, type SaveSlot } from './saveStorage';
+import { readSave, writeSave, removeSave, hasSave, type SaveSlot } from './saveStorage';
 import { ensureStaff } from './staffService';
+import { repairSalaries } from './draftService';
 import { loadActiveSlot } from './prefsService';
 import { reportSave, kindOf } from './saveHealth';
 import { sortStandings } from './scheduleService';
@@ -38,27 +39,34 @@ const MIGRATIONS: { [fromVersion: number]: (season: any) => any } = {};
 const looksLikeSeason = (s: any): s is SeasonState =>
   !!s && typeof s === 'object' && Array.isArray(s.teams) && !!s.players && typeof s.userTeamId === 'string';
 
-export const loadGame = (slot: GmSlot = activeSlot()): SeasonState | null => {
+/** Why a slot that holds a file can't be opened: broken, or written by a newer build. */
+export type SaveTrouble = 'damaged' | 'newer';
+
+const readSlot = (slot: GmSlot): { season: SeasonState | null; trouble: SaveTrouble | null } => {
   const text = readSave(storageOf(slot));
-  if (!text) return null;
+  if (!text) return { season: null, trouble: hasSave(storageOf(slot)) ? 'damaged' : null };
+  const damaged = { season: null, trouble: 'damaged' as const };
   try {
     const file = JSON.parse(text) as SaveFile;
     // A save from a NEWER build than this one: refuse rather than misread it.
-    if (typeof file.version !== 'number' || file.version > SAVE_VERSION) return null;
+    if (typeof file.version !== 'number') return damaged;
+    if (file.version > SAVE_VERSION) return { season: null, trouble: 'newer' };
     let season: any = file.season;
     for (let v = file.version; v < SAVE_VERSION; v++) {
       const step = MIGRATIONS[v];
-      if (!step) return null;
+      if (!step) return damaged;
       season = step(season);
     }
     // Additive fields that old saves simply lack are filled here rather than
     // bumping the version: a save from before the staff gets an average one.
-    return looksLikeSeason(season) ? ensureStaff(season) : null;
+    return looksLikeSeason(season) ? { season: repairSalaries(ensureStaff(season)), trouble: null } : damaged;
   } catch (e) {
     console.warn('[save] arquivo ilegível', e);
-    return null;
+    return damaged;
   }
 };
+
+export const loadGame = (slot: GmSlot = activeSlot()): SeasonState | null => readSlot(slot).season;
 
 // Writes never overlap (the phone writes through a temp file): while one is
 // in flight the newest state waits, and states in between are skipped. Each
@@ -67,21 +75,23 @@ export const loadGame = (slot: GmSlot = activeSlot()): SeasonState | null => {
 let writing = false;
 let queued: { season: SeasonState; slot: GmSlot } | null = null;
 // Bumped by deleteSave, so a write that was already in flight when the save
-// was deleted removes what it just wrote instead of resurrecting it.
-let generation = 0;
+// was deleted removes what it just wrote instead of resurrecting it. One count
+// per slot: with a single one, deleting slot 2 while slot 1 was being written
+// removed slot 1 as well.
+const generation: Record<GmSlot, number> = { 1: 0, 2: 0, 3: 0 };
 
 const flush = async () => {
   writing = true;
   while (queued) {
     const { season, slot } = queued;
     queued = null;
-    const gen = generation;
+    const gen = generation[slot];
     let text = '';
     try {
       const file: SaveFile = { version: SAVE_VERSION, savedAt: new Date().toISOString(), season };
       text = JSON.stringify(file);
       await writeSave(text, storageOf(slot));
-      if (gen !== generation) removeSave(storageOf(slot));
+      if (gen !== generation[slot]) removeSave(storageOf(slot));
       reportSave(slot, null);
     } catch (e) {
       console.warn('[save] gravação falhou', e);
@@ -98,7 +108,7 @@ export const saveGame = (season: SeasonState, slot: GmSlot = activeSlot()): void
 
 export const deleteSave = (slot: GmSlot = activeSlot()): void => {
   if (queued?.slot === slot) queued = null;
-  generation++;
+  generation[slot]++;
   removeSave(storageOf(slot));
   reportSave(slot, null);
 };
@@ -150,9 +160,17 @@ export const summaryOf = (season: SeasonState): SaveSummary | null => {
   };
 };
 
-/** Every slot's summary, null for an empty (or unreadable) one. Reads each file. */
-export const listSaves = (): (SaveSummary | null)[] =>
+/** What Home shows of a slot: its career, or why its file won't open. Both null when it is empty. */
+export interface SlotCard {
+  summary: SaveSummary | null;
+  trouble: SaveTrouble | null;
+}
+
+/** Every slot's card. Reads each file. */
+export const listSaves = (): SlotCard[] =>
   GM_SLOTS.map((slot) => {
-    const season = loadGame(slot);
-    return season ? summaryOf(season) : null;
+    const { season, trouble } = readSlot(slot);
+    if (!season) return { summary: null, trouble };
+    const summary = summaryOf(season);
+    return { summary, trouble: summary ? null : 'damaged' };
   });

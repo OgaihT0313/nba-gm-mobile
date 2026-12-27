@@ -5,6 +5,7 @@ import { tradeDeadlineGame } from './tradeService';
 import { onSeasonScale, sortStandings, compareStandings } from './scheduleService';
 import { coachOffenseMod, coachDefenseMod } from './coachService';
 import { trainerInjuryMult, trainerDurationMult, trainerLoadMult, lockerMoraleShift, lockerTraitShift } from './staffService';
+import { fitForPlayoffs, settleHealth } from './healthService';
 import { personalityOf, moraleTargetShift, moraleSpeed, fatigueFactor, developmentFactor, LEADER_LIFT } from './personalityService';
 
 type CoachMap = { [key: string]: Coach };
@@ -923,7 +924,9 @@ export const QUARTER_FLOOR = 10;
 // PlayoffState.pendingDecider pointed at, then clears it — the NEXT
 // "SIMULAR RODADA" click picks the round up exactly where it left off, since
 // every other check in advancePlayoffRound only cares whether series.w is set.
-const applyDeciderResult = (playoffState: PlayoffState, teamA: Team, teamB: Team, winnerId: string): PlayoffState => {
+const applyDeciderResult = (
+    playoffState: PlayoffState, teamA: Team, teamB: Team, winnerId: string, players: { [key: string]: Player },
+): PlayoffState => {
     const ref = playoffState.pendingDecider;
     if (!ref) return playoffState;
     const newState: PlayoffState = JSON.parse(JSON.stringify(playoffState));
@@ -932,9 +935,16 @@ const applyDeciderResult = (playoffState: PlayoffState, teamA: Team, teamB: Team
     const need = Math.ceil(seriesBestOf(playoffState, ref) / 2);
     const series: PlayoffSeries = { m: [teamA, teamB], w: winner, s: winnerId === teamA.id ? `${need}-${need - 1}` : `${need - 1}-${need}` };
 
+    newState.played = { ...(newState.played ?? {}) };
+    [teamA.id, teamB.id].forEach(id => { newState.played![id] = (newState.played![id] ?? 0) + 1; });
+
     if (ref.scope === 'finals') {
         newState.finals = series;
         newState.champion = winner;
+        // The champion is crowned straight from here, so nothing downstream
+        // gets another chance to name him: a title won in a live Game 7 used
+        // to have no Finals MVP.
+        newState.awards = { ...(newState.awards ?? {}), finalsMVP: pickSeriesMVP(fitForPlayoffs(winner, newState.played[winner.id]), players) };
     } else {
         // NOTE the two `winner` fields: PlayoffBracketData declares one and so
         // does PlayoffConference, but only the CONFERENCE one builds the Finals
@@ -962,6 +972,20 @@ const applyDeciderResult = (playoffState: PlayoffState, teamA: Team, teamB: Team
  */
 export const homeCourtOf = (a: Team, b: Team): Team => ((b.wins ?? 0) > (a.wins ?? 0) ? b : a);
 
+// One postseason game between two bracket teams as they are tonight: absences
+// already served are over (healthService). The winner comes back as the
+// bracket's own team, not as tonight's copy.
+const playPostseasonGame = (
+    teamA: Team, teamB: Team, players: { [key: string]: Player }, homeTeamId: string, coaches: CoachMap,
+    played: { [teamId: string]: number },
+) => {
+    const tonight = (t: Team) => fitForPlayoffs(t, played[t.id] ?? 0);
+    const result = simulateGame(tonight(teamA), tonight(teamB), players, homeTeamId, coaches);
+    [teamA, teamB].forEach(t => { played[t.id] = (played[t.id] ?? 0) + 1; });
+    const aWon = result.winner.id === teamA.id;
+    return { ...result, winner: aWon ? teamA : teamB, loser: aWon ? teamB : teamA };
+};
+
 // `stopAtDeciderFor` (a userTeamId) makes the series pause right BEFORE
 // simulating a game that would decide it (winsNeeded-1 apiece) when the user
 // is one of the two teams, instead of resolving it — the caller (
@@ -971,6 +995,8 @@ export const homeCourtOf = (a: Team, b: Team): Team => ((b.wins ?? 0) > (a.wins 
 const simulateSeries = (
     teamA: Team, teamB: Team, players: { [key: string]: Player }, bestOf: number = 7, coaches: CoachMap = {},
     stopAtDeciderFor?: string,
+    /** PlayoffState.played, counted up in place: each game takes one off everyone's absence. */
+    played: { [teamId: string]: number } = {},
 ): { pendingDecider: true; winsA: number; winsB: number } | { pendingDecider: false; winner: Team; score: string; winsA: number; winsB: number } => {
     let winsA = 0, winsB = 0;
     const winsNeeded = Math.ceil(bestOf / 2);
@@ -986,7 +1012,7 @@ const simulateSeries = (
             return { pendingDecider: true, winsA, winsB };
         }
         const host = (HIGH_HOSTS[winsA + winsB] ?? true) ? high : low;
-        const game = simulateGame(teamA, teamB, players, host.id, coaches);
+        const game = playPostseasonGame(teamA, teamB, players, host.id, coaches, played);
         if (game.winner.id === teamA.id) winsA++; else winsB++;
     }
     const winner = winsA > winsB ? teamA : teamB;
@@ -1218,6 +1244,7 @@ const handleRandomEvents = (currentTeams: Team[], players: { [key: string]: Play
 
                     newTeams[newTeams.findIndex(t => t.id === team1.id)] = team1;
                     newTeams[newTeams.findIndex(t => t.id === team2.id)] = team2;
+                    newTeams = settleHealth(newTeams); // an injury travels with its player
 
                     // Deliberately no early return here — a trade and the
                     // injury/suspension/hot-streak/slump/chemistry roll below
@@ -1629,6 +1656,9 @@ const advancePlayoffRound = (
 ): { updatedPlayoff: PlayoffState, stageComplete: boolean, newChampion?: Team } => {
     const newState = JSON.parse(JSON.stringify(playoffState));
     if (!newState.awards) newState.awards = {};
+    const played: { [teamId: string]: number } = { ...(newState.played ?? {}) };
+    newState.played = played;
+    const seriesMVP = (team: Team) => pickSeriesMVP(fitForPlayoffs(team, played[team.id] ?? 0), players);
     // Series length per round: [round 1, conf semis, conf finals, Finals].
     const bestOf = (playoffState.format ?? MODERN_PLAYOFFS).bestOf;
     let somethingSimulated = false;
@@ -1644,13 +1674,13 @@ const advancePlayoffRound = (
             const playIn = bracket.playIn;
             if (!playIn.sevenEight.w || !playIn.nineTen.w) {
                 if (!playIn.sevenEight.w && playIn.sevenEight.m[0] && playIn.sevenEight.m[1]) {
-                    const result = simulateGame(playIn.sevenEight.m[0]!, playIn.sevenEight.m[1]!, players, playIn.sevenEight.m[0]!.id, coaches);
+                    const result = playPostseasonGame(playIn.sevenEight.m[0]!, playIn.sevenEight.m[1]!, players, playIn.sevenEight.m[0]!.id, coaches, played);
                     playIn.sevenEight.w = result.winner;
                     playIn.sevenEight.s = gameScoreString(playIn.sevenEight.m[0]!, result);
                     somethingSimulated = true;
                 }
                 if (!playIn.nineTen.w && playIn.nineTen.m[0] && playIn.nineTen.m[1]) {
-                    const result = simulateGame(playIn.nineTen.m[0]!, playIn.nineTen.m[1]!, players, playIn.nineTen.m[0]!.id, coaches);
+                    const result = playPostseasonGame(playIn.nineTen.m[0]!, playIn.nineTen.m[1]!, players, playIn.nineTen.m[0]!.id, coaches, played);
                     playIn.nineTen.w = result.winner;
                     playIn.nineTen.s = gameScoreString(playIn.nineTen.m[0]!, result);
                     somethingSimulated = true;
@@ -1663,7 +1693,7 @@ const advancePlayoffRound = (
             }
 
             if (!playIn.finalSeed.w && playIn.finalSeed.m[0] && playIn.finalSeed.m[1]) {
-                const result = simulateGame(playIn.finalSeed.m[0]!, playIn.finalSeed.m[1]!, players, playIn.finalSeed.m[0]!.id, coaches);
+                const result = playPostseasonGame(playIn.finalSeed.m[0]!, playIn.finalSeed.m[1]!, players, playIn.finalSeed.m[0]!.id, coaches, played);
                 playIn.finalSeed.w = result.winner;
                 playIn.finalSeed.s = gameScoreString(playIn.finalSeed.m[0]!, result);
                 somethingSimulated = true;
@@ -1702,7 +1732,7 @@ const advancePlayoffRound = (
             const confChampion = bracket.bracket.round3[0].w!;
             bracket.winner = confChampion;
             const mvpKey = conferenceKey === 'east' ? 'eastConfFinalsMVP' : 'westConfFinalsMVP';
-            if (!newState.awards[mvpKey]) newState.awards[mvpKey] = pickSeriesMVP(confChampion, players);
+            if (!newState.awards[mvpKey]) newState.awards[mvpKey] = seriesMVP(confChampion);
             somethingSimulated = true;
         }
 
@@ -1710,7 +1740,7 @@ const advancePlayoffRound = (
         if (bracket.bracket.round1.some((s: PlayoffSeries) => !s.w)) {
             bracket.bracket.round1.forEach((series: PlayoffSeries, idx: number) => {
                 if (!series.w && series.m[0] && series.m[1]) {
-                    const result = simulateSeries(series.m[0]!, series.m[1]!, players, bestOf[0], coaches, userTeamId);
+                    const result = simulateSeries(series.m[0]!, series.m[1]!, players, bestOf[0], coaches, userTeamId, played);
                     if (result.pendingDecider) {
                         newState.pendingDecider = { scope: 'conference', conf: conferenceKey, round: 'round1', index: idx };
                         return;
@@ -1733,7 +1763,7 @@ const advancePlayoffRound = (
         if (bracket.bracket.round2.some((s: PlayoffSeries) => !s.w)) {
              bracket.bracket.round2.forEach((series: PlayoffSeries, idx: number) => {
                 if (!series.w && series.m[0] && series.m[1]) {
-                    const result = simulateSeries(series.m[0]!, series.m[1]!, players, bestOf[1], coaches, userTeamId);
+                    const result = simulateSeries(series.m[0]!, series.m[1]!, players, bestOf[1], coaches, userTeamId, played);
                     if (result.pendingDecider) {
                         newState.pendingDecider = { scope: 'conference', conf: conferenceKey, round: 'round2', index: idx };
                         return;
@@ -1753,7 +1783,7 @@ const advancePlayoffRound = (
         if (bracket.bracket.round3.some((s: PlayoffSeries) => !s.w)) {
              bracket.bracket.round3.forEach((series: PlayoffSeries, idx: number) => {
                 if (!series.w && series.m[0] && series.m[1]) {
-                    const result = simulateSeries(series.m[0]!, series.m[1]!, players, bestOf[2], coaches, userTeamId);
+                    const result = simulateSeries(series.m[0]!, series.m[1]!, players, bestOf[2], coaches, userTeamId, played);
                     if (result.pendingDecider) {
                         newState.pendingDecider = { scope: 'conference', conf: conferenceKey, round: 'round3', index: idx };
                         return;
@@ -1763,7 +1793,7 @@ const advancePlayoffRound = (
                     bracket.winner = result.winner; // Conf Champion
                     somethingSimulated = true;
 
-                    const mvpId = pickSeriesMVP(result.winner, players);
+                    const mvpId = seriesMVP(result.winner);
                     if (conferenceKey === 'east') newState.awards.eastConfFinalsMVP = mvpId;
                     else newState.awards.westConfFinalsMVP = mvpId;
                 }
@@ -1781,7 +1811,7 @@ const advancePlayoffRound = (
         if (!newState.finals) {
             newState.finals = { m: [newState.west.winner, newState.east.winner], s: '0-0' };
         } else if (!newState.finals.w) {
-            const result = simulateSeries(newState.finals.m[0]!, newState.finals.m[1]!, players, bestOf[3], coaches, userTeamId);
+            const result = simulateSeries(newState.finals.m[0]!, newState.finals.m[1]!, players, bestOf[3], coaches, userTeamId, played);
             if (result.pendingDecider) {
                 newState.pendingDecider = { scope: 'finals' };
             } else {
@@ -1789,7 +1819,7 @@ const advancePlayoffRound = (
                 newState.finals.s = result.score;
                 newState.champion = result.winner;
                 newChampion = result.winner;
-                newState.awards.finalsMVP = pickSeriesMVP(result.winner, players);
+                newState.awards.finalsMVP = seriesMVP(result.winner);
                 somethingSimulated = true;
             }
         }

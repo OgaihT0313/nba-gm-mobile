@@ -20,6 +20,7 @@ import { cupInYear, eraEndYearOf, seasonGamesFor } from '../src/eraYear';
 import { teamNameFor } from '../src/eraIdentity';
 
 import { EVENT_FEED_LIMIT } from './eventFeed';
+import { restForPlayoffs } from './healthService';
 
 /**
  * A new save's first season: the live league, or an era's real season when
@@ -76,6 +77,13 @@ export const createSeason = (userTeamId: string, eraId?: string | null): SeasonS
   };
 };
 
+/** The season with its bracket moved on: the games played since come off the absences of the teams that played them. */
+export const withPlayoff = (season: SeasonState, playoff: PlayoffState): SeasonState => ({
+  ...season,
+  playoff,
+  teams: restForPlayoffs(season.teams, season.playoff?.played, playoff.played),
+});
+
 /** A user id no bracket ever holds: headless playoffs never stop for a live Game 7. */
 const HEADLESS = '__headless__';
 
@@ -102,6 +110,7 @@ export const simulatePlayoffs = (season: SeasonState): SeasonState => {
  * The save moves to the offseason.
  */
 export const crownChampion = (season: SeasonState, playoff: PlayoffState, champion: Team): SeasonState => {
+  season = withPlayoff(season, playoff);
   const userId = season.userTeamId;
   const inRound = (round: 'round1' | 'round3') =>
     [playoff.east, playoff.west].some((conf) => conf.bracket[round].some((s) => s.m.some((t) => t?.id === userId)));

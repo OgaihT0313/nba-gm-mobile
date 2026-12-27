@@ -29,7 +29,7 @@ import { resolveDecision } from './services/decisionService';
 import { isRival } from './services/rivalryService';
 import { startOffseason, finishDraft, startSeason } from './services/offseasonService';
 import { hireStaff, fireStaff, extendStaff } from './services/staffService';
-import { createSeason, crownChampion } from './services/seasonLifecycle';
+import { createSeason, crownChampion, withPlayoff } from './services/seasonLifecycle';
 import {
   draftPick, autoDraftPick, scoutDraftProspect, signRefusal, signFreeAgent, waiveRefusal, waivePlayer,
   tradeRefusal, executeTrade, offerRefusal, acceptTradeOffer, rejectTradeOffer, toggleTradeBlock, toggleWatch,
@@ -292,7 +292,7 @@ export default function App() {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (inspectedPlayerId) { setInspectedPlayerId(null); return true; }
       if (view === 'watch-game') return true;
-      if (view === 'career') { setView('home'); return true; }
+      if (view === 'career') return false; // CareerApp has its own steps back
       if (view === 'team-detail') { setView(returnPillar); return true; }
       if (view === 'calendar') { setView('simulation'); return true; }
       if (view === 'team-select') { setView('era-select'); return true; }
@@ -327,7 +327,7 @@ export default function App() {
   // can be up to a debounce behind); the others are read from disk, once per
   // visit to Home.
   const slotSummaries = useMemo(
-    () => (view === 'home' ? listSaves().map((s, i) => (GM_SLOTS[i] === activeSlot && season ? summaryOf(season) : s)) : []),
+    () => (view === 'home' ? listSaves().map((s, i) => (GM_SLOTS[i] === activeSlot && season ? { summary: summaryOf(season), trouble: null } : s)) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [view === 'home', activeSlot, slotsVersion],
   );
@@ -353,7 +353,7 @@ export default function App() {
 
   const newInSlot = (slot: GmSlot) => {
     setPendingSlot(slot);
-    setPendingSlotFilled(!!slotSummaries[slot - 1]);
+    setPendingSlotFilled(!!slotSummaries[slot - 1]?.summary || !!slotSummaries[slot - 1]?.trouble);
     setPendingEraId(null);
     setView('era-select');
   };
@@ -485,7 +485,7 @@ export default function App() {
     if (newChampion && season && newChampion.id === season.userTeamId) buzzSuccess();
     setSeason((prev) => {
       if (!prev) return null;
-      return newChampion ? crownChampion(prev, updatedPlayoff, newChampion) : { ...prev, playoff: updatedPlayoff };
+      return newChampion ? crownChampion(prev, updatedPlayoff, newChampion) : withPlayoff(prev, updatedPlayoff);
     });
   };
 
@@ -495,8 +495,9 @@ export default function App() {
     const { updatedPlayoff, newChampion } = simulationEngine.advancePlayoffRound(season.playoff, season.players, season.coaches, season.userTeamId);
 
     if (updatedPlayoff.pendingDecider) {
-      setSeason((prev) => (prev ? { ...prev, playoff: updatedPlayoff } : prev));
-      startDecider(updatedPlayoff);
+      const next = withPlayoff(season, updatedPlayoff);
+      setSeason(next);
+      startDecider(next);
       return;
     }
 
@@ -510,12 +511,13 @@ export default function App() {
   // three quarter tactics added to its huddle. It used to have a screen of its
   // own, a quarter-by-quarter scoreboard. Teams come from the live league, the
   // bracket slot only says who: the better record hosts (homeCourtOf).
-  const startDecider = (playoff: NonNullable<SeasonState['playoff']>) => {
-    if (!season) return;
+  const startDecider = (now: SeasonState) => {
+    const playoff = now.playoff;
+    if (!playoff) return;
     const pair = pendingDeciderTeams(playoff);
     const ref = playoff.pendingDecider;
     if (!pair || !ref) return;
-    const fresh = (t: Team) => season.teams.find((x) => x.id === t.id) ?? t;
+    const fresh = (t: Team) => now.teams.find((x) => x.id === t.id) ?? t;
     const round = ref.scope === 'finals' ? 'Finais da NBA'
       : ref.round === 'round3' ? `Final do ${ref.conf === 'east' ? 'Leste' : 'Oeste'}`
       : ref.round === 'round2' ? 'Semifinal de conferência' : '1ª rodada';
@@ -533,7 +535,7 @@ export default function App() {
     if (!season?.playoff) return;
     const pair = pendingDeciderTeams(season.playoff);
     if (!pair) return;
-    const updatedPlayoff = simulationEngine.applyDeciderResult(season.playoff, pair.teamA, pair.teamB, winnerId);
+    const updatedPlayoff = simulationEngine.applyDeciderResult(season.playoff, pair.teamA, pair.teamB, winnerId, season.players);
     const newChampion = updatedPlayoff.champion ?? undefined;
     applyPlayoffUpdate(updatedPlayoff, newChampion);
     setWatchGame(null);
@@ -962,7 +964,7 @@ export default function App() {
           activeTab={leagueTab}
           onChangeTab={setLeagueTab}
           onAdvancePlayoffRound={advancePlayoffs}
-          onPlayDecider={() => season.playoff && startDecider(season.playoff)}
+          onPlayDecider={() => startDecider(season)}
         />
       );
     }

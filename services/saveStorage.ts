@@ -20,6 +20,15 @@ export const readSave = (slot: SaveSlot = 'save'): string | null => {
   }
 };
 
+/** There is a file, readable or not: what tells a broken save from an empty slot. */
+export const hasSave = (slot: SaveSlot = 'save'): boolean => {
+  try {
+    return new File(Paths.document, nameOf(slot)).exists;
+  } catch {
+    return false;
+  }
+};
+
 // Written to a temp file and moved over the real one, so an app killed
 // mid-write leaves the previous save intact instead of half a JSON.
 export const writeSave = async (text: string, slot: SaveSlot = 'save'): Promise<void> => {
