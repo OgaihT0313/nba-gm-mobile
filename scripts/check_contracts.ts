@@ -23,7 +23,9 @@ import { getFreeAgents, signFreeAgentLegality, evaluateSigningInterest, signPlay
 import { expectedSalary, playerValue } from '../services/tradeService';
 
 declare const process: { argv: string[] };
-const CAREERS = Number(process.argv[2] || 3);
+// Ten careers: with three, the median payroll of year 4 swung past the limit in
+// one seed out of ten with nothing changed in the game.
+const CAREERS = Number(process.argv[2] || 10);
 const YEARS = Number(process.argv[3] || 6);
 // Third argument: `passivo` -- the user never re-signs anyone, the worst case;
 // `competente` -- see playRegularSeason.
