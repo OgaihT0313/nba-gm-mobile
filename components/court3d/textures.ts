@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 
+import { hasRestrictedArc, threePointRadius, type JumboStyle, type ScoreboardFaceStyle } from './eraArena';
+
 // Every texture the court uses, painted pixel by pixel into DataTextures.
 //
 // There is no 2D canvas in React Native (the HTML prototype this scene grew out
@@ -89,6 +91,8 @@ const GLYPHS: { [ch: string]: string[] } = {
   ' ': ['00000', '00000', '00000', '00000', '00000', '00000', '00000'],
   ':': ['00000', '01100', '01100', '00000', '01100', '01100', '00000'],
   '.': ['00000', '00000', '00000', '00000', '00000', '01100', '01100'],
+  '!': ['00100', '00100', '00100', '00100', '00100', '00000', '00100'],
+  '-': ['00000', '00000', '00000', '11111', '00000', '00000', '00000'],
 };
 
 /**
@@ -138,8 +142,13 @@ export const buildFloorTexture = (opts: {
    *  Court3D lays the team's type over the floor with the real font instead
    *  (CourtDecals); default on. */
   pixelText?: boolean;
+  /** Season end year for historical court lines (restricted arc from 1998,
+   *  22 ft three-point arc in 1995-1997). Null or omitted = current rules. */
+  year?: number | null;
 }): THREE.DataTexture => {
   const pixelText = opts.pixelText !== false;
+  const year = opts.year ?? null;
+  const restrictedArc = hasRestrictedArc(year);
   // 1536 x 768: ~14.5 px per foot, so a two-inch line is still ~2.4 px wide,
   // and it builds in about half the time of 2048 x 1024 -- this runs on the
   // JS thread when the screen opens, on a phone.
@@ -161,11 +170,12 @@ export const buildFloorTexture = (opts: {
   const LINE = 2 / 12; // two inches, in feet
   const LANE_HALF = 8;
   const LANE_LEN = 19;
-  const THREE_R = 23.75;
+  const THREE_R = threePointRadius(year);
   const CORNER_Z = 22;
   // The corner three runs straight from the baseline to where it meets the
-  // arc: the hoop's 5.25 ft off the baseline plus sqrt(23.75^2 - 22^2).
-  const CORNER_LEN = HALF_L - HOOP + Math.sqrt(THREE_R * THREE_R - CORNER_Z * CORNER_Z);
+  // arc: the hoop's 5.25 ft off the baseline plus sqrt(R^2 - 22^2).
+  // In 1995-97 (R = 22), the radical is 0 so the arc meets the corner at x = HOOP.
+  const CORNER_LEN = HALF_L - HOOP + Math.sqrt(Math.max(0, THREE_R * THREE_R - CORNER_Z * CORNER_Z));
   const BACKBOARD = HALF_L - 4; // the backboard's face, 4 ft in from the baseline
   const STRIP = 0.5; // visual maple strip width
   const BOARD = 6.5; // board length; ends are staggered strip to strip
@@ -267,15 +277,20 @@ export const buildFloorTexture = (opts: {
         if (dLane <= LANE_LEN && Math.abs(az - LANE_HALF) <= LINE / 2) line = true;
         if (az <= LANE_HALF && Math.abs(dLane - LANE_LEN) <= LINE / 2) line = true;
         // Free-throw circle: solid toward midcourt, dashed inside the lane.
-        const ft = Math.sqrt((x - sx * (HALF_L - LANE_LEN)) ** 2 + z * z);
+        const ftDx = (x - sx * (HALF_L - LANE_LEN)) * sx;
+        const ft = Math.sqrt(ftDx * ftDx + z * z);
         if (Math.abs(ft - 6) <= LINE / 2) {
           const inside = dLane > LANE_LEN;
-          if (inside || Math.floor(Math.atan2(z, x) * 6) % 2 === 0) line = true;
+          // Angle from the circle's own center, mirrored in x and z for 7 equal symmetric dashes.
+          const dashIdx = Math.floor((Math.atan2(az, ftDx) / (Math.PI / 2)) * 7.5 + 0.5);
+          if (inside || (dashIdx < 7 && dashIdx % 2 === 0)) line = true;
         }
         // Restricted area: a 4 ft arc toward midcourt, then straight back to
-        // the backboard's face on both sides.
-        if (Math.abs(toHoop - 4) <= LINE / 2 && sx * (hx - x) >= 0) line = true;
-        if (Math.abs(az - 4) <= LINE / 2 && ax >= HOOP && ax <= BACKBOARD) line = true;
+        // the backboard's face on both sides (introduced in 1997-98).
+        if (restrictedArc) {
+          if (Math.abs(toHoop - 4) <= LINE / 2 && sx * (hx - x) >= 0) line = true;
+          if (Math.abs(az - 4) <= LINE / 2 && ax >= HOOP && ax <= BACKBOARD) line = true;
+        }
         // Lane space marks, outside the lane: the low block (solid, 7-8 ft up
         // from the baseline, 8 in deep) and the hash marks at 11 and 14 ft.
         if (az > LANE_HALF && az <= LANE_HALF + 0.67 && dLane >= 7 && dLane <= 8) line = true;
@@ -584,21 +599,62 @@ export const buildScoreboardTexture = (): THREE.DataTexture => {
 
 /** Tricodes over a color bar on each side, the period between them, the two
  *  scores big, and the game clock along the bottom. */
-export const paintScoreboard = (tex: THREE.DataTexture, f: ScoreboardFace) => {
+export const paintScoreboard = (
+  tex: THREE.DataTexture,
+  f: ScoreboardFace,
+  style: ScoreboardFaceStyle = 'modern',
+) => {
   const data = tex.image.data as Uint8Array;
   const W = SB_W;
   const H = SB_H;
-  const white: RGB = [250, 250, 246];
-  const amber: RGB = [255, 196, 64];
-  fillRect(data, W, H, 0, 0, W, H, [6, 7, 10]);
-  fillRect(data, W, H, 8, 6, 104, 5, hexToRgb(f.homeColor));
-  fillRect(data, W, H, 144, 6, 104, 5, hexToRgb(f.awayColor));
-  drawText(data, W, H, f.homeLabel, 60, 16, 18, litColor(f.homeColor));
-  drawText(data, W, H, f.awayLabel, 196, 16, 18, litColor(f.awayColor));
-  drawText(data, W, H, f.period, 128, 18, 14, amber);
-  drawText(data, W, H, String(f.home), 60, 44, 44, white);
-  drawText(data, W, H, String(f.away), 196, 44, 44, white);
-  drawText(data, W, H, f.clock, 128, 98, 22, amber);
+  if (style === 'modern') {
+    const white: RGB = [250, 250, 246];
+    const amber: RGB = [255, 196, 64];
+    fillRect(data, W, H, 0, 0, W, H, [6, 7, 10]);
+    fillRect(data, W, H, 8, 6, 104, 5, hexToRgb(f.homeColor));
+    fillRect(data, W, H, 144, 6, 104, 5, hexToRgb(f.awayColor));
+    drawText(data, W, H, f.homeLabel, 60, 16, 18, litColor(f.homeColor));
+    drawText(data, W, H, f.awayLabel, 196, 16, 18, litColor(f.awayColor));
+    drawText(data, W, H, f.period, 128, 18, 14, amber);
+    drawText(data, W, H, String(f.home), 60, 44, 44, white);
+    drawText(data, W, H, String(f.away), 196, 44, 44, white);
+    drawText(data, W, H, f.clock, 128, 98, 22, amber);
+    tex.needsUpdate = true;
+    return;
+  }
+
+  // Retro incandescent bulb faces: mono amber (80s) or amber + red (90s).
+  const isDuo = style === 'bulb_duo';
+  const amber: RGB = [255, 184, 50];
+  const amberDim: RGB = [226, 152, 42];
+  const red: RGB = [255, 58, 36];
+  const cream: RGB = [244, 224, 178];
+  fillRect(data, W, H, 0, 0, W, H, [4, 4, 5]);
+  if (isDuo) {
+    fillRect(data, W, H, 8, 6, 104, 4, mix(hexToRgb(f.homeColor), [0, 0, 0], 0.42));
+    fillRect(data, W, H, 144, 6, 104, 4, mix(hexToRgb(f.awayColor), [0, 0, 0], 0.42));
+  } else {
+    fillRect(data, W, H, 8, 38, W - 16, 2, [34, 26, 16]);
+    fillRect(data, W, H, 8, 92, W - 16, 2, [34, 26, 16]);
+  }
+  drawText(data, W, H, f.homeLabel, 60, 16, 18, isDuo ? cream : amberDim);
+  drawText(data, W, H, f.awayLabel, 196, 16, 18, isDuo ? cream : amberDim);
+  drawText(data, W, H, f.period, 128, 18, 14, isDuo ? red : amberDim);
+  drawText(data, W, H, String(f.home), 60, 44, 44, amber);
+  drawText(data, W, H, String(f.away), 196, 44, 44, amber);
+  drawText(data, W, H, f.clock, 128, 98, 22, isDuo ? red : amber);
+
+  // Subtle 2x2 lamp-bulb dot mask so digits read as incandescent bulbs.
+  for (let y = 0; y < H; y++) {
+    const oy = y & 1;
+    for (let x = 0; x < W; x++) {
+      const k = oy === 0 ? ((x & 1) === 0 ? 1.0 : 0.76) : ((x & 1) === 0 ? 0.76 : 0.42);
+      const i = (y * W + x) * 4;
+      data[i] = Math.round(data[i] * k);
+      data[i + 1] = Math.round(data[i + 1] * k);
+      data[i + 2] = Math.round(data[i + 2] * k);
+    }
+  }
   tex.needsUpdate = true;
 };
 
@@ -619,8 +675,14 @@ export const paintShotClock = (tex: THREE.DataTexture, seconds: number | null) =
   tex.needsUpdate = true;
 };
 
-/** Scrolling courtside & fascia LED: broadcast-grade dot-matrix diode grid in team colors. */
-export const buildLedTexture = (primary: string, secondary: string, label?: string): THREE.DataTexture => {
+/** Scrolling courtside & fascia LED: broadcast-grade dot-matrix diode grid in team colors.
+ *  `coarse` widens the diode pitch for early-2000s boards; false keeps `now` bit-identical. */
+export const buildLedTexture = (
+  primary: string,
+  secondary: string,
+  label?: string,
+  coarse = false,
+): THREE.DataTexture => {
   const W = 512;
   const H = 64;
   const data = new Uint8Array(W * H * 4);
@@ -632,11 +694,14 @@ export const buildLedTexture = (primary: string, secondary: string, label?: stri
 
   for (let y = 0; y < H; y++) {
     const v = 1 - y / H;
-    // Subtle horizontal LED pitch lines every 2px.
-    const pitchY = (y & 1) === 0 ? 1.0 : 0.82;
+    const pitchY = coarse
+      ? ((y & 3) === 0 ? 0.44 : (y & 3) === 3 ? 0.80 : 1.0)
+      : ((y & 1) === 0 ? 1.0 : 0.82);
     for (let x = 0; x < W; x++) {
       const u = (x % 256) / 256;
-      const pitchX = (x % 3) === 0 ? 0.86 : 1.0;
+      const pitchX = coarse
+        ? ((x & 3) === 0 ? 0.44 : (x & 3) === 3 ? 0.80 : 1.0)
+        : ((x % 3) === 0 ? 0.86 : 1.0);
       const diode = pitchX * pitchY;
 
       // Rich team-tinted dark LED backdrop with subtle sweep wave.
@@ -673,4 +738,309 @@ export const buildLedTexture = (primary: string, secondary: string, label?: stri
     }
   }
   return finish(data, W, H, { repeat: true });
+};
+
+/* ------------------------------------------------------------------ */
+/* Retro boards & lamp-matrix helpers (and pixel-font fallbacks).       */
+/* ------------------------------------------------------------------ */
+
+const asciiForPixel = (s: string) =>
+  s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[º°]/g, '').toUpperCase();
+
+/** Draw `text` scaled to fit inside `maxW` pixels, centered on (cx, yTop..yTop+h). */
+const drawFitText = (
+  data: Uint8Array,
+  W: number,
+  H: number,
+  text: string,
+  cx: number,
+  yTop: number,
+  h: number,
+  maxW: number,
+  c: RGB,
+) => {
+  const clean = asciiForPixel(text).trim();
+  if (!clean) return;
+  const cols = clean.length * 6 - 1;
+  const naturalW = (h * cols) / 7;
+  const fitH = naturalW > maxW ? Math.max(7, Math.floor((h * maxW) / naturalW)) : h;
+  const top = yTop + Math.round((h - fitH) / 2);
+  drawText(data, W, H, clean, cx, top, fitH, c);
+};
+
+/** Readable team ink on a light painted wood board. */
+const woodInkRgb = (primary: string, secondary: string): RGB => {
+  const p = hexToRgb(primary);
+  if (luminance(p) <= 0.50) return p;
+  const s = hexToRgb(secondary);
+  if (luminance(s) <= 0.45) return s;
+  return mix(p, [20, 20, 24], 0.55);
+};
+
+/** Subtle matte plywood grain and panel seams over an 80s painted wood texture. */
+export const applyWoodGrainOverlay = (data: Uint8Array, W: number, H: number) => {
+  for (let y = 0; y < H; y++) {
+    const band = Math.sin(y * 0.55) * 0.025;
+    for (let x = 0; x < W; x++) {
+      const seam = (x % 256) < 3 || (x % 256) > 253 ? 0.68 : 1.0;
+      const grain = 0.96 + band + (hash(x >> 1, y >> 1) - 0.5) * 0.06;
+      const k = seam * grain;
+      const i = (y * W + x) * 4;
+      data[i] = Math.max(0, Math.min(255, Math.round(data[i] * k)));
+      data[i + 1] = Math.max(0, Math.min(255, Math.round(data[i + 1] * k)));
+      data[i + 2] = Math.max(0, Math.min(255, Math.round(data[i + 2] * k)));
+    }
+  }
+};
+
+/** 80s hand-painted light-wood courtside boards (pixel-font fallback when painter is unavailable). */
+export const buildWoodBoardPixelTexture = (
+  primary: string,
+  secondary: string,
+  words: [string, string],
+): THREE.DataTexture => {
+  const W = 512;
+  const H = 64;
+  const data = new Uint8Array(W * H * 4);
+  const ink = woodInkRgb(primary, secondary);
+  const accent = mix(hexToRgb(secondary), ink, 0.35);
+  fillRect(data, W, H, 0, 0, W, H, [224, 210, 178]);
+  fillRect(data, W, H, 0, 0, W, 5, ink);
+  fillRect(data, W, H, 0, H - 5, W, 5, ink);
+  fillRect(data, W, H, 0, 6, W, 2, accent);
+  fillRect(data, W, H, 0, H - 8, W, 2, accent);
+  drawFitText(data, W, H, words[0], 128, 16, 32, 224, ink);
+  drawFitText(data, W, H, words[1], 384, 16, 32, 224, ink);
+  applyWoodGrainOverlay(data, W, H);
+  return finish(data, W, H, { repeat: true });
+};
+
+/** 90s 3-panel backlit roller boards stacked vertically (pixel-font fallback). */
+export const buildRollBoardPixelTexture = (
+  primary: string,
+  secondary: string,
+  strips: [string, string, string],
+): THREE.DataTexture => {
+  const W = 512;
+  const H = 192;
+  const SH = 64;
+  const data = new Uint8Array(W * H * 4);
+  const p = hexToRgb(primary);
+  const s = hexToRgb(secondary);
+  const inkOnLight = woodInkRgb(primary, secondary);
+  const inkOnP: RGB = Math.abs(luminance(p) - luminance(s)) >= 0.25
+    ? s
+    : luminance(p) > 0.5 ? [20, 22, 28] : [245, 245, 242];
+
+  // Strip 0: cream backlit panel with team stripes.
+  fillRect(data, W, H, 0, 0, W, SH, [238, 232, 216]);
+  fillRect(data, W, H, 0, 0, W, 4, [24, 26, 32]);
+  fillRect(data, W, H, 0, SH - 4, W, 4, [24, 26, 32]);
+  fillRect(data, W, H, 0, 4, 14, SH - 8, p);
+  fillRect(data, W, H, W - 14, 4, 14, SH - 8, p);
+  drawFitText(data, W, H, strips[0], 128, 16, 30, 212, inkOnLight);
+  drawFitText(data, W, H, strips[0], 384, 16, 30, 212, inkOnLight);
+
+  // Strip 1: team-primary backlit panel.
+  fillRect(data, W, H, 0, SH, W, SH, p);
+  fillRect(data, W, H, 0, SH, W, 4, [24, 26, 32]);
+  fillRect(data, W, H, 0, SH * 2 - 4, W, 4, [24, 26, 32]);
+  fillRect(data, W, H, 0, SH + 5, W, 3, inkOnP);
+  fillRect(data, W, H, 0, SH * 2 - 8, W, 3, inkOnP);
+  drawFitText(data, W, H, strips[1], 128, SH + 16, 30, 220, inkOnP);
+  drawFitText(data, W, H, strips[1], 384, SH + 16, 30, 220, inkOnP);
+
+  // Strip 2: deep navy backlit panel with team accent frame.
+  const y2 = SH * 2;
+  fillRect(data, W, H, 0, y2, W, SH, [20, 25, 38]);
+  fillRect(data, W, H, 0, y2, W, 4, [14, 16, 22]);
+  fillRect(data, W, H, 0, H - 4, W, 4, [14, 16, 22]);
+  fillRect(data, W, H, 0, y2 + 5, W, 3, litColor(primary));
+  fillRect(data, W, H, 0, H - 8, W, 3, litColor(primary));
+  drawFitText(data, W, H, strips[2], 128, y2 + 16, 30, 220, [246, 244, 236]);
+  drawFitText(data, W, H, strips[2], 384, y2 + 16, 30, 220, [246, 244, 236]);
+
+  return finish(data, W, H, { repeat: true });
+};
+
+/** 80s/90s static painted upper-ring fascia (pixel-font fallback). */
+export const buildPaintedFasciaPixelTexture = (
+  primary: string,
+  secondary: string,
+  word: string,
+  backlit: boolean,
+): THREE.DataTexture => {
+  const W = 512;
+  const H = 64;
+  const data = new Uint8Array(W * H * 4);
+  const p = hexToRgb(primary);
+  const s = hexToRgb(secondary);
+  const bg = backlit ? mix(p, [14, 16, 22], 0.32) : mix(p, [26, 24, 22], 0.45);
+  const trim = luminance(s) > 0.2 ? s : [230, 224, 206] as RGB;
+  const ink: RGB = backlit ? [246, 242, 230] : [232, 224, 202];
+  fillRect(data, W, H, 0, 0, W, H, bg);
+  fillRect(data, W, H, 0, 0, W, 5, trim);
+  fillRect(data, W, H, 0, H - 5, W, 5, trim);
+  drawFitText(data, W, H, word, 148, 16, 30, 230, ink);
+  drawFitText(data, W, H, 'NBA MANAGER', 384, 18, 26, 200, trim);
+  return finish(data, W, H, { repeat: true });
+};
+
+const BULB_4X4 = [
+  0.12, 0.48, 0.48, 0.12,
+  0.48, 1.00, 1.00, 0.48,
+  0.48, 1.00, 1.00, 0.48,
+  0.12, 0.48, 0.48, 0.12,
+];
+
+/** Quantize an RGBA jumbotron buffer into a 4x4 incandescent lamp-bulb matrix in place. */
+export const applyLampMatrix = (
+  data: Uint8Array,
+  W: number,
+  H: number,
+  mode: 'mono_amber' | 'tri_color',
+) => {
+  const amber: RGB = [255, 182, 46];
+  const red: RGB = [255, 52, 34];
+  const green: RGB = [56, 226, 92];
+  for (let cy = 0; cy < H; cy += 4) {
+    for (let cx = 0; cx < W; cx += 4) {
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let mr = 0;
+      let mg = 0;
+      let mb = 0;
+      for (let dy = 0; dy < 4; dy++) {
+        const row = (cy + dy) * W + cx;
+        for (let dx = 0; dx < 4; dx++) {
+          const i = (row + dx) * 4;
+          const r = data[i];
+          const g = data[i + 1];
+          const b = data[i + 2];
+          sr += r;
+          sg += g;
+          sb += b;
+          if (r > mr) mr = r;
+          if (g > mg) mg = g;
+          if (b > mb) mb = b;
+        }
+      }
+      const ar = sr / 16;
+      const ag = sg / 16;
+      const ab = sb / 16;
+      let lamp: RGB = amber;
+      let level: number;
+      if (mode === 'mono_amber') {
+        const lumAvg = (0.299 * ar + 0.587 * ag + 0.114 * ab) / 255;
+        const lumMax = (0.299 * mr + 0.587 * mg + 0.114 * mb) / 255;
+        level = Math.min(1, lumAvg * 0.72 + lumMax * 0.48);
+      } else {
+        if (ar > ag * 1.45 && ar > ab * 1.45) lamp = red;
+        else if (ag > ar * 1.25 && ag > ab * 1.25) lamp = green;
+        else lamp = amber;
+        const avgPeak = Math.max(ar, ag, ab) / 255;
+        const maxPeak = Math.max(mr, mg, mb) / 255;
+        level = Math.min(1, avgPeak * 0.72 + maxPeak * 0.48);
+      }
+      const lit = level > 0.06;
+      for (let dy = 0; dy < 4; dy++) {
+        const row = (cy + dy) * W + cx;
+        for (let dx = 0; dx < 4; dx++) {
+          const k = BULB_4X4[dy * 4 + dx];
+          const i = (row + dx) * 4;
+          if (lit) {
+            const gain = level * k;
+            data[i] = Math.min(255, Math.round(4 + lamp[0] * gain));
+            data[i + 1] = Math.min(255, Math.round(4 + lamp[1] * gain));
+            data[i + 2] = Math.min(255, Math.round(4 + lamp[2] * gain));
+          } else {
+            // Unlit bulb housing dot.
+            const dim = Math.round(3 + 6 * k);
+            data[i] = dim;
+            data[i + 1] = Math.round(dim * 0.9);
+            data[i + 2] = Math.round(dim * 0.8);
+          }
+          data[i + 3] = 255;
+        }
+      }
+    }
+  }
+};
+
+/** Pixel-font jumbotron fallback when the Skia/Canvas painter font is unavailable. */
+export const paintJumboPixel = (
+  data: Uint8Array,
+  W: number,
+  H: number,
+  f: {
+    homeLabel: string;
+    awayLabel: string;
+    home: number;
+    away: number;
+    period: string;
+    clock: string;
+    homeColor: string;
+    awayColor: string;
+    accent: string;
+    leader?: { name: string; pts: number };
+    message?: { title: string; sub?: string };
+    defense?: boolean;
+  },
+  style: JumboStyle,
+) => {
+  const TOP = 70;
+  const block = 250;
+  fillRect(data, W, H, 0, 0, W, H, [4, 5, 8]);
+  const amber: RGB = [255, 184, 48];
+  const amberDim: RGB = [210, 140, 34];
+  const red: RGB = [255, 52, 34];
+  const green: RGB = [56, 226, 92];
+  const white: RGB = [245, 245, 245];
+
+  if (style === 'modern') {
+    const hc = hexToRgb(f.homeColor);
+    const ac = hexToRgb(f.awayColor);
+    const acc = hexToRgb(f.accent);
+    const onH: RGB = luminance(hc) > 0.55 ? [20, 20, 24] : white;
+    const onA: RGB = luminance(ac) > 0.55 ? [20, 20, 24] : white;
+    fillRect(data, W, H, 0, 0, block, TOP, hc);
+    fillRect(data, W, H, W - block, 0, block, TOP, ac);
+    fillRect(data, W, H, 0, TOP, W, 4, acc);
+    drawFitText(data, W, H, f.homeLabel, 78, 16, 38, 120, onH);
+    drawFitText(data, W, H, String(f.home), block - 64, 14, 42, 108, onH);
+    drawFitText(data, W, H, f.awayLabel, W - block + 78, 16, 38, 120, onA);
+    drawFitText(data, W, H, String(f.away), W - 64, 14, 42, 108, onA);
+    drawFitText(data, W, H, f.clock ? `${f.period} ${f.clock}` : f.period, W / 2, 18, 34, 240, white);
+  } else {
+    const hCol = style === 'tri_color' ? green : amber;
+    const aCol = style === 'tri_color' ? red : amber;
+    const pCol = style === 'tri_color' ? red : amberDim;
+    fillRect(data, W, H, 8, 6, block - 16, 4, hCol);
+    fillRect(data, W, H, 8, TOP - 8, block - 16, 4, hCol);
+    fillRect(data, W, H, W - block + 8, 6, block - 16, 4, aCol);
+    fillRect(data, W, H, W - block + 8, TOP - 8, block - 16, 4, aCol);
+    fillRect(data, W, H, 0, TOP, W, 4, style === 'tri_color' ? red : amberDim);
+    drawFitText(data, W, H, f.homeLabel, 74, 16, 36, 114, hCol);
+    drawFitText(data, W, H, String(f.home), block - 64, 14, 40, 104, amber);
+    drawFitText(data, W, H, f.awayLabel, W - block + 74, 16, 36, 114, aCol);
+    drawFitText(data, W, H, String(f.away), W - 64, 14, 40, 104, amber);
+    drawFitText(data, W, H, f.clock ? `${f.period} ${f.clock}` : f.period, W / 2, 18, 32, 240, pCol);
+  }
+
+  const mainCol = style === 'modern' ? white : amber;
+  const subCol = style === 'tri_color' ? green : style === 'mono_amber' ? amberDim : white;
+  const defCol = style === 'tri_color' ? red : mainCol;
+  if (f.message) {
+    drawFitText(data, W, H, f.message.title, W / 2, f.message.sub ? 96 : 112, f.message.sub ? 76 : 96, W * 0.9, mainCol);
+    if (f.message.sub) drawFitText(data, W, H, f.message.sub, W / 2, 194, 38, W * 0.88, subCol);
+  } else if (f.defense) {
+    drawFitText(data, W, H, 'DEFENSE!', W / 2, 112, 98, W * 0.9, defCol);
+  } else if (f.leader) {
+    drawFitText(data, W, H, 'CESTINHA DO JOGO', W / 2, 86, 26, W * 0.85, subCol);
+    drawFitText(data, W, H, f.leader.name, W / 2, 126, 62, W * 0.9, mainCol);
+    drawFitText(data, W, H, `${f.leader.pts} PONTOS`, W / 2, 204, 30, W * 0.7, subCol);
+  } else {
+    drawFitText(data, W, H, f.homeLabel, W / 2, 112, 96, W * 0.85, mainCol);
+  }
 };

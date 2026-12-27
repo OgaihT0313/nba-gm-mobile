@@ -13,12 +13,14 @@
 // Contracts go through the league's own rules: the salary is askingSalary,
 // and a deal is written the way the GM's extension writes it (contractYears
 // one past the summer tick, nextSalary for the new money).
+import { settleHealth } from '../healthService';
 import type { Player, Team } from '../../types';
 import { askingSalary, newContractYears } from '../freeAgencyService';
 import { getRotationWeights } from '../simulationService';
 import { personalityOf } from '../personalityService';
 import { lockerMoraleShift, lockerTraitShift } from '../staffService';
 import type { CareerState } from './careerTypes';
+import { pressLossMultiplier } from './careerOrigin';
 import { favorFor, gameScore, expectedGameScore } from './careerTrust';
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -96,30 +98,33 @@ export const pressFor = (s: CareerState): CareerPress | null => {
   const p = s.league.players[s.meId];
   const t = myTeam(s);
   if (!p || !t) return null;
+  const injured = !!t.playerAbsences?.[s.meId];
   const last = s.games.slice(-5).filter((g) => g.line && g.line.min > 0);
   const diff = last.map((g) => gameScore(g.line!) - expectedGameScore(p.ovr, g.line!.min));
   const avg = diff.length ? diff.reduce((a, b) => a + b, 0) / diff.length : 0;
   const rotation = getRotationWeights({ ...t, favor: { [s.meId]: favorFor(s.trust) } }, s.league.players).ids;
-  const buried = !rotation.includes(s.meId) || rotation.indexOf(s.meId) >= 8;
+  const slot = rotation.indexOf(s.meId);
+  // Enterrado na rotação só vale saudável e com amostra real (3 de 5 jogos) ou fora por decisão do técnico.
+  const buried = !injured && (slot < 0 || slot >= 8) && (last.length >= 3 || (slot < 0 && s.games.length >= 3));
   const gp = (t.wins ?? 0) + (t.losses ?? 0);
   const losing = gp >= 15 && (t.wins ?? 0) / gp < 0.38;
   const contractYear = p.contractYears === 1 && day >= 30;
   const name = p.name.split(' ').slice(-1)[0];
   if (buried && Math.random() < 0.6) {
     return { day, topic: 'role', question: `${name}, você quase não tem entrado. Está frustrado com os minutos?`, answers: [
-      { id: 'patient', label: 'Meu trabalho é estar pronto quando chamarem.', trust: 2, locker: 2, front: 1 },
-      { id: 'want', label: 'Quero jogar. Acho que mereço mais tempo.', trust: -2, locker: 0, front: 2 },
-      { id: 'blame', label: 'Não fui eu que montei essa rotação.', trust: -6, locker: -3, front: -2 },
+      { id: 'patient', label: 'Meu trabalho é estar pronto quando chamarem.', trust: 2, locker: 1, front: -1 },
+      { id: 'want', label: 'Quero jogar. Acho que mereço mais tempo.', trust: -2, locker: -1, front: 2 },
+      { id: 'blame', label: 'Não fui eu que montei essa rotação.', trust: -4, locker: 0, front: 1 },
     ] };
   }
-  if (diff.length >= 3 && avg <= -4) {
+  if (!injured && diff.length >= 3 && avg <= -4) {
     return { day, topic: 'slump', question: 'Fase difícil: o que está acontecendo com o seu jogo?', answers: [
-      { id: 'own', label: 'A culpa é minha. Vou sair dessa no treino.', trust: 2, locker: 2, front: 1 },
-      { id: 'system', label: 'O sistema não me favorece.', trust: -4, locker: -2, front: 0 },
-      { id: 'next', label: 'Fase passa. Próximo jogo.', trust: 0, locker: 0, front: 0 },
+      { id: 'own', label: 'A culpa é minha. Vou sair dessa no treino.', trust: 2, locker: 2, front: -1 },
+      { id: 'system', label: 'O sistema não me favorece.', trust: -3, locker: -2, front: 2 },
+      { id: 'next', label: 'Fase passa. Próximo jogo.', trust: 0, locker: 0, front: 1 },
     ] };
   }
-  if (diff.length >= 3 && avg >= 4) {
+  if (!injured && diff.length >= 3 && avg >= 4) {
     return { day, topic: 'hot', question: `${name} em grande fase. O que mudou?`, answers: [
       { id: 'team', label: 'Os caras estão me achando livre. Mérito do time.', trust: 1, locker: 4, front: 0 },
       { id: 'me', label: 'Sempre soube que eu era desse nível.', trust: -1, locker: -2, front: 3 },
@@ -128,16 +133,16 @@ export const pressFor = (s: CareerState): CareerPress | null => {
   }
   if (contractYear) {
     return { day, topic: 'contract', question: 'Último ano de contrato. Pretende continuar aqui?', answers: [
-      { id: 'stay', label: 'Quero ficar e ganhar aqui.', trust: 1, locker: 2, front: 4 },
-      { id: 'market', label: 'Vou ouvir o mercado. É o meu momento.', trust: 0, locker: -1, front: -4 },
-      { id: 'focus', label: 'Agora só penso na temporada.', trust: 1, locker: 1, front: 0 },
+      { id: 'stay', label: 'Quero ficar e ganhar aqui.', trust: -1, locker: 2, front: 4 },
+      { id: 'market', label: 'Vou ouvir o mercado. É o meu momento.', trust: 1, locker: 0, front: -3 },
+      { id: 'focus', label: 'Agora só penso na temporada.', trust: 2, locker: -1, front: 1 },
     ] };
   }
   if (losing && Math.random() < 0.5) {
     return { day, topic: 'losing', question: 'O time não engrena. Falta o quê?', answers: [
-      { id: 'together', label: 'Ficar junto. Isso vira.', trust: 1, locker: 3, front: 0 },
-      { id: 'talent', label: 'Precisamos de reforço.', trust: -1, locker: -3, front: -2 },
-      { id: 'effort', label: 'Mais intensidade, a começar por mim.', trust: 2, locker: 1, front: 1 },
+      { id: 'together', label: 'Ficar junto. Isso vira.', trust: 0, locker: 3, front: -1 },
+      { id: 'talent', label: 'Precisamos de reforço.', trust: -1, locker: -2, front: 1 },
+      { id: 'effort', label: 'Mais intensidade, a começar por mim.', trust: 2, locker: 0, front: 0 },
     ] };
   }
   return null;
@@ -156,12 +161,18 @@ export const answerPress = (s: CareerState, answerId: string): CareerState => {
   const r = relationsOf(s);
   // The star personality doesn't do humble: the room hears it either way.
   const starTax = personalityOf(s.league.players[s.meId]).id === 'estrela' && a.locker > 0 ? 0.5 : 1;
+  // Legacy origin: what the press takes away hurts 25% more.
+  const lossMult = pressLossMultiplier(s.creation.origin);
+  const scaleLoss = (delta: number) => (delta < 0 ? delta * lossMult : delta);
   return {
     ...s,
     press: undefined,
     lastPressDay: s.league.gamesPlayed,
-    trust: clamp(s.trust + a.trust, 0, 100),
-    relations: { locker: clamp(r.locker + a.locker * starTax, 0, 100), front: clamp(r.front + a.front, 0, 100) },
+    trust: clamp(s.trust + scaleLoss(a.trust), 0, 100),
+    relations: {
+      locker: clamp(r.locker + (a.locker > 0 ? a.locker * starTax : scaleLoss(a.locker)), 0, 100),
+      front: clamp(r.front + scaleLoss(a.front), 0, 100),
+    },
     feed: [{ day: s.league.gamesPlayed, text: `Coletiva: "${a.label}"` }, ...s.feed].slice(0, 40),
   };
 };
@@ -211,17 +222,24 @@ export const requestTrade = (s: CareerState, rng: () => number = Math.random): C
       feed: [{ day: s.league.gamesPlayed, text: `A diretoria do ${mine.name} recusou o seu pedido de troca. O clima esfriou.` }, ...s.feed].slice(0, 40),
     };
   }
-  // A partner: a team where you would play, with someone of about your level to send back.
-  const candidates = s.league.teams
+  // A partner: a team with a comparable player to send back, preferring teams
+  // where you enter the rotation right away and falling back to the shallowest
+  // depth chart so a buried rookie's accepted trade request still completes.
+  const allMatches = s.league.teams
     .filter((t) => t.id !== mine.id)
     .map((t) => {
       const back = t.roster.map((id) => s.league.players[id]).filter((x): x is Player => !!x && !x.prospect && Math.abs(x.ovr - p.ovr) <= 4)
         .sort((a, b) => Math.abs(a.ovr - p.ovr) - Math.abs(b.ovr - p.ovr))[0];
-      const rot = getRotationWeights({ ...t, roster: [...t.roster.filter((id) => id !== back?.id), s.meId] }, s.league.players).ids;
-      return { t, back, slot: rot.indexOf(s.meId) };
+      const nextRoster = [...t.roster.filter((id) => id !== back?.id), s.meId];
+      const rot = getRotationWeights({ ...t, roster: nextRoster }, s.league.players).ids;
+      const rank = [...nextRoster]
+        .sort((a, b) => (s.league.players[b]?.ovr ?? 0) - (s.league.players[a]?.ovr ?? 0))
+        .indexOf(s.meId);
+      return { t, back, slot: rot.indexOf(s.meId), rank };
     })
-    .filter((c) => c.back && c.slot >= 0)
-    .sort((a, b) => a.slot - b.slot);
+    .filter((c) => !!c.back);
+  const inRotation = allMatches.filter((c) => c.slot >= 0).sort((a, b) => a.slot - b.slot);
+  const candidates = inRotation.length ? inRotation : allMatches.sort((a, b) => a.rank - b.rank);
   const pick = candidates[Math.floor(rng() * Math.min(5, candidates.length))];
   if (!pick || !pick.back) {
     return { ...s, tradeRequestSeason: season, feed: [{ day: s.league.gamesPlayed, text: 'A diretoria aceitou te trocar, mas nenhum time topou o negócio por enquanto.' }, ...s.feed].slice(0, 40) };
@@ -234,11 +252,17 @@ export const requestTrade = (s: CareerState, rng: () => number = Math.random): C
   });
   return {
     ...s,
-    league: { ...s.league, teams },
+    league: { ...s.league, teams: settleHealth(teams) },
     tradeRequestSeason: season,
     // A new coach, a clean slate -- a little better than a rookie's.
     trust: 50,
     relations: { locker: 50, front: clamp(r.front, 40, 60) },
+    story: s.story?.teamBound ? undefined : s.story,
+    stories: s.stories
+      ? { ...s.stories, queued: s.stories.queued.filter((q) => !q.teamBound || q.teamId === pick.t.id) }
+      : s.stories,
+    promises: s.promises?.filter((pr) => !(pr.kind === 'win_next' && pr.teamId === mine.id)),
+    formerTeamId: mine.id,
     feed: [{ day: s.league.gamesPlayed, text: `Pedido aceito: você foi trocado para o ${pick.t.name}, ${back.name} foi para o ${mine.name}.` }, ...s.feed].slice(0, 40),
   };
 };
@@ -387,6 +411,12 @@ export const signOffer = (s: CareerState, offer: ContractOffer): CareerState => 
     },
     trust: moving ? 50 : s.trust,
     relations: moving ? { locker: 50, front: 55 } : { ...relationsOf(s), front: clamp(relationsOf(s).front + 4, 0, 100) },
+    story: moving && s.story?.teamBound ? undefined : s.story,
+    stories: moving && s.stories
+      ? { ...s.stories, queued: s.stories.queued.filter((q) => !q.teamBound || q.teamId === to.id) }
+      : s.stories,
+    promises: moving ? s.promises?.filter((pr) => !(pr.kind === 'win_next' && pr.teamId === mine.id)) : s.promises,
+    formerTeamId: moving ? mine.id : s.formerTeamId,
     feed: [{ day: 0, text: moving
       ? `Você assinou com o ${to.name}: ${offer.years} anos, ${money(offer.salary)} por ano.`
       : `Você renovou com o ${to.name}: ${offer.years} anos, ${money(offer.salary)} por ano.` }, ...s.feed].slice(0, 40),

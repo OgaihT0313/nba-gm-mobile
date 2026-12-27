@@ -18,17 +18,18 @@ Vertex colors (COLOR_0, linear RGBA, exported via export_vertex_color='ACTIVE'
 with export_materials='NONE'):
   - bench_chair, vip_chair: linear white (1, 1, 1) on upholstery so instanceColor
     tints the cushion cleanly; dark linear values on frames, seams, and feet.
-  - table_body, tv_camera: linear material-like palette applied directly over a
-    white Three.js material with vertexColors=True.
+  - table_body, table_monitors, tv_camera: linear material-like palette applied
+    directly over a white Three.js material with vertexColors=True.
   - table_screens, tv_tally: no vertex colors (paired with emissive/basic mats).
 
 Named meshes (all transforms applied at identity, origin at floor center):
-  bench_chair   - padded NBA folding bench chair (<= 650 tris)
-  vip_chair     - plush courtside VIP armchair with armrests (<= 750 tris)
-  table_body    - 20.5x3.0 scorer's table, open back, monitors & props (<= 2500 tris)
-  table_screens - 3 rear-facing monitor displays + console readout (<= 40 tris)
-  tv_camera     - broadcast box-lens camera on rolling 3-leg tripod (<= 2200 tris)
-  tv_tally      - red on-air tally light housing on top of camera (<= 60 tris)
+  bench_chair    - padded NBA folding bench chair (<= 650 tris)
+  vip_chair      - plush courtside VIP armchair with armrests (<= 750 tris)
+  table_body     - 20.5x3.0 scorer's table, open back & desk props (<= 2500 tris)
+  table_monitors - 3 broadcast monitor housings & stands on table (<= 600 tris)
+  table_screens  - 3 rear-facing monitor displays + console readout (<= 40 tris)
+  tv_camera      - broadcast box-lens camera on rolling 3-leg tripod (<= 2200 tris)
+  tv_tally       - red on-air tally light housing on top of camera (<= 60 tris)
 """
 
 import json
@@ -48,16 +49,18 @@ EXPECTED_MESH_NAMES = (
     'bench_chair',
     'vip_chair',
     'table_body',
+    'table_monitors',
     'table_screens',
     'tv_camera',
     'tv_tally',
 )
-COLORED_MESH_NAMES = ('bench_chair', 'vip_chair', 'table_body', 'tv_camera')
+COLORED_MESH_NAMES = ('bench_chair', 'vip_chair', 'table_body', 'table_monitors', 'tv_camera')
 
 MAX_TRIS_BY_MESH = {
     'bench_chair': 650,
     'vip_chair': 750,
     'table_body': 2500,
+    'table_monitors': 600,
     'table_screens': 40,
     'tv_camera': 2200,
     'tv_tally': 60,
@@ -765,8 +768,9 @@ def _monitor_basis(mx):
 
 
 def build_scorers_table():
-    """Build 20.5x3.0 scorer's table (table_body + table_screens), front z <= +1.50, y <= 4.60."""
+    """Build 20.5x3.0 scorer's table (table_body + table_monitors + table_screens), z <= +1.50, y <= 4.60."""
     body = ColoredMeshBuilder(use_vertex_color=True)
+    monitors = ColoredMeshBuilder(use_vertex_color=True)
     screens = ColoredMeshBuilder(use_vertex_color=False)
 
     c_top = hex_lin('#323846')       # Satin charcoal laminate tabletop
@@ -840,24 +844,24 @@ def build_scorers_table():
             segs=8, cap_end_color=c_reveal,
         )
 
-    # --- F. 3 Pro Broadcast Monitors at x = -5.5, 0.0, +5.5 (screens facing -z) ---
+    # --- F. 3 Pro Broadcast Monitors at x = -5.5, 0.0, +5.5 (separate mesh so retro eras hide them) ---
     for mx in MONITOR_XS:
-        add_chamfered_box(body, mx, 2.982, MONITOR_Z + 0.04, 0.88, 0.064, 0.62, c_mon_bezel, bevel=0.014, end_bevel=False)
+        add_chamfered_box(monitors, mx, 2.982, MONITOR_Z + 0.04, 0.88, 0.064, 0.62, c_mon_bezel, bevel=0.014, end_bevel=False)
         add_cylinder_between(
-            body, (mx, 3.01, MONITOR_Z + 0.18), (mx, 3.74, MONITOR_Z + 0.11), 0.085, 0.070, c_mon_stand, segs=5,
+            monitors, (mx, 3.01, MONITOR_Z + 0.18), (mx, 3.74, MONITOR_Z + 0.11), 0.085, 0.070, c_mon_stand, segs=5,
         )
-        add_simple_box(body, mx, 3.78, MONITOR_Z + 0.10, 0.44, 0.36, 0.12, c_mon_bezel)
+        add_simple_box(monitors, mx, 3.78, MONITOR_Z + 0.10, 0.44, 0.36, 0.12, c_mon_bezel)
 
         center, u, v, n = _monitor_basis(mx)
         add_oriented_box(
-            body, center - n * 0.055, u, v, n, 1.88, 1.10, 0.11, c_mon_back, bevel=0.024, end_bevel=False,
+            monitors, center - n * 0.055, u, v, n, 1.88, 1.10, 0.11, c_mon_back, bevel=0.024, end_bevel=False,
         )
         bezel_d = 0.030
         bezel_c = center + n * (bezel_d * 0.5)
-        add_simple_oriented_box(body, bezel_c + v * 0.515, u, v, n, 1.88, 0.07, bezel_d, c_mon_bezel)
-        add_simple_oriented_box(body, bezel_c - v * 0.505, u, v, n, 1.88, 0.09, bezel_d, c_mon_bezel)
-        add_simple_oriented_box(body, bezel_c - u * 0.905, u, v, n, 0.07, 0.95, bezel_d, c_mon_bezel)
-        add_simple_oriented_box(body, bezel_c + u * 0.905, u, v, n, 0.07, 0.95, bezel_d, c_mon_bezel)
+        add_simple_oriented_box(monitors, bezel_c + v * 0.515, u, v, n, 1.88, 0.07, bezel_d, c_mon_bezel)
+        add_simple_oriented_box(monitors, bezel_c - v * 0.505, u, v, n, 1.88, 0.09, bezel_d, c_mon_bezel)
+        add_simple_oriented_box(monitors, bezel_c - u * 0.905, u, v, n, 0.07, 0.95, bezel_d, c_mon_bezel)
+        add_simple_oriented_box(monitors, bezel_c + u * 0.905, u, v, n, 0.07, 0.95, bezel_d, c_mon_bezel)
 
         # Glowing monitor screen quad in table_screens (proud of backplane at +0.016*n, inside bezel)
         sc = center + n * 0.016
@@ -992,7 +996,7 @@ def build_scorers_table():
         add_cylinder_between(body, (cx, 2.952, cz), (cx, 3.34, cz), 0.105, 0.145, c_main, segs=6)
         add_cylinder_between(body, (cx, 3.33, cz), (cx, 3.385, cz), 0.155, 0.150, c_lid, segs=6)
 
-    return body, screens
+    return body, monitors, screens
 
 
 # ---------------------------------------------------------------------------
@@ -1292,6 +1296,14 @@ def validate_scene_geometry(objs):
                 if blocked:
                     raise RuntimeError(f'table_body blocks official knee space at x={ox}: {blocked[0]}')
 
+        elif name == 'table_monitors':
+            if min(ys) < 2.90 or max(ys) > 4.60 + 1e-4:
+                raise RuntimeError(f'table_monitors height out of range: y in [{min(ys):.3f}, {max(ys):.3f}]')
+            if max(zs) > 1.505:
+                raise RuntimeError(f'table_monitors front exceeds z=+1.5: max_z={max(zs):.4f}')
+            if max(abs(x) for x in xs) > 6.60:
+                raise RuntimeError(f'table_monitors width out of range: max_|x|={max(abs(x) for x in xs):.4f}')
+
         elif name == 'table_screens':
             if max(ys) > 4.55:
                 raise RuntimeError(f'table_screens exceeds y=4.55: max_y={max(ys):.4f}')
@@ -1424,6 +1436,8 @@ def validate_glb(glb_path):
                 raise RuntimeError(f'Mesh "{name}" COLOR_0 missing pure white upholstery (max={max_rgb:.3f}).')
             if name in ('table_body', 'tv_camera') and max_rgb < 0.20:
                 raise RuntimeError(f'Mesh "{name}" COLOR_0 contrast too low (max={max_rgb:.3f}).')
+            if name == 'table_monitors' and max_rgb < 0.08:
+                raise RuntimeError(f'Mesh "{name}" COLOR_0 contrast too low (max={max_rgb:.3f}).')
             if min_a < 0.99:
                 raise RuntimeError(f'Mesh "{name}" COLOR_0 has unexpected alpha < 1.0 ({min_a:.3f}).')
         else:
@@ -1460,13 +1474,14 @@ def main():
 
     bench_b = build_bench_chair()
     vip_b = build_vip_chair()
-    table_body_b, table_screens_b = build_scorers_table()
+    table_body_b, table_monitors_b, table_screens_b = build_scorers_table()
     tv_cam_b, tv_tally_b = build_tv_camera()
 
     objs = {
         'bench_chair': finalize_mesh_object('bench_chair', bench_b, scene, sharp_angle_deg=52.0),
         'vip_chair': finalize_mesh_object('vip_chair', vip_b, scene, sharp_angle_deg=54.0),
         'table_body': finalize_mesh_object('table_body', table_body_b, scene, sharp_angle_deg=48.0),
+        'table_monitors': finalize_mesh_object('table_monitors', table_monitors_b, scene, sharp_angle_deg=48.0),
         'table_screens': finalize_mesh_object('table_screens', table_screens_b, scene, sharp_angle_deg=45.0),
         'tv_camera': finalize_mesh_object('tv_camera', tv_cam_b, scene, sharp_angle_deg=50.0),
         'tv_tally': finalize_mesh_object('tv_tally', tv_tally_b, scene, sharp_angle_deg=52.0),

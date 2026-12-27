@@ -5,8 +5,13 @@
 // Around it, the career keeps what is yours: the player, the coach's trust,
 // training, and the record of your games and seasons.
 import type { Player, PlayerAttributes, SeasonState } from '../../types';
+import type { CareerLook } from './careerLook';
+import type { CareerOriginId } from './careerOrigin';
 import type { CareerPress, ContractOffer, Relations } from './careerLife';
 import type { RetirementSummary } from './careerLegacy';
+import type { ActiveStory, StoryMemory, StoryPromise } from './careerStories';
+import type { SeasonGoal } from './careerGoals';
+import type { CareerOffCourtState } from './careerOffCourt';
 
 /** The league's user team in a career save: nobody. */
 export const NO_TEAM = '__career__';
@@ -24,6 +29,10 @@ export interface CareerCreation {
   weightKg: number;
   skinTone: string;
   personality: string;
+  /** Optional custom visual; absent on older saves (seeded look). */
+  look?: CareerLook;
+  /** Optional background origin; absent on older saves (neutral). */
+  origin?: CareerOriginId;
 }
 
 /** The pre-draft combine: three tests and the interview. */
@@ -96,6 +105,8 @@ export interface CareerState {
   /** Unspent development points, and where the spent ones went. */
   devPoints: number;
   spent: Partial<PlayerAttributes>;
+  /** Unlocked career skills (etapa 4). Optional: older saves start with none. */
+  skills?: string[];
   /** Off/def points bought but not yet worth a whole OVR point. */
   ratingCarry: number;
   /** Before the draft the player isn't in the league yet: here he is. */
@@ -129,4 +140,24 @@ export interface CareerState {
   /* --- fase 4 --- */
   /** Set when you hang it up (careerLegacy.retire). */
   retirement?: RetirementSummary;
+  /* --- etapa 3: histórias, fama, dinheiro, promessas e objetivos (todos opcionais) --- */
+  /** Public fame (0-100): boosts sponsorships and unlocks stories. Starts at 15 (30 for legacy). */
+  fame?: number;
+  /** Off-court money earned in USD (sponsorships, appearances); spent in story choices. Starts at 0. */
+  money?: number;
+  /** The single pending story waiting for the player's decision. */
+  story?: ActiveStory;
+  /** Story pacing, completed arcs, one-shot cooldowns, flags and queued chapters. */
+  stories?: StoryMemory;
+  /** Active promises checked against real game box scores in simDay. */
+  promises?: StoryPromise[];
+  /** Three season goals (individual, standing/role, team) for the current season. */
+  goals?: SeasonGoal[];
+  /** League season index (gmLegacy.seasons) for which `goals` were created. */
+  goalsSeason?: number;
+  /** Last team id left via trade or free agency (for revenge-game stories). */
+  formerTeamId?: string;
+  /* --- etapa 5: vida fora da quadra (família, mentor, tempo livre, patrocínios) --- */
+  /** Off-court relationships, free time cooldowns, active sponsorships and purchases. Optional: older saves use defaults. */
+  offCourt?: CareerOffCourtState;
 }

@@ -1,4 +1,6 @@
 
+import type { CareerLook } from './services/career/careerLook';
+
 // 2K-style attribute breakdown, all on the same 60-99 scale as ovr/off/def.
 // Derived from real nba_api box-score/advanced/hustle/tracking-defense stats
 // (see pipeline/fetch_data.py). off is a roll-up of the offensive three and
@@ -115,6 +117,9 @@ export interface Player {
   heightCm?: number;
   weightKg?: number;
   skinTone?: string;
+  // Optional visual customization chosen in Minha Carreira (services/career/careerLook.ts).
+  // Absent for GM players and older saves, which keep the seeded look.
+  look?: CareerLook;
   // The user's training focus for him. Only read while he is on the user's
   // team; a CPU club never sets one.
   trainingFocus?: TrainingFocus;
@@ -444,6 +449,10 @@ export interface PlayoffState {
   // applyDeciderResult once that game is over.
   pendingDecider?: PendingDeciderRef;
   format?: PlayoffFormat;
+  /** Postseason games each team has played (play-in included), by team id:
+   * what an injury carried into the playoffs is served against
+   * (healthService.fitForPlayoffs). Absent in older saves, read as 0. */
+  played?: { [teamId: string]: number };
 }
 
 // The user's emphasis for one quarter of his Game 7, picked in the 3D huddle

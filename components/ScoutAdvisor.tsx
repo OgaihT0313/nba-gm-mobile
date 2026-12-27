@@ -4,8 +4,9 @@ import { Player, Team } from '../types';
 import { formatPositions } from '../constants';
 import { buildScoutReport, Recommendation } from '../services/advisorService';
 import { useTheme } from '../src/theme/ThemeProvider';
-import { COLORS, FONT, RADIUS, withAlpha, ovrColor } from '../src/theme/tokens';
+import { COLORS, FONT, LAYOUT, RADIUS, TYPE, withAlpha, ovrColor } from '../src/theme/tokens';
 import { Panel, MonoLabel, PlayerFace, BodyText } from './ui/kit';
+import { useLandscape } from './ui/useLandscape';
 import Icon from './Icon';
 
 // Collapsed by default on the phone: the Scout screen's job is browsing, and
@@ -20,12 +21,18 @@ interface ScoutAdvisorProps {
   alwaysOpen?: boolean;
 }
 
-const RecRow: React.FC<{ rec: Recommendation; onPress: () => void }> = ({ rec, onPress }) => (
+const RecRow: React.FC<{ rec: Recommendation; onPress: () => void; landscape?: boolean }> = ({ rec, onPress, landscape }) => (
   <Pressable
     accessibilityRole="button"
     onPress={onPress}
     className="flex-row items-center active:opacity-75"
-    style={{ gap: 10, padding: 10, backgroundColor: COLORS.surface2, borderRadius: RADIUS.control }}
+    style={{
+      gap: 10,
+      padding: landscape ? 8 : 10,
+      minHeight: landscape ? LAYOUT.touch : undefined,
+      backgroundColor: COLORS.surface2,
+      borderRadius: RADIUS.control,
+    }}
   >
     <PlayerFace player={rec.player} size={32} style={{ borderRadius: 16 }} />
     <View style={{ flex: 1, minWidth: 0 }}>
@@ -33,7 +40,7 @@ const RecRow: React.FC<{ rec: Recommendation; onPress: () => void }> = ({ rec, o
         {rec.player.name}
         {rec.teamName ? <Text style={{ color: COLORS.dim }}> · {rec.teamName}</Text> : null}
       </Text>
-      <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: 11.5, color: COLORS.dim }}>
+      <Text numberOfLines={1} style={{ fontFamily: FONT.body500, fontSize: landscape ? 12 : 11.5, color: COLORS.dim }}>
         {formatPositions(rec.player)} · {rec.reason}
       </Text>
     </View>
@@ -43,6 +50,7 @@ const RecRow: React.FC<{ rec: Recommendation; onPress: () => void }> = ({ rec, o
 
 const ScoutAdvisor: React.FC<ScoutAdvisorProps> = ({ userTeam, teams, players, onSelectPlayer, alwaysOpen }) => {
   const { accent } = useTheme();
+  const landscape = useLandscape();
   const [toggled, setOpen] = useState(false);
   const open = alwaysOpen || toggled;
 
@@ -56,29 +64,33 @@ const ScoutAdvisor: React.FC<ScoutAdvisorProps> = ({ userTeam, teams, players, o
       : report.needs.map((n) => n.label).join(' · ');
 
   return (
-    <Panel padding={14} style={{ gap: 12 }}>
+    <Panel padding={landscape ? 12 : 14} style={{ gap: landscape ? 10 : 12 }}>
       <Pressable
         accessibilityRole="button"
         disabled={alwaysOpen}
         onPress={() => setOpen((v) => !v)}
         className="flex-row items-center"
-        style={{ gap: 10 }}
+        style={{ gap: 10, minHeight: LAYOUT.touch }}
       >
         <Icon name="scout" size={18} color={accent.primary} />
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={{ fontFamily: FONT.cond800, fontSize: 17, color: COLORS.text, textTransform: 'uppercase' }}>Análise do scout</Text>
-          <Text numberOfLines={alwaysOpen ? 3 : 1} style={{ fontFamily: FONT.body500, fontSize: 12, color: COLORS.dim }}>{summary}</Text>
+          <Text numberOfLines={landscape ? 1 : undefined} style={{ fontFamily: FONT.cond800, fontSize: landscape ? 15.5 : 17, color: COLORS.text, textTransform: 'uppercase' }}>Análise do scout</Text>
+          <Text numberOfLines={alwaysOpen ? 3 : landscape ? 2 : 1} style={{ fontFamily: FONT.body500, fontSize: 12, color: COLORS.dim }}>{summary}</Text>
         </View>
-        {alwaysOpen ? null : <MonoLabel size={9} color={COLORS.dim}>{open ? 'Fechar' : 'Ver'}</MonoLabel>}
+        {alwaysOpen ? null : landscape ? (
+          <Text style={[TYPE.label, { color: COLORS.dim }]}>{open ? 'Fechar' : 'Ver'}</Text>
+        ) : (
+          <MonoLabel size={9} color={COLORS.dim}>{open ? 'Fechar' : 'Ver'}</MonoLabel>
+        )}
       </Pressable>
 
       {open ? (
-        <View style={{ gap: 14, paddingTop: 2 }}>
+        <View style={{ gap: landscape ? 12 : 14, paddingTop: 2 }}>
           {report.needs.length > 0 ? (
             <View style={{ gap: 6 }}>
-              <MonoLabel size={9} color={COLORS.warn}>Diagnóstico</MonoLabel>
+              {landscape ? <Text style={[TYPE.label, { color: COLORS.warn }]}>Diagnóstico</Text> : <MonoLabel size={9} color={COLORS.warn}>Diagnóstico</MonoLabel>}
               {report.needs.map((n) => (
-                <View key={n.label} style={{ backgroundColor: withAlpha(COLORS.warn, 0.08), borderWidth: 1, borderColor: withAlpha(COLORS.warn, 0.25), borderRadius: RADIUS.control, paddingHorizontal: 12, paddingVertical: 8 }}>
+                <View key={n.label} style={{ backgroundColor: withAlpha(COLORS.warn, 0.08), borderWidth: 1, borderColor: withAlpha(COLORS.warn, 0.25), borderRadius: RADIUS.control, paddingHorizontal: landscape ? 10 : 12, paddingVertical: 8 }}>
                   <Text style={{ fontFamily: FONT.cond700, fontSize: 14, color: COLORS.warn }}>{n.label}</Text>
                   <BodyText size={12} color={COLORS.muted}>{n.detail}</BodyText>
                 </View>
@@ -88,18 +100,18 @@ const ScoutAdvisor: React.FC<ScoutAdvisorProps> = ({ userTeam, teams, players, o
 
           {report.freeAgents.length > 0 ? (
             <View style={{ gap: 6 }}>
-              <MonoLabel size={9} color={COLORS.good}>Agentes livres que encaixam</MonoLabel>
+              {landscape ? <Text style={[TYPE.label, { color: COLORS.good }]}>Agentes livres que encaixam</Text> : <MonoLabel size={9} color={COLORS.good}>Agentes livres que encaixam</MonoLabel>}
               {report.freeAgents.map((r) => (
-                <RecRow key={r.player.id} rec={r} onPress={() => onSelectPlayer(r.player)} />
+                <RecRow key={r.player.id} rec={r} onPress={() => onSelectPlayer(r.player)} landscape={landscape} />
               ))}
             </View>
           ) : null}
 
           {report.tradeTargets.length > 0 ? (
             <View style={{ gap: 6 }}>
-              <MonoLabel size={9} color={COLORS.east}>Alvos de troca</MonoLabel>
+              {landscape ? <Text style={[TYPE.label, { color: COLORS.east }]}>Alvos de troca</Text> : <MonoLabel size={9} color={COLORS.east}>Alvos de troca</MonoLabel>}
               {report.tradeTargets.map((r) => (
-                <RecRow key={r.player.id} rec={r} onPress={() => onSelectPlayer(r.player)} />
+                <RecRow key={r.player.id} rec={r} onPress={() => onSelectPlayer(r.player)} landscape={landscape} />
               ))}
             </View>
           ) : null}

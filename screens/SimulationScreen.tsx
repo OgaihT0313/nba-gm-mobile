@@ -575,6 +575,9 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
         ? phase.note
         : `Seus ${GAMES_PER_SEASON} jogos terminaram. Restam ${Math.max(0, days - gp)} ${days - gp === 1 ? 'dia' : 'dias'} no calendário da liga.`;
 
+    const recentOnLeft = (over || !(upcoming.length > 0 && userTeam)) && recent.length > 0;
+    const showRecentOnRight = !recentOnLeft && recent.length > 0;
+
     return (
       <LandscapeFrame
         topBar={
@@ -962,7 +965,7 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
             </View>
 
             {/* Next 5 days strip (or last 5 games once regular season ends). */}
-            {upcoming.length > 0 && userTeam ? (
+            {!over && upcoming.length > 0 && userTeam ? (
               <View style={{ flexDirection: 'row', gap: 6, height: 52, flexShrink: 0 }}>
                 {upcoming.map((g) => {
                   const home = g.homeTeamId === userTeam.id;
@@ -1200,11 +1203,11 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
               </View>
             ) : null}
 
-            {/* Recent games + link to full calendar */}
-            {recent.length > 0 || onOpenCalendar ? (
+            {/* Recent games + link to full calendar (skip recent strip when already shown on left) */}
+            {showRecentOnRight || onOpenCalendar ? (
               <Panel padding={12} radius={14} style={{ gap: 8 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <Text style={[TYPE.label, { color: COLORS.muted }]}>{recent.length > 0 ? 'Últimos jogos' : 'Calendário'}</Text>
+                  <Text style={[TYPE.label, { color: COLORS.muted }]}>{showRecentOnRight ? 'Últimos jogos' : 'Calendário'}</Text>
                   {onOpenCalendar ? (
                     <Pressable
                       accessibilityRole="button"
@@ -1217,7 +1220,7 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
                     </Pressable>
                   ) : null}
                 </View>
-                {recent.length > 0 ? (
+                {showRecentOnRight ? (
                   <View style={{ flexDirection: 'row', gap: 6 }}>
                     {recent.map((r) => (
                       <View
@@ -1446,7 +1449,7 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
             <View className="flex-row items-center justify-between">
               <Text style={[TYPE.label, { color: COLORS.muted }]}>Calendário</Text>
               {onOpenCalendar ? (
-                <Pressable accessibilityRole="button" accessibilityLabel="Ver o calendário completo" onPress={onOpenCalendar} hitSlop={{ top: 12, bottom: 12, left: 8 }} className="active:opacity-70">
+                <Pressable accessibilityRole="button" accessibilityLabel="Ver o calendário completo" onPress={onOpenCalendar} className="active:opacity-70" style={{ minHeight: LAYOUT.touch, marginVertical: -14, paddingLeft: 16, justifyContent: 'center' }}>
                   <Text style={[TYPE.label, { color: COLORS.text }]}>Ver tudo ›</Text>
                 </Pressable>
               ) : null}

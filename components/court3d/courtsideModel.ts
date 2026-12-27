@@ -13,6 +13,9 @@ export interface CourtsideModelGeometries {
   bench_chair: THREE.BufferGeometry;
   vip_chair: THREE.BufferGeometry;
   table_body: THREE.BufferGeometry;
+  table_monitors?: THREE.BufferGeometry;
+  /** Session-cached merge of table_body + table_monitors so modern eras stay at 1 draw call. */
+  table_with_monitors: THREE.BufferGeometry;
   table_screens: THREE.BufferGeometry;
   tv_camera: THREE.BufferGeometry;
   tv_tally: THREE.BufferGeometry;
@@ -27,19 +30,78 @@ const MESH_NAMES = [
   'tv_tally',
 ] as const;
 
-type CourtsideMeshName = (typeof MESH_NAMES)[number];
+const OPTIONAL_MESH_NAMES = ['table_monitors'] as const;
+
+type CourtsideMeshName = (typeof MESH_NAMES)[number] | (typeof OPTIONAL_MESH_NAMES)[number];
 
 const COLORED_MESH_NAMES: readonly CourtsideMeshName[] = [
   'bench_chair',
   'vip_chair',
   'table_body',
+  'table_monitors',
   'tv_camera',
 ];
 
 const IDENTITY = new THREE.Matrix4();
 
 function isCourtsideMeshName(name: string): name is CourtsideMeshName {
-  return (MESH_NAMES as readonly string[]).includes(name);
+  return (
+    (MESH_NAMES as readonly string[]).includes(name) ||
+    (OPTIONAL_MESH_NAMES as readonly string[]).includes(name)
+  );
+}
+
+function mergeColoredGeos(a: THREE.BufferGeometry, b: THREE.BufferGeometry): THREE.BufferGeometry {
+  const posA = a.getAttribute('position');
+  const posB = b.getAttribute('position');
+  const normA = a.getAttribute('normal');
+  const normB = b.getAttribute('normal');
+  const colA = a.getAttribute('color');
+  const colB = b.getAttribute('color');
+  const countA = posA.count;
+  const countB = posB.count;
+  const total = countA + countB;
+
+  const pos = new Float32Array(total * 3);
+  const norm = new Float32Array(total * 3);
+  const col = new Float32Array(total * 3);
+
+  const copyVec3 = (
+    src: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
+    dst: Float32Array,
+    dstOffset: number,
+  ) => {
+    for (let i = 0; i < src.count; i++) {
+      const o = (dstOffset + i) * 3;
+      dst[o] = src.getX(i);
+      dst[o + 1] = src.getY(i);
+      dst[o + 2] = src.getZ(i);
+    }
+  };
+
+  copyVec3(posA, pos, 0);
+  copyVec3(posB, pos, countA);
+  copyVec3(normA, norm, 0);
+  copyVec3(normB, norm, countA);
+  copyVec3(colA, col, 0);
+  copyVec3(colB, col, countA);
+
+  const idxA = a.getIndex();
+  const idxB = b.getIndex();
+  const idxCountA = idxA ? idxA.count : countA;
+  const idxCountB = idxB ? idxB.count : countB;
+  const IndexArr = total > 65535 ? Uint32Array : Uint16Array;
+  const indices = new IndexArr(idxCountA + idxCountB);
+  for (let i = 0; i < idxCountA; i++) indices[i] = idxA ? idxA.getX(i) : i;
+  for (let i = 0; i < idxCountB; i++) indices[idxCountA + i] = (idxB ? idxB.getX(i) : i) + countA;
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+  merged.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  merged.setIndex(new THREE.BufferAttribute(indices, 1));
+  merged.computeBoundingSphere();
+  return merged;
 }
 
 function disposeSceneMaterials(root: THREE.Object3D): void {
@@ -98,7 +160,8 @@ function extractCourtsideGeometries(scene: THREE.Object3D): CourtsideModelGeomet
   }
 
   for (const name of COLORED_MESH_NAMES) {
-    if (!found[name]?.getAttribute('color')) {
+    const geo = found[name];
+    if (geo && !geo.getAttribute('color')) {
       for (const keep of Object.values(found)) {
         keep?.dispose();
       }
@@ -106,7 +169,20 @@ function extractCourtsideGeometries(scene: THREE.Object3D): CourtsideModelGeomet
     }
   }
 
-  return found as CourtsideModelGeometries;
+  const tableBody = found.table_body!;
+  const tableMonitors = found.table_monitors;
+  const tableWithMonitors = tableMonitors ? mergeColoredGeos(tableBody, tableMonitors) : tableBody;
+
+  return {
+    bench_chair: found.bench_chair!,
+    vip_chair: found.vip_chair!,
+    table_body: tableBody,
+    table_monitors: tableMonitors,
+    table_with_monitors: tableWithMonitors,
+    table_screens: found.table_screens!,
+    tv_camera: found.tv_camera!,
+    tv_tally: found.tv_tally!,
+  };
 }
 
 let cachedModel: CourtsideModelGeometries | null = null;

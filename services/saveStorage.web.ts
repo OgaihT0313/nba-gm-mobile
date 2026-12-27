@@ -18,6 +18,15 @@ export const readSave = (slot: SaveSlot = 'save'): string | null => {
   }
 };
 
+/** Something is stored, readable or not: what tells a broken save from an empty slot. */
+export const hasSave = (slot: SaveSlot = 'save'): boolean => {
+  try {
+    return window.localStorage.getItem(keyOf(slot)) !== null;
+  } catch {
+    return false;
+  }
+};
+
 export const writeSave = async (text: string, slot: SaveSlot = 'save'): Promise<void> => {
   window.localStorage.setItem(keyOf(slot), text);
 };

@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber/native';
 import * as THREE from 'three';
 
 import type { CourtState } from '../../services/watchDirector';
+import { ERA_NOW, type EraArena } from './eraArena';
 import type { QualityProfile } from './quality';
 import { useDisposeOnChange } from './dispose';
 import { getCachedHoopModel, loadHoopModel, type HoopModelGeometries } from './hoopModel';
@@ -378,12 +379,14 @@ export interface Hoop3DProps {
   shotClockMat: THREE.Material;
   violation: boolean;
   quality: QualityProfile;
+  era?: EraArena;
 }
 
 export default function Hoop3D({
-  side, primary, secondary, courtRef, shotClockMat, violation, quality,
+  side, primary, secondary, courtRef, shotClockMat, violation, quality, era = ERA_NOW,
 }: Hoop3DProps) {
   const { pbr, shadows, wovenNet3D } = quality;
+  const { backboardLed, clockTopLed } = era;
 
   // Shared GLB geometries loaded once per session; stays null on fallback while loading or on error.
   const [glb, setGlb] = useState<HoopModelGeometries | null>(() => getCachedHoopModel());
@@ -430,20 +433,26 @@ export default function Hoop3D({
           ? new THREE.MeshStandardMaterial({ color: '#f4f5f7', roughness: 0.78, metalness: 0.0 })
           : new THREE.MeshLambertMaterial({ color: '#f4f5f7' }))
       : new THREE.MeshLambertMaterial({ map: buildNetTexture(), alphaTest: 0.5, side: THREE.DoubleSide });
-    const ledEdge = new THREE.MeshStandardMaterial({
-      color: '#2a0605', emissive: '#ff2414', emissiveIntensity: 0.18, roughness: 0.3,
-    });
-    const clockTopLed = new THREE.MeshStandardMaterial({
-      color: '#2a1804', emissive: '#ffaa18', emissiveIntensity: 0.85, roughness: 0.3,
-    });
-    return { pad, trim, steel, chrome, alum, glass, white, rim, netMat, ledEdge, clockTopLed };
-  }, [primary, secondary, pbr, wovenNet3D]);
+    const ledEdge = backboardLed
+      ? new THREE.MeshStandardMaterial({
+          color: '#2a0605', emissive: '#ff2414', emissiveIntensity: 0.18, roughness: 0.3,
+        })
+      : null;
+    const clockTopLedMat = clockTopLed
+      ? new THREE.MeshStandardMaterial({
+          color: '#2a1804', emissive: '#ffaa18', emissiveIntensity: 0.85, roughness: 0.3,
+        })
+      : null;
+    return { pad, trim, steel, chrome, alum, glass, white, rim, netMat, ledEdge, clockTopLed: clockTopLedMat };
+  }, [primary, secondary, pbr, wovenNet3D, backboardLed, clockTopLed]);
   useDisposeOnChange(mats);
 
   useEffect(() => {
-    mats.ledEdge.emissiveIntensity = violation ? 2.6 : 0.18;
-    mats.clockTopLed.emissive.set(violation ? '#ff2414' : '#ffaa18');
-    mats.clockTopLed.emissiveIntensity = violation ? 2.4 : 0.85;
+    if (mats.ledEdge) mats.ledEdge.emissiveIntensity = violation ? 2.6 : 0.18;
+    if (mats.clockTopLed) {
+      mats.clockTopLed.emissive.set(violation ? '#ff2414' : '#ffaa18');
+      mats.clockTopLed.emissiveIntensity = violation ? 2.4 : 0.85;
+    }
   }, [violation, mats]);
 
   // Net mesh: real 3D woven cords on Ultra/High, classic alpha lathe on Low.
@@ -521,10 +530,10 @@ export default function Hoop3D({
       <mesh geometry={getGlassGeometry()} material={mats.glass} renderOrder={2} />
       {/* Official white inner border & 24x18 in shooter's square */}
       <mesh geometry={getBoardLinesGeometry()} material={mats.white} />
-      {/* Red perimeter shot-clock violation LED strip */}
-      <mesh geometry={getLedEdgeGeometry()} material={mats.ledEdge} name="shotClockEdge" />
-      {/* Shot clock top LED status bar + front & rear live display faces */}
-      <mesh geometry={getClockTopLedGeometry()} material={mats.clockTopLed} />
+      {/* Red perimeter shot-clock violation LED strip (2003+) */}
+      {mats.ledEdge ? <mesh geometry={getLedEdgeGeometry()} material={mats.ledEdge} name="shotClockEdge" /> : null}
+      {/* Shot clock top LED status bar (2001+) + front & rear live display faces */}
+      {mats.clockTopLed ? <mesh geometry={getClockTopLedGeometry()} material={mats.clockTopLed} /> : null}
       <mesh geometry={getShotClockScreensGeometry()} material={shotClockMat} />
 
       {/* Spring-loaded breakaway rim (pivots on glass face) + 3D woven net */}

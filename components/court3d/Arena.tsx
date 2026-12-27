@@ -3,11 +3,38 @@ import { useFrame } from '@react-three/fiber/native';
 import * as THREE from 'three';
 
 import type { CourtState } from '../../services/watchDirector';
+import Bench from './Bench';
+import { getCachedBenchModel, loadBenchModel, type BenchModelGeometries } from './benchModel';
+import { BENCH_ROW_Z, type BenchRosterData } from './benchRoster';
 import { getCachedCourtsideModel, loadCourtsideModel, type CourtsideModelGeometries } from './courtsideModel';
+import {
+  buildArmGeo,
+  buildFanGeo,
+  buildRiserGeo,
+  CROWD_LIFT_PAD_FT,
+  CROWD_LOD_NEAR_IN_FT,
+  CROWD_LOD_NEAR_OUT_FT,
+  CROWD_SECTORS,
+  CROWD_UPPER_SECTORS,
+  crowdSectorOf,
+  finalizeCrowdMesh,
+  withInstancedAttributes,
+} from './crowd';
 import { useDisposeOnChange } from './dispose';
+import { ERA_NOW, type EraArena } from './eraArena';
 import Hoop3D, { RIM_X } from './Hoop3D';
 import { QUALITY_PROFILES, type QualityProfile } from './quality';
-import { buildBannerTexture, createJumboTexture, paintJumbo, JUMBO_W, JUMBO_H, type JumboFace } from './richTextures';
+import {
+  buildBannerTexture,
+  buildPaintedFasciaTexture,
+  buildRollCourtsideTexture,
+  buildWoodCourtsideTexture,
+  createJumboTexture,
+  paintJumbo,
+  JUMBO_W,
+  JUMBO_H,
+  type JumboFace,
+} from './richTextures';
 import { onPainterReady } from './painter';
 import { buildLedTexture, LIGHT_POOLS, buildScoreboardTexture, paintScoreboard, buildShotClockTexture, paintShotClock } from './textures';
 
@@ -255,8 +282,18 @@ function crowdMaterial(kind: 'body' | 'arms' | 'seat'): THREE.MeshLambertMateria
     shader.uniforms.uCam = crowdUniforms.uCam;
     shader.vertexShader =
       (kind === 'seat' ? '' : 'attribute vec3 aFan;\n')
+      + (kind === 'body' ? 'attribute vec3 aSkin;\nattribute float aSkinMask;\n' : '')
       + 'uniform float uHome;\nuniform float uAway;\nuniform float uTime;\nuniform vec3 uCam;\n'
       + shader.vertexShader;
+    if (kind === 'body') {
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <color_vertex>',
+        `#include <color_vertex>
+#ifdef USE_INSTANCING_COLOR
+        vColor.rgb = mix(vColor.rgb, aSkin, aSkinMask);
+#endif`,
+      );
+    }
     const motion =
       kind === 'seat'
         ? ''
@@ -275,7 +312,7 @@ ${motion}
 ${CLEAR_GLSL}`,
     );
   };
-  mat.customProgramCacheKey = () => `crowd-${kind}-v2`;
+  mat.customProgramCacheKey = () => `crowd-${kind}-c${LENS_CLEAR_FT}-v3`;
   return mat;
 }
 
@@ -327,28 +364,15 @@ function Bowl({ primary, secondary, awayPrimary, hype, quality, upperLedMat }: A
       }
     }
 
-    const total = seats.length;
-    // Contoured concrete riser + seatback in one instanced mesh
-    const riserGeo = mergeParts([
-      new THREE.BoxGeometry(SEAT_PITCH + 0.14, ROW_RISE, ROW_DEPTH),
-      new THREE.BoxGeometry(SEAT_PITCH * 0.78, 1.35, 0.24).translate(0, ROW_RISE * 0.5 + 0.65, -0.58),
-    ], ['position', 'normal', 'uv']);
-    // Sculpted spectator torso (tapered chest/shoulders)
-    const fanGeo = new THREE.CylinderGeometry(0.46, 0.36, 1.72, 7);
-    const headGeo = new THREE.SphereGeometry(0.35, 7, 5);
-    const armGeo = mergeParts([
-      new THREE.CylinderGeometry(0.08, 0.11, 1.15, 5).rotateZ(0.24).translate(-0.46, 0.58, 0.05),
-      new THREE.CylinderGeometry(0.08, 0.11, 1.15, 5).rotateZ(-0.24).translate(0.46, 0.58, 0.05),
-    ], ['position', 'normal', 'uv']);
+    const riserGeo = buildRiserGeo(SEAT_PITCH, ROW_RISE, ROW_DEPTH);
+    const lowerNearFanGeo = buildFanGeo('high');
+    const lowerFarFanGeo = buildFanGeo('mid');
+    const upperFanGeo = upperBowl ? buildFanGeo('low') : null;
+    const armGeo = buildArmGeo();
 
     const seatMat = crowdMaterial('seat');
     const bodyMat = crowdMaterial('body');
     const armMat = crowdMaterial('arms');
-
-    const risers = new THREE.InstancedMesh(riserGeo, seatMat, total);
-    const fans = new THREE.InstancedMesh(fanGeo, bodyMat, total);
-    const heads = new THREE.InstancedMesh(headGeo, bodyMat, total);
-    const arms = new THREE.InstancedMesh(armGeo, armMat, total);
 
     // Illuminated stepped aisles (concrete stairs + warm amber LED riser lip)
     const stepGeo = new THREE.BoxGeometry(SEAT_PITCH + 0.12, ROW_RISE, ROW_DEPTH);
@@ -375,71 +399,214 @@ function Bowl({ primary, secondary, awayPrimary, hype, quality, upperLedMat }: A
       return [neutrals[Math.floor(rnd() * neutrals.length)], false];
     };
 
+    interface SeatEntry {
+      x: number;
+      y: number;
+      z: number;
+      yaw: number;
+      r: number;
+      g: number;
+      b: number;
+    }
+    interface FanEntry {
+      x: number;
+      top: number;
+      z: number;
+      yaw: number;
+      h: number;
+      sr: number;
+      sg: number;
+      sb: number;
+      kr: number;
+      kg: number;
+      kb: number;
+      ar: number;
+      ag: number;
+      ab: number;
+      phase: number;
+      isHome: number;
+      thresh: number;
+    }
+    interface SectorBucket {
+      upper: boolean;
+      seats: SeatEntry[];
+      fans: FanEntry[];
+    }
+
+    const bucketCount = upperBowl ? CROWD_SECTORS + CROWD_UPPER_SECTORS : CROWD_SECTORS;
+    const buckets: SectorBucket[] = Array.from({ length: bucketCount }, (_, bi) => ({
+      upper: bi >= CROWD_SECTORS,
+      seats: [],
+      fans: [],
+    }));
+
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
+    const pos = new THREE.Vector3();
+    const scale = new THREE.Vector3();
     const up = new THREE.Vector3(0, 1, 0);
     const c = new THREE.Color();
     const seatBaseColor = new THREE.Color(primary).multiplyScalar(0.18).add(new THREE.Color('#131722'));
-    const fanAttr = new Float32Array(total * 3);
     const flashSpots: THREE.Vector3[] = [];
     const maxRow = upperBowl ? LOWER_ROWS + UPPER_ROWS - 1 : LOWER_ROWS - 1;
 
-    seats.forEach((s, i) => {
+    seats.forEach((s) => {
       const yaw = Math.atan2(s.nx, s.nz);
-      q.setFromAxisAngle(up, yaw);
       const top = s.y + ROW_RISE;
-      m.compose(new THREE.Vector3(s.x, s.y + ROW_RISE / 2, s.z), q, new THREE.Vector3(1, 1, 1));
-      risers.setMatrixAt(i, m);
       const dusk = s.upper
         ? 0.34 - ((s.row - LOWER_ROWS) / Math.max(1, UPPER_ROWS)) * 0.14
         : 1.0 - (s.row / Math.max(1, LOWER_ROWS - 1)) * 0.52;
-      c.copy(seatBaseColor).multiplyScalar(0.75 + 0.35 * dusk);
-      risers.setColorAt(i, c);
+      const sector = crowdSectorOf(s.x, s.z);
+      const bucket = buckets[s.upper ? CROWD_SECTORS + (sector >> 1) : sector];
 
+      c.copy(seatBaseColor).multiplyScalar(0.75 + 0.35 * dusk);
+      bucket.seats.push({ x: s.x, y: s.y + ROW_RISE / 2, z: s.z, yaw, r: c.r, g: c.g, b: c.b });
+
+      // Keep the exact rnd() call count and order per seat so visual layout matches bit-for-bit.
       const empty = rnd() < (s.upper ? 0.14 : 0.06);
       const h = empty ? 0.001 : 0.88 + rnd() * 0.24;
-      m.compose(new THREE.Vector3(s.x, top + 0.88 * h, s.z), q, new THREE.Vector3(1, h, 1));
-      fans.setMatrixAt(i, m);
       const [shirt, visitor] = shirtFor();
-      c.set(shirt).multiplyScalar((0.40 + rnd() * 0.22) * dusk);
-      fans.setColorAt(i, c);
-
-      m.compose(new THREE.Vector3(s.x, top + 1.82 * h + 0.36, s.z), q, new THREE.Vector3(h, h, h));
-      heads.setMatrixAt(i, m);
-      c.set(skins[Math.floor(rnd() * skins.length)]).multiplyScalar(0.56 * dusk);
-      heads.setColorAt(i, c);
-
-      m.compose(new THREE.Vector3(s.x, top + 1.65 * h, s.z), q, new THREE.Vector3(h, h, h));
-      arms.setMatrixAt(i, m);
-      arms.setColorAt(i, c.multiplyScalar(1.4));
-
-      fanAttr[i * 3] = rnd();
-      fanAttr[i * 3 + 1] = visitor ? 0 : 1;
-      fanAttr[i * 3 + 2] = 0.55 + rnd() * 0.45;
+      const shirtShade = (0.40 + rnd() * 0.22) * dusk;
+      const skinHex = skins[Math.floor(rnd() * skins.length)];
+      const phase = rnd();
+      const thresh = 0.55 + rnd() * 0.45;
 
       if (!empty && flashSpots.length < FLASH_SPOTS && rnd() < (s.upper ? 0.008 : 0.012)) {
         flashSpots.push(new THREE.Vector3(s.x, top + 1.9 * h + 0.9, s.z));
       }
+
+      if (empty) return;
+
+      c.set(shirt).multiplyScalar(shirtShade);
+      const sr = c.r;
+      const sg = c.g;
+      const sb = c.b;
+      c.set(skinHex).multiplyScalar(0.56 * dusk);
+      const kr = c.r;
+      const kg = c.g;
+      const kb = c.b;
+      c.multiplyScalar(1.4);
+
+      bucket.fans.push({
+        x: s.x,
+        top,
+        z: s.z,
+        yaw,
+        h,
+        sr,
+        sg,
+        sb,
+        kr,
+        kg,
+        kb,
+        ar: c.r,
+        ag: c.g,
+        ab: c.b,
+        phase,
+        isHome: visitor ? 0 : 1,
+        thresh,
+      });
     });
+
+    const crowdGroup = new THREE.Group();
+    const armMeshes: THREE.InstancedMesh[] = [];
+    const lowerFanLods: {
+      mesh: THREE.InstancedMesh;
+      nearGeo: THREE.BufferGeometry;
+      farGeo: THREE.BufferGeometry;
+      near: boolean;
+    }[] = [];
+    // Keep both LOD geometries directly on `built` so disposeAll frees the inactive one too.
+    const lowerFanLodGeos: THREE.BufferGeometry[] = [];
+
+    for (const bucket of buckets) {
+      if (bucket.seats.length > 0) {
+        const seatMesh = new THREE.InstancedMesh(riserGeo, seatMat, bucket.seats.length);
+        scale.set(1, 1, 1);
+        for (let i = 0; i < bucket.seats.length; i++) {
+          const st = bucket.seats[i];
+          q.setFromAxisAngle(up, st.yaw);
+          m.compose(pos.set(st.x, st.y, st.z), q, scale);
+          seatMesh.setMatrixAt(i, m);
+          seatMesh.setColorAt(i, c.setRGB(st.r, st.g, st.b));
+        }
+        crowdGroup.add(finalizeCrowdMesh(seatMesh, 'crowd-seats', 0));
+      }
+
+      const fanCount = bucket.fans.length;
+      if (fanCount > 0) {
+        const fanAttr = new Float32Array(fanCount * 3);
+        const skinAttr = new Float32Array(fanCount * 3);
+        const sharedFanAttr = new THREE.InstancedBufferAttribute(fanAttr, 3);
+        const sharedSkinAttr = new THREE.InstancedBufferAttribute(skinAttr, 3);
+
+        let initialFanGeo: THREE.BufferGeometry;
+        let nearFanGeo: THREE.BufferGeometry | null = null;
+        let farFanGeo: THREE.BufferGeometry | null = null;
+
+        if (bucket.upper && upperFanGeo) {
+          initialFanGeo = withInstancedAttributes(upperFanGeo, { aFan: sharedFanAttr, aSkin: sharedSkinAttr });
+        } else {
+          nearFanGeo = withInstancedAttributes(lowerNearFanGeo, { aFan: sharedFanAttr, aSkin: sharedSkinAttr });
+          farFanGeo = withInstancedAttributes(lowerFarFanGeo, { aFan: sharedFanAttr, aSkin: sharedSkinAttr });
+          initialFanGeo = nearFanGeo;
+          lowerFanLodGeos.push(nearFanGeo, farFanGeo);
+        }
+        const sectorArmGeo = withInstancedAttributes(armGeo, { aFan: sharedFanAttr });
+
+        const fanMesh = new THREE.InstancedMesh(initialFanGeo, bodyMat, fanCount);
+        const armMesh = new THREE.InstancedMesh(sectorArmGeo, armMat, fanCount);
+
+        for (let i = 0; i < fanCount; i++) {
+          const f = bucket.fans[i];
+          q.setFromAxisAngle(up, f.yaw);
+
+          m.compose(pos.set(f.x, f.top + 0.88 * f.h, f.z), q, scale.set(1, f.h, 1));
+          fanMesh.setMatrixAt(i, m);
+          fanMesh.setColorAt(i, c.setRGB(f.sr, f.sg, f.sb));
+
+          m.compose(pos.set(f.x, f.top + 1.65 * f.h, f.z), q, scale.set(f.h, f.h, f.h));
+          armMesh.setMatrixAt(i, m);
+          armMesh.setColorAt(i, c.setRGB(f.ar, f.ag, f.ab));
+
+          const i3 = i * 3;
+          fanAttr[i3] = f.phase;
+          fanAttr[i3 + 1] = f.isHome;
+          fanAttr[i3 + 2] = f.thresh;
+          skinAttr[i3] = f.kr;
+          skinAttr[i3 + 1] = f.kg;
+          skinAttr[i3 + 2] = f.kb;
+        }
+
+        finalizeCrowdMesh(fanMesh, 'crowd-fans', CROWD_LIFT_PAD_FT);
+        if (nearFanGeo && farFanGeo) {
+          // Default to far LOD after boundingSphere is computed from the high-detail mesh.
+          fanMesh.geometry = farFanGeo;
+          lowerFanLods.push({ mesh: fanMesh, nearGeo: nearFanGeo, farGeo: farFanGeo, near: false });
+        }
+        crowdGroup.add(fanMesh);
+        finalizeCrowdMesh(armMesh, 'crowd-arms', CROWD_LIFT_PAD_FT, false);
+        crowdGroup.add(armMesh);
+        armMeshes.push(armMesh);
+      }
+    }
 
     aisleSteps.forEach((st, i) => {
       const yaw = Math.atan2(st.nx, st.nz);
       q.setFromAxisAngle(up, yaw);
-      m.compose(new THREE.Vector3(st.x, st.y + ROW_RISE / 2, st.z), q, new THREE.Vector3(1, 1, 1));
+      m.compose(pos.set(st.x, st.y + ROW_RISE / 2, st.z), q, scale.set(1, 1, 1));
       stairs.setMatrixAt(i, m);
       // Warm amber strip along the front edge of every aisle step
       m.compose(
-        new THREE.Vector3(st.x + st.nx * (ROW_DEPTH * 0.48), st.y + ROW_RISE - 0.10, st.z + st.nz * (ROW_DEPTH * 0.48)),
+        pos.set(st.x + st.nx * (ROW_DEPTH * 0.48), st.y + ROW_RISE - 0.10, st.z + st.nz * (ROW_DEPTH * 0.48)),
         q,
-        new THREE.Vector3(1, 1, 1),
+        scale,
       );
       stepLights.setMatrixAt(i, m);
     });
 
-    [fanGeo, headGeo, armGeo].forEach((g) => g.setAttribute('aFan', new THREE.InstancedBufferAttribute(fanAttr, 3)));
-    [risers, fans, heads, arms, stairs, stepLights].forEach((im) => {
+    [stairs, stepLights].forEach((im) => {
       im.instanceMatrix.needsUpdate = true;
-      if (im.instanceColor) im.instanceColor.needsUpdate = true;
       im.frustumCulled = false;
     });
 
@@ -495,7 +662,8 @@ function Bowl({ primary, secondary, awayPrimary, hype, quality, upperLedMat }: A
     });
 
     return {
-      risers, fans, heads, arms, stairs, stepLights, flashSpots,
+      crowdGroup, armMeshes, lowerFanLods, lowerFanLodGeos, crowdMats: [seatMat, bodyMat, armMat],
+      stairs, stepLights, flashSpots,
       glassRailGeo, railTopBarGeo, railBaseWallGeo,
       mezConcreteGeo, upperLedGeo, suiteGlassGeo, shellGeo,
       concreteMat, shellMat, alumMat, glassRailMat, suiteMat,
@@ -510,12 +678,37 @@ function Bowl({ primary, secondary, awayPrimary, hype, quality, upperLedMat }: A
     const h = hype?.current;
     const now = nowS();
     const lv = level.current;
-    const ease = (cur: number, target: number) => cur + (target - cur) * Math.min(1, dt * (target > cur ? 6 : 1.1));
-    lv.home = ease(lv.home, h && now < h.homeUntil ? h.home : 0);
-    lv.away = ease(lv.away, h && now < h.awayUntil ? h.away : 0);
+    const homeTarget = h && now < h.homeUntil ? h.home : 0;
+    const awayTarget = h && now < h.awayUntil ? h.away : 0;
+    // Exponential decay never hits 0 on its own; snap below 0.01 so arms can hide again.
+    const ease = (cur: number, target: number) => {
+      const next = cur + (target - cur) * Math.min(1, dt * (target > cur ? 6 : 1.1));
+      return target === 0 && next < 0.01 ? 0 : next;
+    };
+    lv.home = ease(lv.home, homeTarget);
+    lv.away = ease(lv.away, awayTarget);
     crowdUniforms.uHome.value = lv.home;
     crowdUniforms.uAway.value = lv.away;
     crowdUniforms.uTime.value = clock.getElapsedTime();
+
+    const cheering = lv.home > 0 || lv.away > 0 || homeTarget > 0 || awayTarget > 0;
+    const firstArm = built.armMeshes[0];
+    if (firstArm && firstArm.visible !== cheering) {
+      for (let i = 0; i < built.armMeshes.length; i++) built.armMeshes[i].visible = cheering;
+    }
+
+    // Per-sector lower-bowl LOD switch with hysteresis (at most 8 distance checks).
+    const camPos = camera.position;
+    for (let i = 0; i < built.lowerFanLods.length; i++) {
+      const lod = built.lowerFanLods[i];
+      const sphere = lod.mesh.boundingSphere;
+      if (!sphere) continue;
+      const surfDist = camPos.distanceTo(sphere.center) - sphere.radius;
+      if (lod.near ? surfDist > CROWD_LOD_NEAR_OUT_FT : surfDist < CROWD_LOD_NEAR_IN_FT) {
+        lod.near = !lod.near;
+        lod.mesh.geometry = lod.near ? lod.nearGeo : lod.farGeo;
+      }
+    }
   });
 
   // 4 corner vomitory tunnel portals cut into the lower concourse perimeter
@@ -528,10 +721,7 @@ function Bowl({ primary, secondary, awayPrimary, hype, quality, upperLedMat }: A
 
   return (
     <>
-      <primitive object={built.risers} />
-      <primitive object={built.fans} />
-      <primitive object={built.heads} />
-      <primitive object={built.arms} />
+      <primitive object={built.crowdGroup} />
       <primitive object={built.stairs} />
       <primitive object={built.stepLights} />
       {/* Front safety concourse knee-wall + glass railing + aluminum top bar */}
@@ -635,16 +825,38 @@ function Flashes({ spots }: { spots: THREE.Vector3[] }) {
 const LED_BASE = 1.05;
 const LED_PEAK = 1.9;
 const LED_HOLD = 2.0;
+const ROLL_DUR = 0.7;
+const ROLL_PANELS = 3;
 
-function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sharedLedTex, sharedLedMat }: ArenaProps & {
+const CAM_PLACEMENTS_4: readonly [number, number, number][] = [
+  [HALF_L + 6.5, 11.5, -Math.PI / 2 - 0.2],
+  [HALF_L + 6.5, -11.5, -Math.PI / 2 + 0.2],
+  [-(HALF_L + 6.5), 11.5, Math.PI / 2 + 0.2],
+  [-(HALF_L + 6.5), -11.5, Math.PI / 2 - 0.2],
+];
+const CAM_PLACEMENTS_2: readonly [number, number, number][] = [
+  CAM_PLACEMENTS_4[1],
+  CAM_PLACEMENTS_4[3],
+];
+
+function Courtside({
+  primary, secondary, awayPrimary, awaySecondary, label, scored, quality, era, sharedLedTex, sharedLedMat,
+  benches, hype, courtRef,
+}: ArenaProps & {
   awayPrimary?: string;
+  awaySecondary?: string;
   label?: string;
   scored?: number;
   quality: QualityProfile;
+  era: EraArena;
   sharedLedTex: THREE.DataTexture;
-  sharedLedMat: THREE.MeshLambertMaterial;
+  sharedLedMat: THREE.Material;
+  benches?: BenchRosterData;
+  hype?: React.MutableRefObject<CrowdHype>;
+  courtRef?: React.MutableRefObject<CourtState | null>;
 }) {
   const { pbr, shadows, courtsideDetail } = quality;
+  const isCrt = era.tableScreens === 'crt';
 
   // Session-cached courtside GLB; stays null while loading or after failure (procedural fallback).
   const [glb, setGlb] = useState<CourtsideModelGeometries | null>(() => getCachedCourtsideModel());
@@ -659,20 +871,54 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
     };
   }, [glb]);
 
+  // Session-cached bench humans GLB (only needed when courtsideDetail is on).
+  const [benchGlb, setBenchGlb] = useState<BenchModelGeometries | null>(() =>
+    courtsideDetail ? getCachedBenchModel() : null,
+  );
+  useEffect(() => {
+    if (!courtsideDetail || benchGlb) return;
+    let live = true;
+    void loadBenchModel().then((loaded) => {
+      if (live && loaded) setBenchGlb(loaded);
+    });
+    return () => {
+      live = false;
+    };
+  }, [courtsideDetail, benchGlb]);
+  const useRichBench = courtsideDetail && benchGlb !== null;
+
   const flare = useRef({ until: 0, last: scored ?? 0 });
   useEffect(() => {
-    if (scored !== undefined && scored > flare.current.last) flare.current.until = nowS() + LED_HOLD;
+    if (era.courtsideFlare && scored !== undefined && scored > flare.current.last) {
+      flare.current.until = nowS() + LED_HOLD;
+    }
     flare.current.last = scored ?? 0;
-  }, [scored]);
+  }, [scored, era.courtsideFlare]);
 
-  useFrame((_, dt) => {
-    const lit = nowS() < flare.current.until;
-    const target = lit ? LED_PEAK : LED_BASE;
-    sharedLedMat.emissiveIntensity += (target - sharedLedMat.emissiveIntensity) * Math.min(1, dt * (lit ? 12 : 2.5));
-    sharedLedTex.offset.x = (sharedLedTex.offset.x + dt * (lit ? 0.24 : 0.065)) % 1;
+  useFrame(({ clock }, dt) => {
+    if (era.courtsideBoard === 'wood_painted') return;
+    if (era.courtsideBoard === 'backlit_roll') {
+      const period = era.courtsideRollPeriodS;
+      const t = clock.getElapsedTime();
+      const cycle = Math.floor(t / period);
+      const phase = t - cycle * period;
+      const hold = period - ROLL_DUR;
+      let frac = 0;
+      if (phase > hold) {
+        const u = Math.min(1, (phase - hold) / ROLL_DUR);
+        frac = u * u * (3 - 2 * u);
+      }
+      sharedLedTex.offset.y = ((cycle + frac) % ROLL_PANELS) / ROLL_PANELS;
+      return;
+    }
+    const lit = era.courtsideFlare && nowS() < flare.current.until;
+    const target = lit ? LED_PEAK : era.courtsideEmissive;
+    const ledMat = sharedLedMat as THREE.MeshLambertMaterial;
+    ledMat.emissiveIntensity += (target - ledMat.emissiveIntensity) * Math.min(1, dt * (lit ? 12 : 2.5));
+    sharedLedTex.offset.x = (sharedLedTex.offset.x + dt * (lit ? era.courtsideScrollPeak : era.courtsideScrollBase)) % 1;
   });
 
-  // Materials depend only on PBR tier, never on team colors, so match color changes never rebuild them.
+  // Materials depend only on PBR tier and CRT presence, never on team colors or scoreboard ticks.
   const mats = useMemo(() => {
     const darkMetal = pbr
       ? new THREE.MeshStandardMaterial({ color: '#161922', roughness: 0.42, metalness: 0.65 })
@@ -699,14 +945,26 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
     const coachSuit = pbr
       ? new THREE.MeshStandardMaterial({ color: '#1e222c', roughness: 0.72, metalness: 0.04 })
       : new THREE.MeshLambertMaterial({ color: '#1e222c' });
+    const crtShell = isCrt
+      ? (pbr
+          ? new THREE.MeshStandardMaterial({ color: '#8e8a7d', roughness: 0.72, metalness: 0.08 })
+          : new THREE.MeshLambertMaterial({ color: '#8e8a7d' }))
+      : null;
+    const crtScreen = isCrt ? new THREE.MeshBasicMaterial({ color: '#74d6a8' }) : null;
     return {
       darkMetal, leather, chairMat, tableMat, cameraMat, fallbackChairMat,
-      seatedMat, screenGlow, tallyRed, coolerMat, coachSuit,
+      seatedMat, screenGlow, tallyRed, coolerMat, coachSuit, crtShell, crtScreen,
     };
-  }, [pbr]);
+  }, [pbr, isCrt]);
   useDisposeOnChange(mats);
 
-  // Team-independent GLB InstancedMeshes (VIP chairs + 4 baseline TV cameras & tally lights).
+  const vipColorHex = useMemo(() => {
+    if (era.vipChairStyle === 'vip') return '#3a4152';
+    if (era.vipChairStyle === 'bench_dark') return '#22262e';
+    return `#${new THREE.Color('#14171f').lerp(new THREE.Color(primary), 0.45).getHexString()}`;
+  }, [era.vipChairStyle, primary]);
+
+  // GLB InstancedMeshes (VIP chairs + 2 or 4 baseline TV cameras & tally lights).
   // Disposed explicitly via InstancedMesh.dispose() so shared GLB geometries are never disposed.
   const staticGlb = useMemo(() => {
     if (!glb || !courtsideDetail) return null;
@@ -714,9 +972,10 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
     const q = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
     const one = new THREE.Vector3(1, 1, 1);
-    const col = new THREE.Color('#3a4152');
+    const col = new THREE.Color(vipColorHex);
+    const vipGeo = era.vipChairStyle === 'vip' ? glb.vip_chair : glb.bench_chair;
 
-    const vipChairs = new THREE.InstancedMesh(glb.vip_chair, mats.chairMat, 29);
+    const vipChairs = new THREE.InstancedMesh(vipGeo, mats.chairMat, 29);
     q.setFromAxisAngle(up, Math.PI);
     for (let i = 0; i < 29; i++) {
       m.compose(new THREE.Vector3((i - 14) * 2.4, 0, HALF_W + 7.6), q, one);
@@ -729,12 +988,7 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
     vipChairs.receiveShadow = shadows;
     vipChairs.frustumCulled = false;
 
-    const camPlacements: readonly [number, number, number][] = [
-      [HALF_L + 6.5, 11.5, -Math.PI / 2 - 0.2],
-      [HALF_L + 6.5, -11.5, -Math.PI / 2 + 0.2],
-      [-(HALF_L + 6.5), 11.5, Math.PI / 2 + 0.2],
-      [-(HALF_L + 6.5), -11.5, Math.PI / 2 - 0.2],
-    ];
+    const camPlacements = era.tvCameraCount === 2 ? CAM_PLACEMENTS_2 : CAM_PLACEMENTS_4;
     const tvCameras = new THREE.InstancedMesh(glb.tv_camera, mats.cameraMat, camPlacements.length);
     const tvTallies = new THREE.InstancedMesh(glb.tv_tally, mats.tallyRed, camPlacements.length);
     camPlacements.forEach(([bx, bz, ry], i) => {
@@ -751,7 +1005,7 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
     tvTallies.frustumCulled = false;
 
     return { vipChairs, tvCameras, tvTallies };
-  }, [glb, mats.chairMat, mats.cameraMat, mats.tallyRed, shadows, courtsideDetail]);
+  }, [glb, mats.chairMat, mats.cameraMat, mats.tallyRed, shadows, courtsideDetail, era.vipChairStyle, vipColorHex, era.tvCameraCount]);
   useEffect(() => () => {
     staticGlb?.vipChairs.dispose();
     staticGlb?.tvCameras.dispose();
@@ -771,13 +1025,13 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
     let idx = 0;
 
     for (let i = 0; i < 10; i++) {
-      m.makeTranslation(-12.5 - i * 2.1, 0, -(HALF_W + 7.5));
+      m.makeTranslation(-12.5 - i * 2.1, 0, BENCH_ROW_Z);
       benchChairs.setMatrixAt(idx, m);
       col.set(primary);
       benchChairs.setColorAt(idx, col);
       idx++;
 
-      m.makeTranslation(12.5 + i * 2.1, 0, -(HALF_W + 7.5));
+      m.makeTranslation(12.5 + i * 2.1, 0, BENCH_ROW_Z);
       benchChairs.setMatrixAt(idx, m);
       col.set(awayColor);
       benchChairs.setColorAt(idx, col);
@@ -823,15 +1077,15 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
 
     const chairPlacements: { x: number; z: number; ry: number; color: string }[] = [];
     for (let i = 0; i < 10; i++) {
-      chairPlacements.push({ x: -12.5 - i * 2.1, z: -(HALF_W + 7.5), ry: 0, color: primary });
-      chairPlacements.push({ x: 12.5 + i * 2.1, z: -(HALF_W + 7.5), ry: 0, color: awayPrimary ?? secondary });
+      chairPlacements.push({ x: -12.5 - i * 2.1, z: BENCH_ROW_Z, ry: 0, color: primary });
+      chairPlacements.push({ x: 12.5 + i * 2.1, z: BENCH_ROW_Z, ry: 0, color: awayPrimary ?? secondary });
     }
     if (courtsideDetail) {
       for (const ox of officialXs) {
         chairPlacements.push({ x: ox, z: officialZ, ry: 0, color: '#2b3140' });
       }
       for (let i = -14; i <= 14; i++) {
-        chairPlacements.push({ x: i * 2.4, z: HALF_W + 7.6, ry: Math.PI, color: '#3a4152' });
+        chairPlacements.push({ x: i * 2.4, z: HALF_W + 7.6, ry: Math.PI, color: vipColorHex });
       }
     }
 
@@ -854,16 +1108,16 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
     chairs.receiveShadow = shadows;
     chairs.frustumCulled = false;
     return chairs;
-  }, [glb, mats.fallbackChairMat, primary, secondary, awayPrimary, shadows, courtsideDetail]);
+  }, [glb, mats.fallbackChairMat, primary, secondary, awayPrimary, shadows, courtsideDetail, vipColorHex]);
   useEffect(() => () => {
     if (!fallbackChairs) return;
     fallbackChairs.geometry.dispose();
     fallbackChairs.dispose();
   }, [fallbackChairs]);
 
-  // Seated reserve players on both benches (7 home + 7 away) + 4 officials behind scorer's table.
+  // Seated reserve players fallback (used only when bench.glb has not loaded or failed).
   const seated = useMemo(() => {
-    if (!courtsideDetail) return null;
+    if (!courtsideDetail || useRichBench) return null;
     const officialXs = [-7.6, -2.7, 2.7, 7.6];
     const officialZ = -(HALF_W + 9.9);
     const seatedTorsoGeo = mergeParts([
@@ -878,8 +1132,8 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
     const seatedList: { x: number; z: number; shirt: string; skin: string }[] = [];
     const skins = ['#f1c7a3', '#c88b62', '#8d5a3b', '#6b4029', '#b97a52', '#4a2c1d'];
     for (let i = 0; i < 7; i++) {
-      seatedList.push({ x: -14.6 - i * 2.1, z: -(HALF_W + 7.5), shirt: primary, skin: skins[i % skins.length] });
-      seatedList.push({ x: 14.6 + i * 2.1, z: -(HALF_W + 7.5), shirt: awayPrimary ?? '#eaeaea', skin: skins[(i + 2) % skins.length] });
+      seatedList.push({ x: -14.6 - i * 2.1, z: BENCH_ROW_Z, shirt: primary, skin: skins[i % skins.length] });
+      seatedList.push({ x: 14.6 + i * 2.1, z: BENCH_ROW_Z, shirt: awayPrimary ?? '#eaeaea', skin: skins[(i + 2) % skins.length] });
     }
     officialXs.forEach((ox, i) => {
       seatedList.push({ x: ox, z: officialZ, shirt: '#232836', skin: skins[(i + 1) % skins.length] });
@@ -910,7 +1164,7 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
     heads.frustumCulled = false;
 
     return { bodies, heads };
-  }, [mats.seatedMat, primary, awayPrimary, courtsideDetail]);
+  }, [mats.seatedMat, primary, awayPrimary, courtsideDetail, useRichBench]);
   useEffect(() => () => {
     if (!seated) return;
     seated.bodies.geometry.dispose();
@@ -921,16 +1175,21 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
 
   const sideLedZ = -(HALF_W + 5.6);
   const endLedX = HALF_L + 11.4;
-  const fallbackCamPlacements: readonly [number, number, number][] = [
-    [HALF_L + 6.5, 11.5, -Math.PI / 2 - 0.2],
-    [HALF_L + 6.5, -11.5, -Math.PI / 2 + 0.2],
-    [-(HALF_L + 6.5), 11.5, Math.PI / 2 + 0.2],
-    [-(HALF_L + 6.5), -11.5, Math.PI / 2 - 0.2],
-  ];
+  const fallbackCamPlacements = era.tvCameraCount === 2 ? CAM_PLACEMENTS_2 : CAM_PLACEMENTS_4;
+  const crtMonitor = era.tableScreens === 'crt' && courtsideDetail && mats.crtShell && mats.crtScreen ? (
+    <group position={[0, 3.04, -0.35]}>
+      <mesh position={[0, 0.46, 0]} material={mats.crtShell}>
+        <boxGeometry args={[1.15, 0.92, 1.05]} />
+      </mesh>
+      <mesh position={[0, 0.48, 0.535]} material={mats.crtScreen}>
+        <planeGeometry args={[0.88, 0.64]} />
+      </mesh>
+    </group>
+  ) : null;
 
   return (
     <group>
-      {/* Far sideline LED board with beveled matte-black hardware frame */}
+      {/* Far sideline board with beveled matte-black hardware frame */}
       <group position={[0, 1.35, sideLedZ]}>
         <mesh position={[0, 0, -0.35]} material={mats.darkMetal}>
           <boxGeometry args={[100.8, 2.86, 0.65]} />
@@ -940,7 +1199,7 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
         </mesh>
       </group>
 
-      {/* Baseline LED boards behind both hoops */}
+      {/* Baseline boards behind both hoops */}
       {[1, -1].map((s) => (
         <group key={s} position={[s * endLedX, 1.35, 0]} rotation={[0, s > 0 ? -Math.PI / 2 : Math.PI / 2, 0]}>
           <mesh position={[0, 0, -0.35]} material={mats.darkMetal}>
@@ -952,12 +1211,20 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
         </group>
       ))}
 
-      {/* Pro Scorer's Table at midcourt behind the LED fascia (GLB when loaded, procedural fallback otherwise) */}
+      {/* Pro Scorer's Table at midcourt behind the fascia (GLB when loaded, procedural fallback otherwise) */}
       <group position={[0, 0, -(HALF_W + 7.6)]}>
         {glb ? (
           <>
-            <mesh geometry={glb.table_body} material={mats.tableMat} castShadow={shadows} receiveShadow={shadows} />
-            <mesh geometry={glb.table_screens} material={mats.screenGlow} />
+            <mesh
+              geometry={era.tableScreens === 'modern' ? glb.table_with_monitors : glb.table_body}
+              material={mats.tableMat}
+              castShadow={shadows}
+              receiveShadow={shadows}
+            />
+            {era.tableScreens === 'modern' ? (
+              <mesh geometry={glb.table_screens} material={mats.screenGlow} />
+            ) : null}
+            {crtMonitor}
           </>
         ) : (
           <>
@@ -967,7 +1234,7 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
             <mesh position={[0, 2.95, 0]} material={mats.leather}>
               <boxGeometry args={[21.0, 0.16, 3.4]} />
             </mesh>
-            {courtsideDetail ? (
+            {courtsideDetail && era.tableScreens === 'modern' ? (
               <>
                 {[-5.5, 0, 5.5].map((mx, i) => (
                   <group key={i} position={[mx, 3.05, -0.2]}>
@@ -981,6 +1248,7 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
                 ))}
               </>
             ) : null}
+            {crtMonitor}
           </>
         )}
       </group>
@@ -994,34 +1262,49 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
       ) : (
         fallbackChairs ? <primitive object={fallbackChairs} /> : null
       )}
-      {seated ? (
+      {useRichBench && benchGlb ? (
+        <Bench
+          model={benchGlb}
+          primary={primary}
+          secondary={secondary}
+          awayPrimary={awayPrimary}
+          awaySecondary={awaySecondary}
+          era={era}
+          benches={benches}
+          hype={hype}
+          courtRef={courtRef}
+          shadows={shadows}
+        />
+      ) : seated ? (
         <>
           <primitive object={seated.bodies} />
           <primitive object={seated.heads} />
         </>
       ) : null}
 
-      {/* Standing Head Coaches & Gatorade Coolers on each team sideline */}
+      {/* Standing Head Coaches (fallback cylinders when bench.glb absent) & Gatorade Coolers */}
       {courtsideDetail ? (
         <>
-          {[-12.2, 12.2].map((cx, i) => (
-            <group key={i} position={[cx, 0, -(HALF_W + 5.8)]}>
-              {/* Standing Head Coach in dark blazer */}
-              <mesh position={[0, 1.4, 0]} material={mats.coachSuit} castShadow={shadows}>
-                <cylinderGeometry args={[0.38, 0.34, 2.8, 8]} />
-              </mesh>
-              <mesh position={[0, 3.9, 0]} material={mats.coachSuit} castShadow={shadows}>
-                <cylinderGeometry args={[0.50, 0.42, 2.1, 8]} />
-              </mesh>
-              <mesh position={[0, 5.3, 0]}>
-                <sphereGeometry args={[0.36, 8, 6]} />
-                <meshLambertMaterial color={i === 0 ? '#d9a57c' : '#8d5a3b'} />
-              </mesh>
-            </group>
-          ))}
+          {!useRichBench ? (
+            [-12.2, 12.2].map((cx, i) => (
+              <group key={i} position={[cx, 0, -(HALF_W + 5.8)]}>
+                {/* Standing Head Coach in dark blazer */}
+                <mesh position={[0, 1.4, 0]} material={mats.coachSuit} castShadow={shadows}>
+                  <cylinderGeometry args={[0.38, 0.34, 2.8, 8]} />
+                </mesh>
+                <mesh position={[0, 3.9, 0]} material={mats.coachSuit} castShadow={shadows}>
+                  <cylinderGeometry args={[0.50, 0.42, 2.1, 8]} />
+                </mesh>
+                <mesh position={[0, 5.3, 0]}>
+                  <sphereGeometry args={[0.36, 8, 6]} />
+                  <meshLambertMaterial color={i === 0 ? '#d9a57c' : '#8d5a3b'} />
+                </mesh>
+              </group>
+            ))
+          ) : null}
           {/* Sideline Gatorade coolers beside each bench */}
           {[-34.5, 34.5].map((gx, i) => (
-            <group key={i} position={[gx, 0, -(HALF_W + 7.2)]}>
+            <group key={i} position={[gx, 0, BENCH_ROW_Z]}>
               <mesh position={[0, 1.2, 0]} material={mats.darkMetal}>
                 <boxGeometry args={[1.8, 2.4, 1.8]} />
               </mesh>
@@ -1063,16 +1346,15 @@ function Courtside({ primary, secondary, awayPrimary, label, scored, quality, sh
 /* ------------------------------------------------------------------ */
 /* Center-hung 4-sided pro Jumbotron with steel crown & corner LEDs.   */
 /* ------------------------------------------------------------------ */
-function Scoreboard({ primary, secondary, board, awayPrimary, pbr }: ArenaProps & {
+function Scoreboard({ primary, secondary, board, awayPrimary, pbr, era }: ArenaProps & {
   board: ScoreboardData;
   awayPrimary: string;
   pbr: boolean;
+  era: EraArena;
 }) {
+  const sb = era.scoreboard;
   const tex = useMemo(() => buildScoreboardTexture(), []);
-  const screen = useMemo(
-    () => new THREE.MeshLambertMaterial({ color: '#05060a', emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: 1.0 }),
-    [tex],
-  );
+  useDisposeOnChange(tex);
   const face = {
     homeLabel: board.homeLabel ?? '',
     awayLabel: board.awayLabel ?? '',
@@ -1083,47 +1365,69 @@ function Scoreboard({ primary, secondary, board, awayPrimary, pbr }: ArenaProps 
     homeColor: primary,
     awayColor: awayPrimary,
   };
-  const key = JSON.stringify(face);
-  useEffect(() => { paintScoreboard(tex, face); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const key = `${sb.faceStyle}|${JSON.stringify(face)}`;
+  useEffect(() => { paintScoreboard(tex, face, sb.faceStyle); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const trim = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#080a10', emissive: secondary, emissiveIntensity: 0.75, roughness: 0.3 }),
-    [secondary],
-  );
-  const accentRing = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#080a10', emissive: primary, emissiveIntensity: 0.65, roughness: 0.3 }),
-    [primary],
-  );
-  const chassis = useMemo(
-    () => (pbr
-      ? new THREE.MeshStandardMaterial({ color: '#141720', roughness: 0.35, metalness: 0.75 })
-      : new THREE.MeshLambertMaterial({ color: '#141720' })),
-    [pbr],
-  );
+  const mats = useMemo(() => {
+    const screen = new THREE.MeshLambertMaterial({
+      color: '#05060a', emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: sb.screenEmissive,
+    });
+    const trim = sb.cornerPillars || sb.rings === 'full'
+      ? new THREE.MeshStandardMaterial({ color: '#080a10', emissive: secondary, emissiveIntensity: sb.trimEmissive, roughness: 0.3 })
+      : null;
+    const accentRing = sb.rings !== 'none'
+      ? new THREE.MeshStandardMaterial({ color: '#080a10', emissive: primary, emissiveIntensity: sb.accentEmissive, roughness: 0.3 })
+      : null;
+    const chassis = pbr
+      ? new THREE.MeshStandardMaterial({ color: sb.chassisColor, roughness: 0.35, metalness: 0.75 })
+      : new THREE.MeshLambertMaterial({ color: sb.chassisColor });
+    return { screen, trim, accentRing, chassis };
+  }, [tex, primary, secondary, pbr, sb]);
+  // Dispose materials explicitly without disposing `tex` (owned above).
+  useEffect(() => () => {
+    mats.screen.dispose();
+    mats.trim?.dispose();
+    mats.accentRing?.dispose();
+    mats.chassis.dispose();
+  }, [mats]);
+
+  const s = sb.scale;
+  const cableY = s === 1 ? 26 : 25;
+  const cableH = s === 1 ? 38 : 42;
 
   return (
     <group position={[0, 62, 0]}>
-      <mesh material={chassis}><boxGeometry args={[23.5, 13.5, 17.5]} /></mesh>
-      {/* Four live HD faces */}
-      <mesh position={[0, 0, 8.82]} material={screen}><planeGeometry args={[21, 11]} /></mesh>
-      <mesh position={[0, 0, -8.82]} rotation={[0, Math.PI, 0]} material={screen}><planeGeometry args={[21, 11]} /></mesh>
-      <mesh position={[11.82, 0, 0]} rotation={[0, Math.PI / 2, 0]} material={screen}><planeGeometry args={[15, 11]} /></mesh>
-      <mesh position={[-11.82, 0, 0]} rotation={[0, -Math.PI / 2, 0]} material={screen}><planeGeometry args={[15, 11]} /></mesh>
-      {/* Chamfered corner accent pillars */}
-      {[[-11.7, -8.7], [11.7, -8.7], [-11.7, 8.7], [11.7, 8.7]].map(([x, z], i) => (
-        <mesh key={i} position={[x, 0, z]} material={trim}>
-          <boxGeometry args={[0.9, 13.6, 0.9]} />
-        </mesh>
-      ))}
-      {/* Twin glowing crown rings top & bottom */}
-      <mesh position={[0, -7.2, 0]} material={trim}><boxGeometry args={[24.4, 0.75, 18.4]} /></mesh>
-      <mesh position={[0, -8.0, 0]} material={accentRing}><boxGeometry args={[21.5, 0.45, 15.5]} /></mesh>
-      <mesh position={[0, 7.2, 0]} material={accentRing}><boxGeometry args={[24.4, 0.75, 18.4]} /></mesh>
-      <mesh position={[0, 8.4, 0]} material={chassis}><boxGeometry args={[18, 1.8, 13]} /></mesh>
+      <group scale={s}>
+        <mesh material={mats.chassis}><boxGeometry args={[23.5, 13.5, 17.5]} /></mesh>
+        {/* Four live faces */}
+        <mesh position={[0, 0, 8.82]} material={mats.screen}><planeGeometry args={[21, 11]} /></mesh>
+        <mesh position={[0, 0, -8.82]} rotation={[0, Math.PI, 0]} material={mats.screen}><planeGeometry args={[21, 11]} /></mesh>
+        <mesh position={[11.82, 0, 0]} rotation={[0, Math.PI / 2, 0]} material={mats.screen}><planeGeometry args={[15, 11]} /></mesh>
+        <mesh position={[-11.82, 0, 0]} rotation={[0, -Math.PI / 2, 0]} material={mats.screen}><planeGeometry args={[15, 11]} /></mesh>
+        {/* Chamfered corner accent pillars */}
+        {sb.cornerPillars && mats.trim ? (
+          [[-11.7, -8.7], [11.7, -8.7], [-11.7, 8.7], [11.7, 8.7]].map(([x, z], i) => (
+            <mesh key={i} position={[x, 0, z]} material={mats.trim!}>
+              <boxGeometry args={[0.9, 13.6, 0.9]} />
+            </mesh>
+          ))
+        ) : null}
+        {/* Illuminated crown rings (full in 2000s/now, single team-color ring in 90s, none in 80s) */}
+        {sb.rings === 'full' && mats.trim && mats.accentRing ? (
+          <>
+            <mesh position={[0, -7.2, 0]} material={mats.trim}><boxGeometry args={[24.4, 0.75, 18.4]} /></mesh>
+            <mesh position={[0, -8.0, 0]} material={mats.accentRing}><boxGeometry args={[21.5, 0.45, 15.5]} /></mesh>
+            <mesh position={[0, 7.2, 0]} material={mats.accentRing}><boxGeometry args={[24.4, 0.75, 18.4]} /></mesh>
+          </>
+        ) : sb.rings === 'single_primary' && mats.accentRing ? (
+          <mesh position={[0, -7.2, 0]} material={mats.accentRing}><boxGeometry args={[24.4, 0.75, 18.4]} /></mesh>
+        ) : null}
+        <mesh position={[0, 8.4, 0]} material={mats.chassis}><boxGeometry args={[18, 1.8, 13]} /></mesh>
+      </group>
       {/* Heavy steel suspension truss cables up to roof rafters */}
       {[[-8.5, -6.2], [8.5, -6.2], [-8.5, 6.2], [8.5, 6.2]].map(([x, z], i) => (
-        <mesh key={i} position={[x, 26, z]} material={chassis}>
-          <cylinderGeometry args={[0.16, 0.16, 38, 6]} />
+        <mesh key={i} position={[x * s, cableY, z * s]} material={mats.chassis}>
+          <cylinderGeometry args={[0.16, 0.16, cableH, 6]} />
         </mesh>
       ))}
     </group>
@@ -1171,23 +1475,33 @@ const JUMBO_Z = -(BOWL_INSET_W + LOWER_ROWS * ROW_DEPTH + 0.5);
 
 export type JumboData = Omit<JumboFace, 'homeColor' | 'awayColor' | 'accent'>;
 
-function Jumbotron({ face, primary, secondary, awayPrimary }: {
+function Jumbotron({ face, primary, secondary, awayPrimary, era }: {
   face: JumboData;
   primary: string;
   secondary: string;
   awayPrimary: string;
+  era: EraArena;
 }) {
   const tex = useMemo(() => createJumboTexture(), []);
   const mat = useMemo(() => new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }), [tex]);
+  useDisposeOnChange(mat);
+  const frameMats = useMemo(() => {
+    const bezel = new THREE.MeshStandardMaterial({ color: '#0e1118', roughness: 0.4, metalness: 0.7 });
+    const topBar = era.jumboTopBarEmissive > 0
+      ? new THREE.MeshStandardMaterial({ color: primary, emissive: primary, emissiveIntensity: era.jumboTopBarEmissive })
+      : null;
+    return { bezel, topBar };
+  }, [primary, era.jumboTopBarEmissive]);
+  useDisposeOnChange(frameMats);
   const accent = useMemo(() => {
     const c = new THREE.Color(secondary);
     return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b > 0.18 ? secondary : '#f5f5f5';
   }, [secondary]);
   const full: JumboFace = { ...face, homeColor: primary, awayColor: awayPrimary, accent };
-  const key = JSON.stringify(full);
+  const key = `${era.jumboStyle}|${JSON.stringify(full)}`;
   const [fontTick, setFontTick] = React.useState(0);
   useEffect(() => { onPainterReady(() => setFontTick((n) => n + 1)); }, []);
-  useEffect(() => { paintJumbo(tex, full); }, [key, fontTick]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { paintJumbo(tex, full, era.jumboStyle); }, [key, fontTick]); // eslint-disable-line react-hooks/exhaustive-deps
   const defense = !!face.defense && !face.message;
   useFrame(({ clock }) => {
     const k = defense ? 0.72 + 0.28 * Math.abs(Math.sin(clock.getElapsedTime() * 4.5)) : 1;
@@ -1195,14 +1509,14 @@ function Jumbotron({ face, primary, secondary, awayPrimary }: {
   });
   return (
     <group position={[0, JUMBO_Y, JUMBO_Z]}>
-      <mesh position={[0, 0, -0.75]}>
+      <mesh position={[0, 0, -0.75]} material={frameMats.bezel}>
         <boxGeometry args={[JUMBO_FT_W + 2.4, JUMBO_FT_H + 2.4, 1.3]} />
-        <meshStandardMaterial color="#0e1118" roughness={0.4} metalness={0.7} />
       </mesh>
-      <mesh position={[0, JUMBO_FT_H / 2 + 1.15, -0.05]}>
-        <boxGeometry args={[JUMBO_FT_W + 2.4, 0.3, 0.25]} />
-        <meshStandardMaterial color={primary} emissive={primary} emissiveIntensity={0.65} />
-      </mesh>
+      {frameMats.topBar ? (
+        <mesh position={[0, JUMBO_FT_H / 2 + 1.15, -0.05]} material={frameMats.topBar}>
+          <boxGeometry args={[JUMBO_FT_W + 2.4, 0.3, 0.25]} />
+        </mesh>
+      ) : null}
       <mesh material={mat}>
         <planeGeometry args={[JUMBO_FT_W, JUMBO_FT_H]} />
       </mesh>
@@ -1213,9 +1527,9 @@ function Jumbotron({ face, primary, secondary, awayPrimary }: {
 /* ------------------------------------------------------------------ */
 /* Arena Roof Trusses, Catwalks & Detailed Spotlight Banks.            */
 /* ------------------------------------------------------------------ */
-function ArenaRoof({ showTrusses }: { showTrusses: boolean }) {
+function ArenaRoof({ showTrusses, lampColor }: { showTrusses: boolean; lampColor: string }) {
   const built = useMemo(() => {
-    // Detailed LED spotlight bank fixtures (metal housing + bright warm emitting face)
+    // Detailed spotlight bank fixtures (metal housing + emitting face tinted by era)
     const pts: [number, number][] = [];
     for (let x = -54; x <= 54; x += 18) for (let z = -34; z <= 34; z += 17) pts.push([x, z]);
     const houseGeo = new THREE.BoxGeometry(5.6, 1.1, 3.2);
@@ -1223,7 +1537,7 @@ function ArenaRoof({ showTrusses }: { showTrusses: boolean }) {
     lampGeo.rotateX(Math.PI / 2);
 
     const housings = new THREE.InstancedMesh(houseGeo, new THREE.MeshLambertMaterial({ color: '#1b1f29' }), pts.length);
-    const lamps = new THREE.InstancedMesh(lampGeo, new THREE.MeshBasicMaterial({ color: '#fff6e4' }), pts.length);
+    const lamps = new THREE.InstancedMesh(lampGeo, new THREE.MeshBasicMaterial({ color: lampColor }), pts.length);
     const m = new THREE.Matrix4();
     pts.forEach(([x, z], i) => {
       m.makeTranslation(x, 106, z);
@@ -1253,7 +1567,7 @@ function ArenaRoof({ showTrusses }: { showTrusses: boolean }) {
     }
 
     return { housings, lamps, trussMesh };
-  }, [showTrusses]);
+  }, [showTrusses, lampColor]);
   useDisposeOnChange(built);
 
   return (
@@ -1302,7 +1616,7 @@ const beamFragment = `
   }
 `;
 
-function SpotBeams() {
+function SpotBeams({ strength }: { strength: number }) {
   const mesh = useMemo(() => {
     const parts = LIGHT_POOLS.map(([x, z]) => {
       const top = x === 0 && z === 0 ? BEAM_UNDER_SCOREBOARD : BEAM_TOP;
@@ -1318,7 +1632,7 @@ function SpotBeams() {
     const mat = new THREE.ShaderMaterial({
       vertexShader: beamVertex,
       fragmentShader: beamFragment,
-      uniforms: { uColor: { value: new THREE.Color('#fff1d6') }, uStrength: { value: 0.09 } },
+      uniforms: { uColor: { value: new THREE.Color('#fff1d6') }, uStrength: { value: strength } },
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -1328,7 +1642,8 @@ function SpotBeams() {
     m.frustumCulled = false;
     m.name = 'spotBeams';
     return m;
-  }, []);
+  }, [strength]);
+  useDisposeOnChange(mesh);
   return <primitive object={mesh} />;
 }
 
@@ -1342,38 +1657,80 @@ const HoopM = React.memo(Hoop3D);
 const IDLE_BOARD: ScoreboardData = { home: 0, away: 0, quarter: 1, clock: 12 * 60 };
 
 export default function Arena({
-  primary, secondary, courtRef, board = IDLE_BOARD, awayPrimary, homeLabel, banners, hype, jumbo,
-  quality = QUALITY_PROFILES.high,
+  primary, secondary, courtRef, board = IDLE_BOARD, awayPrimary, awaySecondary, homeLabel, homeNickname, homeCity,
+  banners, hype, jumbo, benches, quality = QUALITY_PROFILES.high, era = ERA_NOW,
 }: ArenaProps & {
   jumbo?: JumboData;
   hype?: React.MutableRefObject<CrowdHype>;
   banners?: number[];
+  benches?: BenchRosterData;
   courtRef?: React.MutableRefObject<CourtState | null>;
   board?: ScoreboardData;
   awayPrimary?: string;
+  awaySecondary?: string;
   homeLabel?: string;
+  homeNickname?: string;
+  homeCity?: string;
   quality?: QualityProfile;
+  era?: EraArena;
 }) {
   const shotTex = useMemo(() => buildShotClockTexture(), []);
   const shotClockMat = useMemo(() => new THREE.MeshBasicMaterial({ map: shotTex }), [shotTex]);
+  useDisposeOnChange(shotClockMat);
   const shot = board.shotClock === undefined ? null : Math.max(0, Math.ceil(board.shotClock));
   useEffect(() => { paintShotClock(shotTex, shot); }, [shot, shotTex]);
   const violation = shot === 0;
 
-  // Shared scrolling pixel-grid LED texture/material for both courtside & upper-tier ribbon!
-  const sharedLedTex = useMemo(() => {
-    const t = buildLedTexture(primary, secondary, homeLabel);
-    t.repeat.set(6, 1);
-    return t;
-  }, [primary, secondary, homeLabel]);
-  const sharedLedMat = useMemo(
-    () => new THREE.MeshLambertMaterial({ color: '#080a10', emissive: '#ffffff', emissiveMap: sharedLedTex, emissiveIntensity: LED_BASE }),
-    [sharedLedTex],
-  );
-  const upperLedMat = useMemo(
-    () => new THREE.MeshLambertMaterial({ color: '#080a10', emissive: '#ffffff', emissiveMap: sharedLedTex, emissiveIntensity: 0.72 }),
-    [sharedLedTex],
-  );
+  // Upgrade retro painted boards once the painter font loads; LED eras ignore fontTick.
+  const [fontTick, setFontTick] = useState(0);
+  useEffect(() => { onPainterReady(() => setFontTick((n) => n + 1)); }, []);
+  const retroFontTick = era.courtsideBoard === 'wood_painted' || era.courtsideBoard === 'backlit_roll' ? fontTick : 0;
+
+  // Courtside boards & upper-tier fascia textures/materials, memoized per era.
+  const boardAssets = useMemo(() => {
+    if (era.courtsideBoard === 'wood_painted') {
+      const sharedLedTex = buildWoodCourtsideTexture(primary, secondary, homeLabel, homeNickname, homeCity);
+      sharedLedTex.repeat.set(6, 1);
+      const sharedLedMat = quality.pbr
+        ? new THREE.MeshStandardMaterial({ map: sharedLedTex, roughness: 0.80, metalness: 0.02, envMapIntensity: 0.25 })
+        : new THREE.MeshLambertMaterial({ map: sharedLedTex });
+      const upperTex = quality.upperBowl
+        ? buildPaintedFasciaTexture(primary, secondary, homeLabel, homeNickname, false)
+        : null;
+      const upperLedMat = upperTex
+        ? (quality.pbr
+            ? new THREE.MeshStandardMaterial({ map: upperTex, roughness: 0.84, metalness: 0.02, envMapIntensity: 0.2 })
+            : new THREE.MeshLambertMaterial({ map: upperTex }))
+        : new THREE.MeshLambertMaterial({ color: '#181c26' });
+      return { sharedLedTex, sharedLedMat, upperLedMat, upperTex };
+    }
+    if (era.courtsideBoard === 'backlit_roll') {
+      const sharedLedTex = buildRollCourtsideTexture(primary, secondary, homeLabel, homeNickname, homeCity);
+      sharedLedTex.repeat.set(6, 1 / ROLL_PANELS);
+      const sharedLedMat = new THREE.MeshLambertMaterial({
+        color: '#c8c4b8', map: sharedLedTex, emissive: '#fff4e0', emissiveMap: sharedLedTex, emissiveIntensity: era.courtsideEmissive,
+      });
+      const upperTex = quality.upperBowl
+        ? buildPaintedFasciaTexture(primary, secondary, homeLabel, homeNickname, true)
+        : null;
+      const upperLedMat = upperTex
+        ? new THREE.MeshLambertMaterial({
+            color: '#d8d4c8', map: upperTex, emissive: '#fff4e0', emissiveMap: upperTex, emissiveIntensity: era.upperEmissive,
+          })
+        : new THREE.MeshLambertMaterial({ color: '#181c26' });
+      return { sharedLedTex, sharedLedMat, upperLedMat, upperTex };
+    }
+    const sharedLedTex = buildLedTexture(primary, secondary, homeLabel, era.courtsideBoard === 'led_coarse');
+    sharedLedTex.repeat.set(6, 1);
+    const sharedLedMat = new THREE.MeshLambertMaterial({
+      color: '#080a10', emissive: '#ffffff', emissiveMap: sharedLedTex, emissiveIntensity: era.courtsideEmissive,
+    });
+    const upperLedMat = new THREE.MeshLambertMaterial({
+      color: '#080a10', emissive: '#ffffff', emissiveMap: sharedLedTex, emissiveIntensity: era.upperEmissive,
+    });
+    return { sharedLedTex, sharedLedMat, upperLedMat, upperTex: null as THREE.DataTexture | null };
+  }, [era, primary, secondary, homeLabel, homeNickname, homeCity, retroFontTick, quality.pbr, quality.upperBowl]);
+  useDisposeOnChange(boardAssets);
 
   // Outer concourse floor around the hardwood
   const concourseMat = useMemo(
@@ -1382,6 +1739,7 @@ export default function Arena({
       : new THREE.MeshLambertMaterial({ color: '#101219' })),
     [quality.pbr],
   );
+  useDisposeOnChange(concourseMat);
 
   return (
     <>
@@ -1394,17 +1752,22 @@ export default function Arena({
         awayPrimary={awayPrimary}
         hype={hype}
         quality={quality}
-        upperLedMat={upperLedMat}
+        upperLedMat={boardAssets.upperLedMat}
       />
       <CourtsideM
         primary={primary}
         secondary={secondary}
         awayPrimary={awayPrimary}
+        awaySecondary={awaySecondary}
         label={homeLabel}
         scored={board.home + board.away}
         quality={quality}
-        sharedLedTex={sharedLedTex}
-        sharedLedMat={sharedLedMat}
+        era={era}
+        sharedLedTex={boardAssets.sharedLedTex}
+        sharedLedMat={boardAssets.sharedLedMat}
+        benches={benches}
+        hype={hype}
+        courtRef={courtRef}
       />
       <Scoreboard
         primary={primary}
@@ -1412,13 +1775,14 @@ export default function Arena({
         board={board}
         awayPrimary={awayPrimary ?? secondary}
         pbr={quality.pbr}
+        era={era}
       />
-      <ArenaRoofM showTrusses={quality.roofTrusses} />
-      <SpotBeamsM />
+      <ArenaRoofM showTrusses={quality.roofTrusses} lampColor={era.roofLampColor} />
+      {era.spotBeamsStrength > 0 ? <SpotBeamsM strength={era.spotBeamsStrength} /> : null}
       {banners && banners.length ? <BannersM years={banners} primary={primary} secondary={secondary} /> : null}
-      {jumbo ? <Jumbotron face={jumbo} primary={primary} secondary={secondary} awayPrimary={awayPrimary ?? secondary} /> : null}
-      <HoopM side={1} primary={primary} secondary={secondary} courtRef={courtRef} shotClockMat={shotClockMat} violation={violation} quality={quality} />
-      <HoopM side={-1} primary={primary} secondary={secondary} courtRef={courtRef} shotClockMat={shotClockMat} violation={violation} quality={quality} />
+      {jumbo ? <Jumbotron face={jumbo} primary={primary} secondary={secondary} awayPrimary={awayPrimary ?? secondary} era={era} /> : null}
+      <HoopM side={1} primary={primary} secondary={secondary} courtRef={courtRef} shotClockMat={shotClockMat} violation={violation} quality={quality} era={era} />
+      <HoopM side={-1} primary={primary} secondary={secondary} courtRef={courtRef} shotClockMat={shotClockMat} violation={violation} quality={quality} era={era} />
     </>
   );
 }

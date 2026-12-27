@@ -33,7 +33,7 @@ const CareerDraftScreen: React.FC<{ career: CareerState; onStart: () => void }> 
 
   return (
     <Page dock={<Cta label={done ? 'Começar a carreira' : 'Pular para o fim'} sub={done ? `${career.draft?.label ?? ''} ›` : undefined} onPress={done ? onStart : () => setShown(stopAt)} tint={done && accent ? accent.primary : undefined} />}>
-      <Label color={done && mine >= 0 ? COLORS.good : COLORS.muted}>Noite do draft · 1ª rodada · passo 3 de 3</Label>
+      <Label color={done && mine >= 0 ? COLORS.good : COLORS.muted}>Noite do draft · 1ª rodada</Label>
       <Title size={done ? 38 : 30}>{done ? (mine >= 0 ? 'Seu nome foi chamado' : 'Não foi dessa vez') : 'Com a escolha…'}</Title>
       {done ? (
         mine >= 0 && myTeam ? (

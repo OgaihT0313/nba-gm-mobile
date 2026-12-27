@@ -1,6 +1,19 @@
 import * as THREE from 'three';
 
-import type { PlayerAction } from '../../services/watchDirector';
+import type { ActionVariant, DribbleHand, PlayerAction } from '../../services/watchDirector';
+import {
+  lookFromSeed,
+  normalizeCareerLook,
+  resolveLookForTeam,
+  seeded,
+  type CareerLook,
+} from '../../services/career/careerLook';
+import {
+  createActionMeta,
+  createPose,
+  evalActionPose,
+  POSE_KEYS,
+} from './actionPoses';
 import { buildBandTexture, buildJerseyTexture, paintJersey, hexToRgb } from './textures';
 import { createJerseyDataTexture, paintRichJersey } from './richTextures';
 import { onPainterReady, painterReady } from './painter';
@@ -21,7 +34,6 @@ import {
 
 const SKIN_TONES = ['#f1c7a3', '#d9a57c', '#b97a52', '#8d5a3b', '#6b4029', '#4a2c1d'];
 const HAIR_TONES = ['#14110f', '#191411', '#261b14', '#382619', '#c8a45c'];
-const EYE_TONES = ['#2b1b12', '#3a2417', '#4b311e', '#2f251b', '#4d4434'];
 const devFlags = globalThis as { __court3dOldRigs?: boolean };
 
 /** Shared material caches keyed by color + pbr mode. */
@@ -77,13 +89,14 @@ const BROW_FAST = new THREE.MeshLambertMaterial({ color: '#1a1410' });
 
 const WHITE = '#f4f4f4';
 const BLACK = '#15161a';
-/** Signature shoes: a few players wear something loud. */
-const LOUD_SHOES = ['#d6262e', '#c8f031', '#1fb5ad', '#ff7a1a', '#ff5fa2', '#3f6fe0', '#9b4dff'];
 
 /** Bounces per second of a live dribble -- the ball (Court3D) and the hand share it. */
 export const DRIBBLE_HZ = 2.1;
+/** Slower open-court push dribble cadence (~1 bounce every 2 sprint strides). */
+export const PUSH_DRIBBLE_HZ = 1.45;
 /** Where the dribble is: 0 = in the hand, 0.5 = on the floor. */
 export const dribblePhase = (time: number) => (time * DRIBBLE_HZ) % 1;
+export const pushDribblePhase = (time: number) => (time * PUSH_DRIBBLE_HZ) % 1;
 
 /** v runs 0 (bottom) to 1 (top) up a geometry, preserving existing u. */
 const uvByHeight = (geo: THREE.BufferGeometry) => {
@@ -462,6 +475,10 @@ const SHOE_GEOS = buildShoeGeos();
 const HAIR_STYLES = buildHairStyles();
 const BEARD_STYLES = buildBeardStyles();
 
+/** Shared procedural hair geometry for a style index (0 = bald -> null). */
+export const getHairStyleGeo = (idx: number): THREE.BufferGeometry | null =>
+  HAIR_STYLES[Math.max(0, Math.min(HAIR_STYLES.length - 1, Math.round(idx)))] ?? null;
+
 const GEO = {
   torso: buildTorso(),
   head: ellipsoid(0.40, 0.90, 1.06, 0.98, 28, 20),
@@ -494,6 +511,9 @@ const GEO = {
   sock: uvByHeight(new THREE.CylinderGeometry(0.178, 0.158, 0.56, 16)),
   shadow: new THREE.PlaneGeometry(1, 1),
 };
+
+/** Shared headband cylinder geometry (used by PlayerRig and bench overlays). */
+export const getHeadbandGeo = (): THREE.BufferGeometry => GEO.headband;
 
 const ACCESSORY_GEOS: AccessoryGeos = {
   hairStyles: HAIR_STYLES,
@@ -542,13 +562,6 @@ const HEAD_BROWS = merge([
   { geo: GEO.eyebrow, at: [0.13, 0.77, 0.365], rot: [0, -0.12, 0.10] },
 ]);
 
-/** Stable per-player number in [0,1), so a player keeps his look all game. */
-const seeded = (id: string) => {
-  let h = 2166136261;
-  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
-  return ((h >>> 0) % 10000) / 10000;
-};
-
 const bandCache = new Map<string, THREE.DataTexture>();
 const sharedBand = (base: string, bands: { from: number; to: number; color: string }[]) => {
   const key = base + JSON.stringify(bands);
@@ -572,6 +585,8 @@ export interface RigPlayer {
   weightKg?: number;
   /** Sampled from his official photo; absent = a stable tone from his id. */
   skinTone?: string;
+  /** Optional Minha Carreira visual; absent falls back to lookFromSeed(playerId). */
+  look?: CareerLook;
   /** Minha Carreira: you. A ring on the floor under him, to find him fast. */
   marked?: boolean;
 }
@@ -602,6 +617,12 @@ export interface PoseInput {
   snap?: boolean;
   action?: PlayerAction;
   actionT?: number;
+  variant?: ActionVariant;
+  hand?: DribbleHand;
+  /** Horizontal distance in world feet from this player's root to the attacked rim center. */
+  rimDist?: number;
+  /** Preview-only relaxed standing posture (arms at sides, natural breathing; never used in games). */
+  previewRelaxed?: boolean;
 }
 
 interface Joints {
@@ -611,18 +632,12 @@ interface Joints {
   neck: THREE.Group;
   shoulderL: THREE.Group; shoulderR: THREE.Group;
   elbowL: THREE.Group; elbowR: THREE.Group;
+  wristL: THREE.Group; wristR: THREE.Group;
   hipL: THREE.Group; hipR: THREE.Group;
   kneeL: THREE.Group; kneeR: THREE.Group;
 }
 
-interface Pose {
-  lean: number;
-  hipLx: number; hipRx: number; hipLz: number; hipRz: number;
-  kneeL: number; kneeR: number;
-  shLx: number; shRx: number; shLz: number; shRz: number;
-  elL: number; elR: number;
-}
-const KEYS: (keyof Pose)[] = ['lean', 'hipLx', 'hipRx', 'hipLz', 'hipRz', 'kneeL', 'kneeR', 'shLx', 'shRx', 'shLz', 'shRz', 'elL', 'elR'];
+const PROCEDURAL_REACH_FT = 7.52;
 
 const at = (parent: THREE.Object3D, x: number, y: number, z = 0) => {
   const g = new THREE.Group();
@@ -639,21 +654,35 @@ const mesh = (parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Mate
 };
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
-const hump = (t: number, from: number, to: number) => Math.sin(Math.PI * clamp01((t - from) / (to - from)));
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
-const LEAP: Record<string, number> = { shot: 1.32, layup: 1.9, dunk: 2.85, contest: 1.0, rebound: 2.15 };
 const NECK_LIMIT = 1.22;
 const TURN_RATE = 9.5;
 const SQUEAK_GAP = 0.9;
+
+export interface CreateRigOptions {
+  /** Preview-only: keep the legacy procedural doll hidden while player-body.glb loads,
+   *  falling back to it only if the GLB model actually fails to load. */
+  waitForSkinned?: boolean;
+  /** Preview-only callback fired once the skinned model is visible or falls back on error. */
+  onModelStatus?: (status: 'ready' | 'failed') => void;
+}
 
 export const createRig = (
   team: { primary: string; secondary: string },
   shadowMat: THREE.Material,
   pbr = true,
   castShadow = false,
+  options?: CreateRigOptions,
 ): Rig => {
   const root = new THREE.Group();
+  const waitForSkinned = !!options?.waitForSkinned;
+  let statusReported = false;
+  const reportModelStatus = (status: 'ready' | 'failed') => {
+    if (statusReported) return;
+    statusReported = true;
+    options?.onModelStatus?.(status);
+  };
 
   // Jersey: per-body DataTexture repainted in place on substitutions.
   const jerseyTex = buildJerseyTexture(team.primary, team.secondary, null);
@@ -694,6 +723,7 @@ export const createRig = (
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = 0.04;
   shadow.renderOrder = 1;
+  if (waitForSkinned) shadow.visible = false;
   root.add(shadow);
 
   const ring = new THREE.Mesh(
@@ -707,6 +737,7 @@ export const createRig = (
   root.add(ring);
 
   const body = at(root, 0, 0);
+  if (waitForSkinned) body.visible = false;
   const hips = at(body, 0, 3.45);
 
   const spine = at(hips, 0, 0);
@@ -732,6 +763,9 @@ export const createRig = (
   const shoulderR = at(spine, 0.78, 1.82);
   const elbowL = at(shoulderL, 0, -1.1);
   const elbowR = at(shoulderR, 0, -1.1);
+  // Driver wrist joints (propagated to SkinnedBody's hand_L/hand_R; procedural fallback ignores them).
+  const wristL = at(elbowL, 0, -1.06);
+  const wristR = at(elbowR, 0, -1.06);
   [shoulderL, shoulderR].forEach((s) => {
     bulky.push(mesh(s, ARM_UPPER, skin));
   });
@@ -792,7 +826,7 @@ export const createRig = (
     mesh(kneeR, GEO.kneePad, fabric(BLACK, pbr), 0, 0),
   ];
 
-  const j: Joints = { body, hips, spine, neck, shoulderL, shoulderR, elbowL, elbowR, hipL, hipR, kneeL, kneeR };
+  const j: Joints = { body, hips, spine, neck, shoulderL, shoulderR, elbowL, elbowR, wristL, wristR, hipL, hipR, kneeL, kneeR };
 
   // Animation state
   let phase = Math.random() * Math.PI * 2;
@@ -806,6 +840,7 @@ export const createRig = (
   let first = true;
   let jump = 0;
   let actWeight = 0;
+  let legWeight = 0;
   let neckYaw = 0;
   let neckPitch = 0;
   let shuffle = 0;
@@ -814,12 +849,34 @@ export const createRig = (
   let bank = 0;
   let land = 0;
   let prevJump = 0;
+  let bodyScale = 1;
+  let gatherCur = 0;
+  let twistCur = 0;
+  let bodyYawCur = 0;
+  let bodyXCur = 0;
+  let bodyZCur = 0;
+  let headOverrideCur = 0;
+  let tiptoeCur = 0;
+  let prevBig = false;
+  let exitCap = 0;
   const pose = {
     crouch: 0, lean: 0, armsUp: 0, stance: 0, dribble: 0, ready: 0, callForBall: 0,
   };
-  const base = {} as Pose;
-  const act = {} as Pose;
+  // Pre-allocated poses & action metadata reused every frame (zero allocations).
+  const base = createPose();
+  const act = createPose();
+  const targetPose = createPose();
+  const curPose = createPose();
+  const actMeta = createActionMeta();
   const approach = (cur: number, target: number, k: number) => cur + (target - cur) * k;
+
+  const revealProceduralFallback = () => {
+    skinnedReady = false;
+    if (skinned) skinned.root.visible = false;
+    body.visible = true;
+    shadow.visible = true;
+    reportModelStatus('failed');
+  };
 
   const applySkinnedAppearance = (appearance: SkinnedAppearance) => {
     if (!skinned) return;
@@ -827,10 +884,20 @@ export const createRig = (
     if (!ok) {
       skinnedReady = false;
       skinned.root.visible = false;
-      body.visible = true;
+      // In preview mode, if the painter font is still loading, stay hidden until
+      // onPainterReady triggers a repaint instead of flashing the old doll.
+      if (waitForSkinned && !painterReady()) {
+        body.visible = false;
+        shadow.visible = false;
+      } else {
+        body.visible = true;
+        shadow.visible = true;
+        if (waitForSkinned) reportModelStatus('failed');
+      }
       return;
     }
     skinnedReady = true;
+    shadow.visible = true;
     const showSkinned = !devFlags.__court3dOldRigs;
     if (showSkinned) {
       skinned.applyPose(j, jump, 1 / 60, true);
@@ -840,18 +907,16 @@ export const createRig = (
       skinned.root.visible = false;
       body.visible = true;
     }
+    reportModelStatus('ready');
   };
 
   const paintShirt = (repaintSkinned = false) => {
     if (disposed) return;
     if (repaintSkinned && skinned && lastAppearance) {
-      if (skinned.repaintAtlas(lastAppearance) && !skinnedReady) {
-        skinnedReady = true;
-        if (!devFlags.__court3dOldRigs) {
-          skinned.applyPose(j, jump, 1 / 60, true);
-          skinned.root.visible = true;
-          body.visible = false;
-        }
+      if (!skinnedReady) {
+        applySkinnedAppearance(lastAppearance);
+      } else {
+        skinned.repaintAtlas(lastAppearance);
       }
     }
     if (painterReady() && paintRichJersey(richTex, team.primary, team.secondary, shirt.number, shirt.name)) {
@@ -867,11 +932,19 @@ export const createRig = (
     }
   };
 
-  // Load the shared GLB body asynchronously; keep the procedural doll until ready or on failure.
+  // Load the shared GLB body asynchronously; in-game keeps the procedural doll
+  // until ready, while preview waits cleanly and falls back only on real failure.
   loadPlayerBodyTemplate().then((tpl) => {
-    if (disposed || !tpl) return;
+    if (disposed) return;
+    if (!tpl) {
+      if (waitForSkinned) revealProceduralFallback();
+      return;
+    }
     const inst = createSkinnedBody(tpl, team, pbr, ACCESSORY_GEOS, castShadow || torso.castShadow);
-    if (!inst) return;
+    if (!inst) {
+      if (waitForSkinned) revealProceduralFallback();
+      return;
+    }
     inst.root.visible = false;
     root.add(inst.root);
     skinned = inst;
@@ -886,16 +959,14 @@ export const createRig = (
     const skinTone = info.skinTone ?? SKIN_TONES[Math.floor(r * SKIN_TONES.length)];
     skin.color.set(skinTone);
 
-    // Hairstyle & hair color (8 looks including bald/shaved)
-    const hairRoll = seeded(playerId + 'hairstyle');
-    const styleIdx = hairRoll < 0.12 ? 0 : 1 + Math.floor(((hairRoll - 0.12) / 0.88) * (HAIR_STYLES.length - 1));
-    const hairColorRoll = seeded(playerId + 'haircol');
-    const hairColor = hairColorRoll < 0.56 ? HAIR_TONES[0]
-      : hairColorRoll < 0.78 ? HAIR_TONES[1]
-        : hairColorRoll < 0.90 ? HAIR_TONES[2]
-          : hairColorRoll < 0.96 ? HAIR_TONES[3]
-            : HAIR_TONES[4];
-    const hMat = hairMatFor(hairColor, pbr);
+    // One path for both custom career visuals and legacy seeded players:
+    // absent `info.look` falls back bit-for-bit to `lookFromSeed(playerId)`.
+    const seedLook = lookFromSeed(playerId);
+    const activeLook = info.look ? normalizeCareerLook(info.look, seedLook) : seedLook;
+    const resolved = resolveLookForTeam(activeLook, team);
+
+    const styleIdx = resolved.hairStyleIdx;
+    const hMat = hairMatFor(resolved.hairHex, pbr);
     const chosenHair = HAIR_STYLES[Math.min(HAIR_STYLES.length - 1, styleIdx)];
     if (chosenHair) {
       hairMesh.geometry = chosenHair;
@@ -905,74 +976,55 @@ export const createRig = (
       hairMesh.visible = false;
     }
 
-    // Facial hair (full beard, goatee, chinstrap, or clean-shaven)
-    const beardRoll = seeded(playerId + 'beard');
-    const beardIdx = beardRoll < 0.44 ? 0 : beardRoll < 0.68 ? 1 : beardRoll < 0.84 ? 2 : 3;
+    const beardIdx = resolved.beardIdx;
     const chosenBeard = BEARD_STYLES[beardIdx];
-    const beardColor = hairColor === HAIR_TONES[4] ? HAIR_TONES[1] : hairColor;
-    const bMat = hairColor === HAIR_TONES[4] ? hairMatFor(HAIR_TONES[1], pbr) : hMat;
+    const beardColor = resolved.beardHex;
+    const bMat = beardColor === resolved.hairHex ? hMat : hairMatFor(beardColor, pbr);
     if (chosenBeard) {
       beardMesh.geometry = chosenBeard;
-      // Keep beard dark even if hair tips are bleached blonde
       beardMesh.material = bMat;
       beardMesh.visible = true;
     } else {
       beardMesh.visible = false;
     }
 
-    const pick = <T>(salt: string, list: T[]) => list[Math.floor(seeded(playerId + salt) * list.length)];
-    const own = [WHITE, BLACK, team.primary, team.secondary];
-    const headbandOn = seeded(playerId + 'band') < 0.22;
-    const headbandMat = fabric(pick('bandc', own), pbr);
+    const headbandOn = resolved.headbandOn;
+    const headbandMat = fabric(resolved.headbandHex, pbr);
     headband.visible = headbandOn;
     headband.material = headbandMat;
 
-    const sleeveSide = seeded(playerId + 'sleeve');
-    const sleeveColor = fabric(pick('sleevec', [BLACK, WHITE, team.primary]), pbr);
-    const full = seeded(playerId + 'full') < 0.48;
-    const sleeveUpOn: [boolean, boolean] = [false, false];
-    const sleeveForeOn: [boolean, boolean] = [false, false];
+    const sleeveColor = fabric(resolved.sleeveHex, pbr);
+    const sleeveUpOn = resolved.sleeveUpOn;
+    const sleeveForeOn = resolved.sleeveForeOn;
     [0, 1].forEach((k) => {
-      const on = k === 1 ? sleeveSide < 0.20 : sleeveSide >= 0.20 && sleeveSide < 0.29;
-      sleeveUpOn[k] = on;
-      sleeveForeOn[k] = on && full;
-      sleeveUp[k].visible = on;
-      sleeveFore[k].visible = on && full;
+      sleeveUp[k].visible = sleeveUpOn[k];
+      sleeveFore[k].visible = sleeveForeOn[k];
       sleeveUp[k].material = sleeveColor;
       sleeveFore[k].material = sleeveColor;
     });
 
-    const bands = seeded(playerId + 'wrist');
-    const bandColor = fabric(pick('wristc', own), pbr);
-    const wristOn: [boolean, boolean] = [bands < 0.30, bands < 0.16 && !sleeveFore[1].visible];
+    const bandColor = fabric(resolved.wristHex, pbr);
+    const wristOn = resolved.wristOn;
     wrist[0].visible = wristOn[0];
     wrist[1].visible = wristOn[1];
     wrist.forEach((m) => { m.material = bandColor; });
 
-    const leg = seeded(playerId + 'leg');
-    const legColor = fabric(pick('legc', [BLACK, WHITE]), pbr);
-    const legSleeveOn: [boolean, boolean] = [leg < 0.11, leg >= 0.11 && leg < 0.20];
-    const kneePadOn: [boolean, boolean] = [leg >= 0.20 && leg < 0.26, leg >= 0.26 && leg < 0.30];
+    const legColor = fabric(resolved.legHex, pbr);
+    const legSleeveOn = resolved.legSleeveOn;
+    const kneePadOn = resolved.kneePadOn;
     legSleeve[0].visible = legSleeveOn[0];
     legSleeve[1].visible = legSleeveOn[1];
     kneePad[0].visible = kneePadOn[0];
     kneePad[1].visible = kneePadOn[1];
     [...legSleeve, ...kneePad].forEach((m) => { m.material = legColor; });
 
-    const sockHex = seeded(playerId + 'sock') < 0.26 ? BLACK : WHITE;
+    const sockHex = resolved.sockHex;
     const sockColor = fabric(sockHex, pbr);
     socks.forEach((m) => { m.material = sockColor; });
 
-    // Multi-part sneaker colorway: upper + sole + contrasting swoosh/accent
-    const shoe = seeded(playerId + 'shoe');
-    const shoeColor = shoe < 0.42 ? team.secondary
-      : shoe < 0.62 ? WHITE
-        : shoe < 0.82 ? '#1a1b20'
-          : pick('shoec', LOUD_SHOES);
-    const soleColor = soleFor(shoeColor);
-    const accentColor = shoeColor === team.secondary ? team.primary
-      : shoeColor === WHITE ? team.primary
-        : team.secondary;
+    const shoeColor = resolved.shoeHex;
+    const soleColor = resolved.soleHex;
+    const accentColor = resolved.accentHex;
     shoeUpperMat.color.set(shoeColor);
     const soleM = shoePartMat(soleColor, 'sole', pbr);
     const accentM = shoePartMat(accentColor, 'accent', pbr);
@@ -980,7 +1032,8 @@ export const createRig = (
     shoeAccents.forEach((m) => { m.material = accentM; });
 
     const h = info.heightCm ? info.heightCm / BASE_HEIGHT_CM : 0.94 + seeded(playerId + 'h') * 0.12;
-    root.scale.setScalar(Math.max(0.85, Math.min(1.16, h)));
+    bodyScale = Math.max(0.85, Math.min(1.16, h));
+    root.scale.setScalar(bodyScale);
     const bmi = info.heightCm && info.weightKg ? info.weightKg / (info.heightCm / 100) ** 2 : BASE_BMI;
     const bulk = Math.max(0.86, Math.min(1.2, 1 + (bmi / BASE_BMI - 1) * 0.8));
     torso.scale.set(1.14 * bulk, 1, 0.74 * bulk);
@@ -991,7 +1044,7 @@ export const createRig = (
       number,
       name: info.name,
       skinTone,
-      eyeColor: pick('eye', EYE_TONES),
+      eyeColor: resolved.eyeHex,
       hairStyleIdx: styleIdx,
       hairMat: hMat,
       beardIdx,
@@ -1021,8 +1074,10 @@ export const createRig = (
 
   const update = (p: PoseInput): boolean => {
     const dt = Math.max(1 / 240, Math.min(0.1, p.dt));
-    if (first || p.snap) {
+    const snapNow = first || !!p.snap;
+    if (snapNow) {
       lastX = p.x; lastZ = p.z; vx = 0; vz = 0; speedSmooth = 0; yaw = p.rotY; first = false;
+      prevBig = false; exitCap = 0;
     }
     vx = approach(vx, (p.x - lastX) / dt, 0.2);
     vz = approach(vz, (p.z - lastZ) / dt, 0.2);
@@ -1034,15 +1089,20 @@ export const createRig = (
 
     const action: PlayerAction = p.action ?? 'idle';
     const t = p.actionT ?? 0;
-    const big = action === 'shot' || action === 'layup' || action === 'dunk' || action === 'contest'
-      || action === 'screen' || action === 'rebound';
+    const dribP = p.variant === 'push' ? pushDribblePhase(p.time) : dribblePhase(p.time);
+    const reachFt = skinned ? skinned.overheadReachFt : PROCEDURAL_REACH_FT;
+    evalActionPose(action, t, p.variant, bodyScale, reachFt, p.ball.y, p.rimDist, act, actMeta, p.hand, dribP, p.time);
+    const big = actMeta.active;
 
     // --- facing ---------------------------------------------------------
     const heading = Math.atan2(vx, vz);
     const runFacing = !big && speed > 7 && (p.onOffense || speed > 16);
     const want = runFacing ? heading : p.rotY;
     const turn = wrapAngle(want - yaw);
-    yaw += Math.max(-TURN_RATE * dt, Math.min(TURN_RATE * dt, turn * Math.min(1, dt * 12)));
+    const turnRate = action === 'post' || action === 'shot' || action === 'layup' || action === 'dunk' || action === 'block'
+      ? 13.5
+      : TURN_RATE;
+    yaw += Math.max(-turnRate * dt, Math.min(turnRate * dt, turn * Math.min(1, dt * 12)));
     yaw = wrapAngle(yaw);
 
     const fwd = speed > 0.5 ? (vx * Math.sin(yaw) + vz * Math.cos(yaw)) / speed : 1;
@@ -1050,6 +1110,8 @@ export const createRig = (
     const backpedal = fwd < -0.3;
 
     const run = Math.min(1, speed / 18);
+    // Above 18 ft/s (fast-break sprint): elongate stride and arm drive without affecting half-court runs.
+    const sprint = clamp01((speed - 18) / 14);
     phase += dt * speed * (0.74 + shuffle * 0.7) * (backpedal ? -1 : 1);
 
     // Sneaker squeak on sharp cuts or hard braking
@@ -1073,8 +1135,9 @@ export const createRig = (
     const nearBall = Math.hypot(dxb, dzb);
     const rising = p.action === undefined && p.ball.inFlight && p.ball.y > 7 && p.ball.y < 13 && nearBall < 5;
 
-    const defending = !p.onOffense && run < 0.58 && !big;
-    const offBallReady = p.onOffense && !p.hasBall && !big && run < 0.48;
+    const relaxed = !!p.previewRelaxed;
+    const defending = !relaxed && !p.onOffense && run < 0.58 && !big;
+    const offBallReady = !relaxed && p.onOffense && !p.hasBall && !big && run < 0.48;
     // Open perimeter players occasionally lift their hands into a catch-target window.
     const wantCall = offBallReady && nearBall > 9 && nearBall < 34 && Math.sin(p.time * 1.15 + idleSeed) > 0.35;
 
@@ -1082,187 +1145,218 @@ export const createRig = (
     pose.ready = approach(pose.ready, offBallReady ? clamp01(1 - run * 1.7) : 0, 0.10);
     pose.callForBall = approach(pose.callForBall, wantCall ? 1 : 0, 0.08);
     shuffle = approach(shuffle, defending && speed > 2 && lat > 0.55 ? 1 : 0, 0.15);
-    pose.armsUp = approach(pose.armsUp, rising ? 1 : 0, 0.25);
-    pose.dribble = approach(pose.dribble, action === 'dribble' || (p.action === undefined && p.hasBall && !rising) ? 1 : 0, 0.22);
+    pose.armsUp = approach(pose.armsUp, !relaxed && rising ? 1 : 0, 0.25);
+    pose.dribble = approach(pose.dribble, !relaxed && (action === 'dribble' || (p.action === undefined && p.hasBall && !rising)) ? 1 : 0, 0.22);
     pose.lean = approach(
       pose.lean,
-      run * (backpedal ? -0.1 : 0.24) * (1 - shuffle) + pose.stance * 0.22 + pose.ready * 0.12 + pose.dribble * 0.14,
+      relaxed
+        ? 0
+        : run * (backpedal ? -0.1 : 0.24 + sprint * 0.08) * (1 - shuffle) + pose.stance * 0.22 + pose.ready * 0.12 + pose.dribble * 0.14,
       0.12,
     );
 
     // --- base pose: running, defensive stance, off-ball ready, dribble ---
     const stride = run * (1 - shuffle);
     const swing = Math.sin(phase) * stride;
-    const bob = Math.abs(Math.cos(phase)) * run * 0.22;
-    const dribbleBeat = Math.cos(2 * Math.PI * dribblePhase(p.time));
+    const strideAmp = 0.86 + sprint * 0.22;
+    const armSwingAmp = 0.78 + sprint * 0.24;
+    const bob = Math.abs(Math.cos(phase)) * run * (0.22 + sprint * 0.05);
+    const dribbleBeat = Math.cos(2 * Math.PI * dribP);
+    const leftDrib = p.hand === 'left';
     const dribbleDip = pose.dribble * (0.18 + (1 - dribbleBeat) * 0.05);
-    const breathe = Math.sin(p.time * 2.4 + idleSeed);
-    const crouch = pose.stance * 0.58 + pose.ready * (0.20 + breathe * 0.025) + dribbleDip;
-    const kneeFold = (s: number) => Math.max(0, s) * 1.32 * stride + 0.14;
+    const breathe = Math.sin(p.time * (relaxed ? 1.8 : 2.4) + idleSeed);
+    const crouch = relaxed ? 0 : pose.stance * 0.58 + pose.ready * (0.20 + breathe * 0.025) + dribbleDip;
+    const kneeFold = (s: number) => Math.max(0, s) * (1.32 + sprint * 0.18) * stride + 0.14;
     const armUp = pose.armsUp * -2.9;
     const spread = shuffle * (0.16 + 0.22 * (0.5 + 0.5 * Math.sin(phase)));
-    const chop = (pose.stance * (1 - run) * Math.sin(p.time * 11 + phase) * 0.045)
-      + (pose.ready * Math.sin(p.time * 2.4 + idleSeed) * 0.025);
+    const chop = relaxed
+      ? breathe * 0.014
+      : (pose.stance * (1 - run) * Math.sin(p.time * 11 + phase) * 0.045)
+        + (pose.ready * Math.sin(p.time * 2.4 + idleSeed) * 0.025);
 
-    // Defenders reach one hand high (ball-side) and one hand low (dribble/pass disruptor)
-    const ballSide = Math.sin(wrapAngle(Math.atan2(dxb, dzb) - yaw));
-    const highLeft = ballSide >= 0 ? 1 : 0;
-    const highRight = 1 - highLeft;
+    if (relaxed) {
+      // Relaxed studio stance: upright, shoulders low, arms hanging naturally at sides, soft breathing.
+      base.lean = 0.015 + breathe * 0.008;
+      base.hipLx = -0.025;
+      base.hipRx = -0.025;
+      base.kneeL = 0.06;
+      base.kneeR = 0.06;
+      base.hipLz = -0.055;
+      base.hipRz = 0.055;
+      base.shLx = 0.04 + breathe * 0.015;
+      base.shRx = 0.04 + breathe * 0.015;
+      base.shLy = 0;
+      base.shRy = 0;
+      base.shLz = -0.14 - breathe * 0.012;
+      base.shRz = 0.14 + breathe * 0.012;
+      base.elL = -0.15 - breathe * 0.015;
+      base.elR = -0.15 - breathe * 0.015;
+      base.wrL = 0;
+      base.wrR = 0;
+      base.headPitch = 0;
+    } else {
+      // Defenders reach one hand high (ball-side) and one hand low (dribble/pass disruptor)
+      const ballSide = Math.sin(wrapAngle(Math.atan2(dxb, dzb) - yaw));
+      const highLeft = ballSide >= 0 ? 1 : 0;
+      const highRight = 1 - highLeft;
 
-    base.lean = pose.lean;
-    // Athletic knee bend & wide stance for defenders AND off-ball offensive players
-    base.hipLx = -swing * 0.86 - pose.stance * 0.58 - pose.ready * 0.24 - pose.dribble * 0.22 - pose.lean * 0.55;
-    base.hipRx = swing * 0.86 - pose.stance * 0.58 - pose.ready * 0.24 - pose.dribble * 0.22 - pose.lean * 0.55;
-    base.kneeL = kneeFold(Math.sin(phase + Math.PI / 2)) + pose.stance * 0.98 + pose.ready * 0.36 + pose.dribble * 0.32;
-    base.kneeR = kneeFold(-Math.sin(phase + Math.PI / 2)) + pose.stance * 0.98 + pose.ready * 0.36 + pose.dribble * 0.32;
-    base.hipLz = -pose.stance * 0.24 - pose.ready * 0.11 - pose.dribble * 0.10 - spread;
-    base.hipRz = pose.stance * 0.24 + pose.ready * 0.11 + pose.dribble * 0.10 + spread;
+      base.lean = pose.lean;
+      // Athletic knee bend & wide stance for defenders AND off-ball offensive players
+      base.hipLx = -swing * strideAmp - pose.stance * 0.58 - pose.ready * 0.24 - pose.dribble * 0.22 - pose.lean * 0.55;
+      base.hipRx = swing * strideAmp - pose.stance * 0.58 - pose.ready * 0.24 - pose.dribble * 0.22 - pose.lean * 0.55;
+      base.kneeL = kneeFold(Math.sin(phase + Math.PI / 2)) + pose.stance * 0.98 + pose.ready * 0.36 + pose.dribble * 0.32;
+      base.kneeR = kneeFold(-Math.sin(phase + Math.PI / 2)) + pose.stance * 0.98 + pose.ready * 0.36 + pose.dribble * 0.32;
+      base.hipLz = -pose.stance * 0.24 - pose.ready * 0.11 - pose.dribble * 0.10 - spread;
+      base.hipRz = pose.stance * 0.24 + pose.ready * 0.11 + pose.dribble * 0.10 + spread;
 
-    // Arms:
-    // - Running: athletic 90-deg counter-swing
-    // - Off-ball ready: hands poised around waist/chest ready to catch (or lifted calling for pass!)
-    // - Dribble: right hand pushing ball in sync with bounce, left forearm protecting the ball
-    // - Defense: active asymmetric hands (high contest + low dig)
-    const freeArm = (1 - pose.armsUp) * (1 - pose.dribble);
-    const readyLift = pose.ready * (0.48 + pose.callForBall * 0.42 + breathe * 0.04);
-    const defArmL = pose.stance * (0.62 + highLeft * 0.65);
-    const defArmR = pose.stance * (0.62 + highRight * 0.65);
+      // Arms (canonical pose space: R = anatomical right, L = anatomical left):
+      // - Running: athletic 90-deg counter-swing
+      // - Off-ball ready: hands poised around waist/chest ready to catch (or lifted calling for pass!)
+      // - Dribble: active hand tucked beside hip (<= 1.3 ft forward, 1.1..1.6 ft side);
+      //   free arm bent ~90 deg across chest (< 1.3 ft forward, elbow close to torso)
+      // - Defense: active asymmetric hands (high contest + low dig)
+      const freeArm = (1 - pose.armsUp) * (1 - pose.dribble);
+      const readyLift = pose.ready * (0.48 + pose.callForBall * 0.42 + breathe * 0.04);
+      const defArmL = pose.stance * (0.62 + highLeft * 0.65);
+      const defArmR = pose.stance * (0.62 + highRight * 0.65);
+      const dribArmSh = 0.26 - dribbleBeat * 0.08;
+      const shieldArmSh = 0.28;
+      const dribPushEl = 1.14 + dribbleBeat * 0.24;
+      const dribPushWr = 0.14 - dribbleBeat * 0.24;
 
-    base.shLx = swing * 0.78 * freeArm + armUp - defArmL - readyLift - pose.dribble * 0.82;
-    base.shRx = -swing * 0.78 * freeArm + armUp - defArmR - readyLift
-      - pose.dribble * (0.58 + dribbleBeat * 0.16);
-    base.shLz = -0.14 - pose.stance * (0.46 + highLeft * 0.14) * (1 - pose.armsUp)
-      - pose.ready * (0.16 + pose.callForBall * 0.08) - pose.dribble * 0.48;
-    base.shRz = 0.14 + pose.stance * (0.46 + highRight * 0.14) * (1 - pose.armsUp)
-      + pose.ready * (0.16 + pose.callForBall * 0.08) + pose.dribble * 0.20;
-    base.elL = -0.42 - run * 0.95 * (1 - pose.dribble) - pose.stance * (0.38 + (1 - highLeft) * 0.35)
-      - pose.ready * (0.98 - pose.callForBall * 0.22) + pose.armsUp * 0.25 - pose.dribble * 1.15;
-    base.elR = -0.42 - run * 0.95 * (1 - pose.dribble) - pose.stance * (0.38 + (1 - highRight) * 0.35)
-      - pose.ready * (0.98 - pose.callForBall * 0.22) - pose.dribble * (0.78 + dribbleBeat * 0.38) + pose.armsUp * 0.25;
-
-    // --- action pose ----------------------------------------------------
-    let leap = 0;
-    let gather = 0;
-    let actionTwist = 0;
-    if (action === 'shot') {
-      gather = hump(t, 0, 0.3) * 0.52;
-      leap = hump(t, 0.22, 0.62) * LEAP.shot;
-      const released = clamp01((t - 0.36) / 0.1);
-      actionTwist = -0.18;
-      act.lean = -0.06;
-      act.hipLx = -0.18 - released * 0.08; act.hipRx = -0.18 - released * 0.08;
-      act.hipLz = -0.06; act.hipRz = 0.06;
-      act.kneeL = 0.26 + gather * 1.42; act.kneeR = 0.26 + gather * 1.42;
-      act.shRx = -2.58 - released * 0.36; act.shRz = 0.10;
-      act.elR = -1.52 + released * 1.38;
-      act.shLx = -2.32 + released * 0.92; act.shLz = -0.34;
-      act.elL = -1.12 + released * 0.42;
-    } else if (action === 'layup') {
-      gather = hump(t, 0, 0.25) * 0.38;
-      leap = hump(t, 0.18, 0.9) * LEAP.layup;
-      const drive = hump(t, 0.15, 0.95);
-      actionTwist = -0.26 * drive;
-      act.lean = 0.14;
-      act.hipLx = -1.42 * drive; act.hipRx = 0.28 * drive; act.hipLz = 0; act.hipRz = 0;
-      act.kneeL = 0.32 + 1.65 * drive; act.kneeR = 0.16 + gather;
-      act.shRx = -2.98 * clamp01(t / 0.4 + 0.2); act.shRz = 0.05;
-      act.elR = -0.22;
-      act.shLx = -0.75; act.shLz = -0.78; act.elL = -0.65;
-    } else if (action === 'dunk') {
-      gather = hump(t, 0, 0.25) * 0.72;
-      leap = hump(t, 0.15, 1.05) * LEAP.dunk;
-      const hang = clamp01((t - 0.55) / 0.2);
-      actionTwist = -0.12 * (1 - hang);
-      act.lean = 0.10 - hang * 0.12;
-      act.hipLx = -0.52 - hang * 0.42; act.hipRx = -0.38 - hang * 0.42; act.hipLz = -0.09; act.hipRz = 0.09;
-      act.kneeL = 0.32 + gather * 1.65 + hang * 0.95; act.kneeR = 0.32 + gather * 1.65 + hang * 0.95;
-      act.shRx = -3.08 + hang * 0.26; act.shLx = -2.88 + hang * 0.22;
-      act.shRz = 0.15; act.shLz = -0.15;
-      act.elR = -0.14 - hang * 0.42; act.elL = -0.24 - hang * 0.42;
-    } else if (action === 'contest') {
-      leap = hump(t, 0.3, 0.72) * LEAP.contest;
-      actionTwist = 0.16;
-      act.lean = 0.02;
-      act.hipLx = -0.22; act.hipRx = -0.22; act.hipLz = -0.14; act.hipRz = 0.14;
-      act.kneeL = 0.36 + (1 - hump(t, 0.3, 0.72)) * 0.42; act.kneeR = act.kneeL;
-      act.shLx = -3.02 * clamp01(t / 0.34); act.shLz = -0.12; act.elL = -0.10;
-      act.shRx = -0.55; act.shRz = 0.58; act.elR = -0.55;
-    } else if (action === 'screen') {
-      act.lean = 0.12;
-      act.hipLx = -0.24; act.hipRx = -0.24; act.hipLz = -0.32; act.hipRz = 0.32;
-      act.kneeL = 0.54; act.kneeR = 0.54;
-      act.shLx = -0.78; act.shRx = -0.78; act.shLz = 0.56; act.shRz = -0.56;
-      act.elL = -1.78; act.elR = -1.78;
-    } else if (action === 'rebound') {
-      gather = hump(t, 0, 0.3) * 0.62;
-      leap = hump(t, 0.2, 1) * LEAP.rebound;
-      const reach = clamp01((t - 0.15) / 0.3);
-      act.lean = -0.05;
-      act.hipLx = -0.32; act.hipRx = -0.32; act.hipLz = -0.12; act.hipRz = 0.12;
-      act.kneeL = 0.32 + gather * 1.52 + reach * 0.32; act.kneeR = act.kneeL;
-      act.shLx = -2.96 * reach; act.shRx = -2.96 * reach; act.shLz = -0.18; act.shRz = 0.18;
-      act.elL = -0.14; act.elR = -0.14;
+      base.shLx = swing * armSwingAmp * freeArm + armUp - defArmL - readyLift
+        + pose.dribble * (leftDrib ? dribArmSh : shieldArmSh);
+      base.shRx = -swing * armSwingAmp * freeArm + armUp - defArmR - readyLift
+        + pose.dribble * (leftDrib ? shieldArmSh : dribArmSh);
+      base.shLy = leftDrib ? 0 : pose.dribble * 0.58;
+      base.shRy = leftDrib ? -pose.dribble * 0.58 : 0;
+      base.shLz = -0.14 * (1 - pose.dribble) - pose.stance * (0.46 + highLeft * 0.14) * (1 - pose.armsUp)
+        - pose.ready * (0.16 + pose.callForBall * 0.08) - pose.dribble * (leftDrib ? 0.34 : 0.20);
+      base.shRz = 0.14 * (1 - pose.dribble) + pose.stance * (0.46 + highRight * 0.14) * (1 - pose.armsUp)
+        + pose.ready * (0.16 + pose.callForBall * 0.08) + pose.dribble * (leftDrib ? 0.20 : 0.34);
+      base.elL = (-0.42 - run * 0.95) * (1 - pose.dribble) - pose.stance * (0.38 + (1 - highLeft) * 0.35)
+        - pose.ready * (0.98 - pose.callForBall * 0.22) + pose.armsUp * 0.25
+        - pose.dribble * (leftDrib ? dribPushEl : 1.74);
+      base.elR = (-0.42 - run * 0.95) * (1 - pose.dribble) - pose.stance * (0.38 + (1 - highRight) * 0.35)
+        - pose.ready * (0.98 - pose.callForBall * 0.22) + pose.armsUp * 0.25
+        - pose.dribble * (leftDrib ? 1.74 : dribPushEl);
+      base.wrL = (leftDrib ? pose.dribble * dribPushWr : 0) - pose.ready * pose.callForBall * 0.35;
+      base.wrR = (leftDrib ? 0 : pose.dribble * dribPushWr) - pose.ready * pose.callForBall * 0.35;
+      base.headPitch = 0;
     }
 
-    if (action === 'pass') {
-      const push = hump(Math.min(1, t * 1.4), 0, 1);
-      base.shLx = -0.96 - push * 0.58; base.shRx = -0.96 - push * 0.58;
-      base.shLz = -0.24; base.shRz = 0.24;
-      base.elL = -1.72 + push * 1.52; base.elR = -1.72 + push * 1.52;
+    // Smoothly blend base <-> action and smooth the final joint pose so direct
+    // action switches (e.g. shot->celebrate, contest->idle, post_d->contest, box_out->rebound)
+    // never pop. Rate caps keep wrist travel <= 0.8 ft/frame at 1x speed without slowing normal running.
+    if (prevBig && !big) exitCap = 0.42;
+    else exitCap = Math.max(0, exitCap - dt);
+    prevBig = big;
+
+    const isStuffed = action === 'dejected' && p.variant === 'stuffed';
+    const isReaction = action === 'celebrate' || (action === 'dejected' && !isStuffed);
+    const isExiting = !big && exitCap > 0;
+    const isCappedAction = action === 'dribble' || action === 'post' || action === 'post_d'
+      || action === 'pass' || action === 'closeout' || action === 'on_ball'
+      || action === 'help' || action === 'box_out'
+      || action === 'contest' || action === 'rebound'
+      || (action === 'catch' && p.variant !== undefined);
+    const actAlpha = snapNow ? 1 : 1 - Math.exp(-(big ? (isReaction ? 12 : 22) : 10) * dt);
+    actWeight += ((big ? 1 : 0) - actWeight) * actAlpha;
+    legWeight += ((big ? actMeta.legBlend : 0) - legWeight) * actAlpha;
+    for (let i = 0; i < POSE_KEYS.length; i++) {
+      const k = POSE_KEYS[i];
+      const w = (k === 'hipLx' || k === 'hipRx' || k === 'hipLz' || k === 'hipRz' || k === 'kneeL' || k === 'kneeR')
+        ? legWeight
+        : actWeight;
+      targetPose[k] = base[k] + (act[k] - base[k]) * w;
     }
 
-    actWeight = approach(actWeight, big ? 1 : 0, big ? 0.35 : 0.15);
-    const f = {} as Pose;
-    for (const k of KEYS) f[k] = base[k] + ((act[k] ?? base[k]) - base[k]) * actWeight;
+    const poseAlpha = snapNow ? 1 : 1 - Math.exp(-(isReaction ? 9 : 22) * dt);
+    const capped = !snapNow && (isReaction || isStuffed || isExiting || isCappedAction);
+    const maxArmStep = isStuffed ? 15.0 * dt : isReaction ? 8.5 * dt : isExiting ? 8.0 * dt : 9.0 * dt;
+    const maxElbowStep = isStuffed ? 16.0 * dt : isReaction ? 10.0 * dt : isExiting ? 9.5 * dt : 11.0 * dt;
+    const maxLeanStep = isStuffed ? 9.0 * dt : isReaction ? 4.5 * dt : isExiting ? 5.0 * dt : 6.0 * dt;
+    for (let i = 0; i < POSE_KEYS.length; i++) {
+      const k = POSE_KEYS[i];
+      let step = (targetPose[k] - curPose[k]) * poseAlpha;
+      if (capped) {
+        const cap = (k === 'shLx' || k === 'shRx' || k === 'shLy' || k === 'shRy' || k === 'shLz' || k === 'shRz')
+          ? maxArmStep
+          : (k === 'elL' || k === 'elR')
+            ? maxElbowStep
+            : k === 'lean'
+              ? maxLeanStep
+              : Infinity;
+        if (step > cap) step = cap;
+        else if (step < -cap) step = -cap;
+      }
+      curPose[k] += step;
+    }
 
-    const targetJump = big ? leap : rising && nearBall < 3.5 ? 1.6 : 0;
-    jump = big ? targetJump : approach(jump, targetJump, targetJump > jump ? 0.35 : 0.12);
-    if (prevJump > 0.45 && jump < 0.08) land = 1;
+    const targetJump = big ? actMeta.leap : rising && nearBall < 3.5 ? 1.6 : 0;
+    const jumpAlpha = snapNow ? 1 : 1 - Math.exp(-(big ? 28 : 12) * dt);
+    jump += (targetJump - jump) * jumpAlpha;
+    const metaAlpha = snapNow ? 1 : 1 - Math.exp(-(isReaction ? 10 : 22) * dt);
+    gatherCur += ((big ? actMeta.gather : 0) - gatherCur) * metaAlpha;
+    twistCur += ((big ? actMeta.spineTwist : 0) - twistCur) * metaAlpha;
+    bodyYawCur += ((big ? actMeta.bodyYaw : 0) - bodyYawCur) * metaAlpha;
+    bodyXCur += ((big ? actMeta.bodyX : 0) - bodyXCur) * metaAlpha;
+    bodyZCur += ((big ? actMeta.bodyZ : 0) - bodyZCur) * metaAlpha;
+    headOverrideCur += ((big ? actMeta.headOverride : 0) - headOverrideCur) * metaAlpha;
+    tiptoeCur += ((big ? actMeta.tiptoe : 0) - tiptoeCur) * metaAlpha;
+
+    if (prevJump > 0.45 && jump < 0.08 && !big) land = 1;
     prevJump = jump;
     land = Math.max(0, land - dt * 3.5);
     const absorb = Math.sin(Math.PI * Math.min(1, land * 1.2)) * land;
 
+    // Single canonical-to-rig X mirror: in right-handed Y-up space facing +Z,
+    // anatomical right = forward x up = -X (driver L / GLB _R), left = +X (driver R / GLB _L).
+    const facingYaw = wrapAngle(yaw - bodyYawCur);
     root.position.set(p.x, 0, p.z);
-    root.rotation.y = yaw;
+    root.rotation.y = facingYaw;
 
-    j.body.position.y = bob - crouch * 0.58 - gather * 0.5 + jump + chop - absorb * 0.35;
+    j.body.position.set(-bodyXCur, bob * (1 - legWeight) - crouch * 0.58 * (1 - actWeight) - gatherCur * 0.5 + jump + chop * (1 - legWeight) - absorb * 0.35, bodyZCur);
     j.body.rotation.z = bank;
 
-    // Expressive spine counter-rotation: running stride, dribble rhythm, subtle off-ball weight shift, finish twist.
+    // Expressive spine counter-rotation: running stride, dribble rhythm, finish twist.
     const idle = (1 - run) * (1 - pose.stance) * (big ? 0 : 1);
-    const dribbleTwist = pose.dribble * (-0.14 + dribbleBeat * 0.09);
-    j.spine.rotation.y = -swing * 0.22
+    const dribbleTwist = pose.dribble * (leftDrib ? 1 : -1) * (0.14 - dribbleBeat * 0.09);
+    const idleSway = relaxed ? 0.022 : 0.07;
+    j.spine.rotation.y = swing * 0.22 * (1 - actWeight)
       + dribbleTwist * (1 - actWeight)
-      + Math.sin(p.time * 1.3 + idleSeed) * 0.07 * idle
-      + actionTwist * actWeight;
-    j.hips.position.x = Math.sin(p.time * 1.1 + idleSeed) * 0.07 * idle;
-    j.hips.rotation.x = f.lean;
-    j.hipL.rotation.x = f.hipLx;
-    j.hipR.rotation.x = f.hipRx;
-    j.hipL.rotation.z = f.hipLz;
-    j.hipR.rotation.z = f.hipRz;
-    j.kneeL.rotation.x = f.kneeL + jump * 0.2 + absorb * 0.6;
-    j.kneeR.rotation.x = f.kneeR + jump * 0.2 + absorb * 0.6;
-    j.shoulderL.rotation.x = f.shLx;
-    j.shoulderR.rotation.x = f.shRx;
-    j.shoulderL.rotation.z = f.shLz;
-    j.shoulderR.rotation.z = f.shRz;
-    j.elbowL.rotation.x = f.elL;
-    j.elbowR.rotation.x = f.elR;
+      + Math.sin(p.time * 1.3 + idleSeed) * idleSway * idle
+      - twistCur;
+    j.hips.position.x = Math.sin(p.time * 1.1 + idleSeed) * (relaxed ? 0.025 : 0.07) * idle;
+    j.hips.rotation.x = curPose.lean;
+    j.hipL.rotation.x = curPose.hipRx;
+    j.hipR.rotation.x = curPose.hipLx;
+    j.hipL.rotation.z = -curPose.hipRz;
+    j.hipR.rotation.z = -curPose.hipLz;
+    j.kneeL.rotation.x = curPose.kneeR + (big ? 0 : jump * 0.2) + absorb * 0.6;
+    j.kneeR.rotation.x = curPose.kneeL + (big ? 0 : jump * 0.2) + absorb * 0.6;
+    j.shoulderL.rotation.set(curPose.shRx, -curPose.shRy, -curPose.shRz);
+    j.shoulderR.rotation.set(curPose.shLx, -curPose.shLy, -curPose.shLz);
+    j.elbowL.rotation.x = curPose.elR;
+    j.elbowR.rotation.x = curPose.elL;
+    j.wristL.rotation.x = curPose.wrR;
+    j.wristR.rotation.x = curPose.wrL;
 
-    // Head tracks the ball in yaw AND looks up when the ball is high in the air.
-    const look = wrapAngle(Math.atan2(dxb, dzb) - yaw);
-    const wantNeck = Math.max(-NECK_LIMIT, Math.min(NECK_LIMIT, look));
-    neckYaw = approach(neckYaw, wantNeck, 0.18);
+    // Head tracks the ball unless the active pose overrides pitch/focus (e.g. dejected, FT, point).
+    const look = wrapAngle(Math.atan2(dxb, dzb) - facingYaw);
+    const wantNeck = Math.max(-NECK_LIMIT, Math.min(NECK_LIMIT, look)) * (1 - headOverrideCur);
+    const neckAlpha = snapNow ? 1 : 1 - Math.exp(-12 * dt);
+    neckYaw += (wantNeck - neckYaw) * neckAlpha;
     const ballElev = Math.atan2(Math.max(0, p.ball.y - 6.0), Math.max(4, nearBall));
-    const wantPitch = -Math.min(0.42, ballElev * 0.65);
-    neckPitch = approach(neckPitch, wantPitch, 0.14);
+    const ballPitch = -Math.min(0.42, ballElev * 0.65);
+    const wantPitch = ballPitch * (1 - headOverrideCur) + curPose.headPitch * headOverrideCur;
+    neckPitch += (wantPitch - neckPitch) * neckAlpha;
     j.neck.rotation.y = neckYaw;
     j.neck.rotation.x = neckPitch;
 
-    const s = 2.45 - jump * 0.35;
+    const s = Math.max(0.8, 2.45 - jump * 0.35);
     shadow.scale.set(s, s, 1);
-    shadow.position.y = 0.04 - root.position.y;
+    shadow.position.set(-bodyXCur, 0.04 - root.position.y, bodyZCur);
 
     if (skinned && skinnedReady) {
       const showSkinned = !devFlags.__court3dOldRigs;
@@ -1272,7 +1366,7 @@ export const createRig = (
         body.visible = !showSkinned;
       }
       if (showSkinned) {
-        skinned.applyPose(j, jump, dt, p.snap || toggledOn);
+        skinned.applyPose(j, jump, dt, snapNow || toggledOn, tiptoeCur);
       }
     }
 
@@ -1282,11 +1376,13 @@ export const createRig = (
   const hands = (right: THREE.Vector3, left: THREE.Vector3) => {
     root.updateMatrixWorld(true);
     if (skinned && skinned.root.visible) {
-      skinned.hands(right, left);
+      // SkinnedBody outputs +X (hand_L) first and -X (hand_R) second; anatomical right is -X (hand_R).
+      skinned.hands(left, right);
       return;
     }
-    right.copy(elbowR.localToWorld(hand.set(...HAND_AT)));
-    left.copy(elbowL.localToWorld(hand.set(...HAND_AT)));
+    // Procedural fallback: elbowL sits at -X (anatomical right), elbowR sits at +X (anatomical left).
+    right.copy(elbowL.localToWorld(hand.set(...HAND_AT)));
+    left.copy(elbowR.localToWorld(hand.set(...HAND_AT)));
   };
 
   const dispose = () => {
@@ -1302,5 +1398,5 @@ export const createRig = (
     (ring.material as THREE.Material).dispose();
   };
 
-  return { root, setPlayer, update, hands, yaw: () => yaw, dispose };
+  return { root, setPlayer, update, hands, yaw: () => wrapAngle(yaw - bodyYawCur), dispose };
 };

@@ -83,6 +83,9 @@ export interface PinnedGameResult {
     /** Minutes each player actually played on screen, both teams. Feeds that
      * game's box score and the load it leaves behind. */
     minutes?: { [playerId: string]: number };
+    /** The box on screen (watchBox.boxLines): each player's points go into the
+     * season as they were scored, instead of split again by the engine. */
+    box?: { [playerId: string]: { pts: number; ast: number } };
 }
 
 /**
@@ -163,8 +166,8 @@ export function simulateOneDay(season: SeasonState, pinnedResult?: PinnedGameRes
             ? simulationEngine.getTeamRotation(newTeams[userIdx], newPlayers, newTeams[userIdx].rotationSize ?? DEFAULT_ROTATION_SIZE)
             : [];
 
-        simulationEngine.recordGameStats(newTeams[winnerIdx], result.scoreWinner, result.scoreLoser, newPlayers, pinned?.minutes);
-        simulationEngine.recordGameStats(newTeams[loserIdx], result.scoreLoser, result.scoreWinner, newPlayers, pinned?.minutes);
+        simulationEngine.recordGameStats(newTeams[winnerIdx], result.scoreWinner, result.scoreLoser, newPlayers, pinned?.minutes, pinned?.box);
+        simulationEngine.recordGameStats(newTeams[loserIdx], result.scoreLoser, result.scoreWinner, newPlayers, pinned?.minutes, pinned?.box);
         markRevengeFaced(game, newTeams, newPlayers, seasonNo);
         if (userIdx >= 0) {
             const opponentId = userIdx === winnerIdx ? newTeams[loserIdx].id : newTeams[winnerIdx].id;

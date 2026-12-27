@@ -4,7 +4,7 @@ import { View, Text, Pressable } from 'react-native';
 import { Team, Player } from '../types';
 import { getTeamAccent } from '../constants';
 import { simulationEngine, ROTATION_MIN, ROTATION_MAX, DEFAULT_ROTATION_SIZE } from '../services/simulationService';
-import { COLORS, INK, RADIUS, withAlpha } from '../src/theme/tokens';
+import { COLORS, INK, LAYOUT, RADIUS, withAlpha } from '../src/theme/tokens';
 import { Panel, Well, MonoLabel, Stat, Meter } from './ui/kit';
 import Icon from './Icon';
 import PlayerPhoto from './ui/PlayerPhoto';
@@ -35,7 +35,7 @@ const RotationPanel: React.FC<RotationPanelProps> = ({ team, players, onSetRotat
 
       <Well padding={12} className="flex-row items-center justify-between">
         <View style={{ flex: 1, paddingRight: 12 }}>
-          <MonoLabel size={9}>Tamanho da rotação</MonoLabel>
+          <MonoLabel size={11}>Tamanho da rotação</MonoLabel>
           <Text style={{ fontSize: 10.5, lineHeight: 15, color: INK.faint, marginTop: 3 }}>
             Mais jogadores em quadra = menos carga por titular
           </Text>
@@ -73,12 +73,12 @@ const RotationPanel: React.FC<RotationPanelProps> = ({ team, players, onSetRotat
                 <Meter value={load / 100} color={loadColor(load)} height={5} style={{ marginTop: 6 }} />
               </View>
               <View className="items-end" style={{ width: 76 }}>
-                <MonoLabel size={9} color={loadColor(load)} style={{ letterSpacing: 0.3 }} numberOfLines={1}>
+                <MonoLabel size={11} color={loadColor(load)} style={{ letterSpacing: 0.3 }} numberOfLines={1}>
                   {loadLabel(load)}
                 </MonoLabel>
                 {/* Math.round, not the raw float — an un-rounded load renders as
                     "63.41176470588235%" and blows the row apart. */}
-                <MonoLabel size={9} color={INK.faint} style={{ letterSpacing: 0, marginTop: 2 }}>
+                <MonoLabel size={11} color={INK.faint} style={{ letterSpacing: 0, marginTop: 2 }}>
                   {Math.round(load)}%
                 </MonoLabel>
               </View>
@@ -86,7 +86,7 @@ const RotationPanel: React.FC<RotationPanelProps> = ({ team, players, onSetRotat
                 onPress={() => onToggleLoadManagement(p.id)}
                 className="active:opacity-70"
                 style={{
-                  width: 32, height: 32, borderRadius: 9, alignItems: 'center', justifyContent: 'center',
+                  width: LAYOUT.touch, height: LAYOUT.touch, borderRadius: 11, alignItems: 'center', justifyContent: 'center',
                   borderWidth: 1,
                   backgroundColor: isManaged ? withAlpha(accent.primary, 0.2) : COLORS.panel,
                   borderColor: isManaged ? accent.primary : COLORS.line,
@@ -107,7 +107,7 @@ const Stepper: React.FC<{ label: string; disabled: boolean; onPress: () => void 
     onPress={disabled ? undefined : onPress}
     className="active:opacity-70"
     style={{
-      width: 32, height: 32, borderRadius: 9, alignItems: 'center', justifyContent: 'center',
+      width: LAYOUT.touch, height: LAYOUT.touch, borderRadius: 11, alignItems: 'center', justifyContent: 'center',
       backgroundColor: COLORS.line, opacity: disabled ? 0.4 : 1,
     }}
   >

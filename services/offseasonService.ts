@@ -51,6 +51,8 @@ export interface OffseasonOptions {
 }
 
 const startOffseasonCore = (prev: SeasonState, opts: OffseasonOptions = {}): SeasonState => {
+  // Only from a finished season: a second tap would age everyone twice.
+  if (prev.status !== 'offseason') return prev;
   // An era save whose franchise really moved this summer moves with it (the
   // Hornets to New Orleans in 2002): every reference to the old id, the user's
   // team included, takes the new one before anything else reads them.

@@ -3,7 +3,7 @@
 // dates, so the list is cut by the season's own checkpoints (the Cup, the trade
 // deadline, the All-Star break) instead of by invented months.
 import React, { useMemo, useState } from 'react';
-import { View, Text, Pressable } from 'react-native';
+import { View, Text, Pressable, useWindowDimensions } from 'react-native';
 
 import type { SeasonState, ScheduleGame } from '../types';
 import { getTeamNickname } from '../constants';
@@ -14,6 +14,8 @@ import { tradeDeadlineGame } from '../services/tradeService';
 import { isRival } from '../services/rivalryService';
 import Screen, { Body } from '../components/ui/Screen';
 import { ContextBar, FilterRow, Panel, TeamBadge, Tag, BodyText } from '../components/ui/kit';
+import { useLandscape } from '../components/ui/useLandscape';
+import { LandscapeFrame, LandscapeTopBar, LandscapeColumns, LandscapeScrollCol } from '../components/ui/landscape';
 import { useDesktop } from '../components/desktop/useDesktop';
 import { DPage, DTitle, Cols, Col, Hover } from '../components/desktop/kit';
 import { useLeague } from '../components/LeagueContext';
@@ -27,6 +29,8 @@ interface Props {
 
 const CalendarScreen: React.FC<Props> = ({ season, onBack }) => {
   const desktop = useDesktop();
+  const landscape = useLandscape();
+  const { width: windowWidth } = useWindowDimensions();
   const league = useLeague();
   const [filter, setFilter] = useState<Filter>('next');
   const me = season.userTeamId;
@@ -170,6 +174,133 @@ const CalendarScreen: React.FC<Props> = ({ season, onBack }) => {
           <Col width={360}>{summary}</Col>
         </Cols>
       </DPage>
+    );
+  }
+
+  if (landscape) {
+    const narrow = windowWidth < 760;
+    const nextCount = games.length - played;
+    const filterItems: { id: Filter; label: string; count: number }[] = [
+      { id: 'next', label: 'Próximos', count: nextCount },
+      { id: 'results', label: 'Resultados', count: played },
+      { id: 'all', label: 'Todos', count: games.length },
+    ];
+    const teamNick = team ? getTeamNickname(team) : '';
+    const recordText = `${team?.wins ?? 0}–${team?.losses ?? 0}`;
+
+    return (
+      <LandscapeFrame
+        topBar={
+          <LandscapeTopBar
+            left={(
+              <>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Voltar à temporada"
+                  onPress={onBack}
+                  className="active:opacity-70"
+                  style={{ width: LAYOUT.touch, height: LAYOUT.touch, marginLeft: -10, marginRight: -4, alignItems: 'center', justifyContent: 'center' }}
+                >
+                  <Text style={{ fontFamily: FONT.cond700, fontSize: 28, lineHeight: 30, color: COLORS.text }}>‹</Text>
+                </Pressable>
+                {team ? <TeamBadge teamId={team.id} width={38} height={24} style={{ borderRadius: 5 }} /> : null}
+                <Text
+                  numberOfLines={1}
+                  style={{ fontFamily: FONT.cond800, fontSize: 20, lineHeight: 23, color: COLORS.text, textTransform: 'uppercase', flexShrink: 0 }}
+                >
+                  Calendário
+                </Text>
+              </>
+            )}
+            right={team ? (
+              <Text
+                numberOfLines={1}
+                accessibilityLabel={`${teamNick}, campanha ${recordText}`}
+                style={{ fontFamily: FONT.cond700, fontSize: 15, color: COLORS.textSoft, fontVariant: ['tabular-nums'] }}
+              >
+                {narrow ? recordText : `${teamNick} · ${recordText}`}
+              </Text>
+            ) : undefined}
+          />
+        }
+      >
+        <LandscapeColumns gap={narrow ? 8 : 12}>
+          {/* Left (~230dp): campaign split summary + vertical filter list */}
+          <LandscapeScrollCol width={narrow ? 196 : 230} gap={10}>
+            <Panel padding={12} style={{ gap: 8 }}>
+              <Text style={[TYPE.label, { color: COLORS.muted }]}>Campanha</Text>
+              <View style={{ flexDirection: 'row', gap: 6 }}>
+                {[
+                  ['Geral', recordText],
+                  ['Casa', `${split.hw}–${split.hl}`],
+                  ['Fora', `${split.aw}–${split.al}`],
+                ].map(([l, v]) => (
+                  <View key={l} style={{ flex: 1, minWidth: 0 }}>
+                    <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 20, lineHeight: 22, color: COLORS.text, fontVariant: ['tabular-nums'] }}>
+                      {v}
+                    </Text>
+                    <Text numberOfLines={1} style={[TYPE.label, { color: COLORS.muted }]}>{l}</Text>
+                  </View>
+                ))}
+              </View>
+              <BodyText size={12} color={COLORS.dim}>{played} de {games.length} jogos disputados.</BodyText>
+            </Panel>
+
+            <Panel padding={8} style={{ gap: 4 }}>
+              {filterItems.map((it) => {
+                const active = it.id === filter;
+                return (
+                  <Pressable
+                    key={it.id}
+                    accessibilityRole="tab"
+                    accessibilityLabel={`${it.label}, ${it.count} jogos`}
+                    aria-selected={active}
+                    onPress={() => setFilter(it.id)}
+                    className="active:opacity-75"
+                    style={{
+                      minHeight: LAYOUT.touch,
+                      paddingHorizontal: 12,
+                      borderRadius: 10,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      backgroundColor: active ? COLORS.ctaFill : COLORS.surface2,
+                    }}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        fontFamily: FONT.cond700,
+                        fontSize: 13,
+                        letterSpacing: 0.9,
+                        color: active ? COLORS.ctaInk : COLORS.muted,
+                        textTransform: 'uppercase',
+                      }}
+                    >
+                      {it.label}
+                    </Text>
+                    <Text
+                      style={{
+                        fontFamily: FONT.cond800,
+                        fontSize: 14,
+                        color: active ? COLORS.ctaInk : COLORS.dim,
+                        fontVariant: ['tabular-nums'],
+                      }}
+                    >
+                      {it.count}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </Panel>
+          </LandscapeScrollCol>
+
+          {/* Right: games grouped by season checkpoints, scrolling independently */}
+          <LandscapeScrollCol flex={1} gap={10}>
+            {list}
+          </LandscapeScrollCol>
+        </LandscapeColumns>
+      </LandscapeFrame>
     );
   }
 

@@ -1,12 +1,15 @@
 import React, { useState } from 'react';
-import { View, Text, Pressable, ScrollView } from 'react-native';
+import { View, Text, Pressable, ScrollView, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ERA_GROUPS, eraById, type EraGroup } from '../data/eras';
 import { COLORS, FONT, LAYOUT, SPACE, TYPE, withAlpha } from '../src/theme/tokens';
 import { Eyebrow, HeroTitle, BodyText, ContextBar } from '../components/ui/kit';
+import BottomSheet from '../components/ui/BottomSheet';
 import { useDesktop } from '../components/desktop/useDesktop';
 import { Hover, BackLink } from '../components/desktop/kit';
+import { useLandscape } from '../components/ui/useLandscape';
+import { LandscapeFrame, LandscapeTopBar, LandscapeColumns, LandscapeScrollCol } from '../components/ui/landscape';
 
 // Design 2b ("Transmissão"). The live league as the one light card (the
 // default); each era group as a surface row — decade, name, one line — that
@@ -68,6 +71,8 @@ const Row: React.FC<{ big: string; title: string; sub: string; onPress: () => vo
 const EraSelect: React.FC<EraSelectProps> = ({ onSelect, onBack }) => {
   const insets = useSafeAreaInsets();
   const desktop = useDesktop();
+  const landscape = useLandscape();
+  const { width: windowWidth } = useWindowDimensions();
   const [expandedGroup, setExpandedGroup] = useState<EraGroup | null>(null);
 
   // PC: the groups on the left, and level 2 — the seasons of the selected
@@ -146,6 +151,207 @@ const EraSelect: React.FC<EraSelectProps> = ({ onSelect, onBack }) => {
           </View>
         </View>
       </View>
+    );
+  }
+
+  // Phone landscape: scrollable 3-column (2 on narrow) card grid with a 46dp
+  // top bar; tapping "Anos" opens the season list in the right-side drawer.
+  if (landscape) {
+    const narrow = windowWidth < 760;
+    const cols = narrow ? 2 : 3;
+    type GridItem = { kind: 'live' } | { kind: 'era'; group: EraGroup };
+    const items: GridItem[] = [
+      { kind: 'live' },
+      ...ERA_GROUPS.map((group): GridItem => ({ kind: 'era', group })),
+    ];
+    const rows: GridItem[][] = [];
+    for (let i = 0; i < items.length; i += cols) rows.push(items.slice(i, i + cols));
+
+    return (
+      <LandscapeFrame
+        topBar={
+          <LandscapeTopBar
+            left={(
+              <>
+                {onBack ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Início e saves"
+                    onPress={onBack}
+                    className="active:opacity-70"
+                    style={{ width: LAYOUT.touch, height: LAYOUT.touch, marginLeft: -10, marginRight: -4, alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <Text style={{ fontFamily: FONT.cond700, fontSize: 28, lineHeight: 30, color: COLORS.text }}>‹</Text>
+                  </Pressable>
+                ) : null}
+                <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 20, lineHeight: 22, color: COLORS.text, textTransform: 'uppercase' }}>
+                  Escolha sua era
+                </Text>
+              </>
+            )}
+            right={(
+              <Text numberOfLines={1} style={[TYPE.label, { color: COLORS.muted }]}>
+                {narrow ? 'Passo 1/2' : 'Nova carreira · passo 1 de 2'}
+              </Text>
+            )}
+          />
+        }
+      >
+        <LandscapeColumns style={{ paddingBottom: 14 }}>
+          <LandscapeScrollCol flex={1} gap={10} contentStyle={{ paddingBottom: 8 }}>
+            {rows.map((rowItems, rowIdx) => (
+              <View key={rowIdx} style={{ flexDirection: 'row', gap: 10 }}>
+                {rowItems.map((item) => {
+                  // Bare flex wrapper keeps every column's flex base size identical (0)
+                  // even when cards differ in padding or border width on web.
+                  if (item.kind === 'live') {
+                    return (
+                      <View key="live" style={{ flex: 1, flexBasis: 0, minWidth: 0 }}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="2026-27, liga atual"
+                          onPress={() => onSelect(null)}
+                          className="active:opacity-85"
+                          style={{
+                            flex: 1,
+                            backgroundColor: COLORS.ctaFill,
+                            borderRadius: 14,
+                            padding: 12,
+                            justifyContent: 'space-between',
+                            gap: 6,
+                          }}
+                        >
+                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 6 }}>
+                            <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, color: withAlpha(COLORS.ctaInk, 0.65), textTransform: 'uppercase' }}>
+                              Liga atual
+                            </Text>
+                            <Text numberOfLines={1} style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.1, color: withAlpha(COLORS.ctaInk, 0.65), textTransform: 'uppercase' }}>
+                              Padrão
+                            </Text>
+                          </View>
+                          <View style={{ gap: 2 }}>
+                            <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: narrow ? 32 : 36, lineHeight: narrow ? 34 : 38, color: COLORS.ctaInk }}>
+                              2026-27
+                            </Text>
+                            <Text numberOfLines={2} style={{ fontFamily: FONT.body500, fontSize: 12.5, lineHeight: 17, color: withAlpha(COLORS.ctaInk, 0.75) }}>
+                              Elencos reais de hoje
+                            </Text>
+                          </View>
+                        </Pressable>
+                      </View>
+                    );
+                  }
+                  const { group } = item;
+                  const active = expandedGroup?.id === group.id;
+                  return (
+                    <View key={group.id} style={{ flex: 1, flexBasis: 0, minWidth: 0 }}>
+                      <View
+                        style={{
+                          flex: 1,
+                          backgroundColor: COLORS.surface,
+                          borderRadius: 14,
+                          borderWidth: 1,
+                          borderColor: active ? COLORS.text : COLORS.line,
+                          overflow: 'hidden',
+                        }}
+                      >
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={group.label}
+                          onPress={() => onSelect(group.seasonIds[0])}
+                          className="active:opacity-75"
+                          style={{ flex: 1, padding: 12, gap: 4 }}
+                        >
+                          <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 6 }}>
+                            <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 20, lineHeight: 22, color: COLORS.dim }}>
+                              {decadeOf(group.spanLabel)}
+                            </Text>
+                            <Text numberOfLines={1} style={{ flexShrink: 1, fontFamily: FONT.cond700, fontSize: 12, color: COLORS.muted }}>
+                              {group.spanLabel}
+                            </Text>
+                          </View>
+                          <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 17, lineHeight: 19, color: COLORS.text, textTransform: 'uppercase' }}>
+                            {group.label}
+                          </Text>
+                          <BodyText size={12.5} numberOfLines={2}>{group.blurb}</BodyText>
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Escolher temporada inicial: ${group.label}`}
+                          onPress={() => setExpandedGroup(group)}
+                          className="active:opacity-70"
+                          style={{
+                            minHeight: LAYOUT.touch,
+                            paddingHorizontal: 12,
+                            borderTopWidth: 1,
+                            borderTopColor: COLORS.line,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 6,
+                          }}
+                        >
+                          <Text numberOfLines={1} style={[TYPE.label, { color: COLORS.muted }]}>
+                            Anos · {group.seasonIds.length}
+                          </Text>
+                          <Text style={{ fontFamily: FONT.cond700, fontSize: 20, lineHeight: 20, color: COLORS.textSoft }}>›</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  );
+                })}
+                {Array.from({ length: cols - rowItems.length }, (_, i) => (
+                  <View key={`sp-${rowIdx}-${i}`} style={{ flex: 1, flexBasis: 0, minWidth: 0 }} />
+                ))}
+              </View>
+            ))}
+
+            <BodyText size={12} color={COLORS.dim} style={{ paddingHorizontal: 2 }}>
+              Toque numa era para começar na primeira temporada dela, ou em Anos para escolher a temporada. Fotos e títulos de franquia mostram o dado mais recente, mesmo numa era antiga.
+            </BodyText>
+          </LandscapeScrollCol>
+        </LandscapeColumns>
+
+        <BottomSheet
+          visible={expandedGroup !== null}
+          onClose={() => setExpandedGroup(null)}
+          title={expandedGroup ? `${expandedGroup.label} · ${expandedGroup.spanLabel}` : undefined}
+        >
+          {expandedGroup ? expandedGroup.seasonIds.map((eraId) => {
+            const era = eraById(eraId);
+            if (!era) return null;
+            return (
+              <Pressable
+                key={era.id}
+                accessibilityRole="button"
+                accessibilityLabel={era.label}
+                onPress={() => onSelect(era.id)}
+                className="active:opacity-75"
+                style={{
+                  minHeight: 54,
+                  backgroundColor: COLORS.surface,
+                  borderRadius: 12,
+                  paddingVertical: 10,
+                  paddingHorizontal: 12,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 12,
+                }}
+              >
+                <Text style={{ width: 58, fontFamily: FONT.cond800, fontSize: 22, lineHeight: 24, color: COLORS.dim }}>
+                  {era.seasonLabel.slice(2)}
+                </Text>
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 17, lineHeight: 19, color: COLORS.text, textTransform: 'uppercase' }}>
+                    {era.label}
+                  </Text>
+                  <BodyText size={12.5} numberOfLines={2}>{era.blurb}</BodyText>
+                </View>
+              </Pressable>
+            );
+          }) : null}
+        </BottomSheet>
+      </LandscapeFrame>
     );
   }
 

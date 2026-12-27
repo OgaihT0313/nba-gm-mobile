@@ -430,7 +430,7 @@ export const FilterRow: React.FC<{
           hitSlop={{ top: 6, bottom: 6 }}
           className="active:opacity-75"
           style={{
-            minHeight: 34,
+            minHeight: 40,
             paddingHorizontal: 13,
             justifyContent: 'center',
             borderRadius: RADIUS.chip,

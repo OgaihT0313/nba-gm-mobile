@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 
+import { ERA_NOW, type EraArena } from './eraArena';
+
 /**
  * Procedural NBA arena environment map baked once via PMREMGenerator.
  *
@@ -16,6 +18,7 @@ export function buildArenaEnvMap(
   gl: THREE.WebGLRenderer,
   primary: string,
   secondary: string,
+  env: EraArena['env'] = ERA_NOW.env,
 ): THREE.WebGLRenderTarget | null {
   try {
     const pmrem = new THREE.PMREMGenerator(gl);
@@ -41,9 +44,9 @@ export function buildArenaEnvMap(
     floorBounce.position.set(0, -14, 0);
     envScene.add(floorBounce);
 
-    // Overhead NBA stadium LED floodlight banks (what reflects crisply off the varnished maple!).
-    const bankMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#fff5e4').multiplyScalar(4.2) });
-    const coolBankMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#dceaff').multiplyScalar(2.6) });
+    // Overhead NBA stadium floodlight banks (what reflects off the varnished maple).
+    const bankMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(env.bankColor).multiplyScalar(env.bankBoost) });
+    const coolBankMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(env.coolColor).multiplyScalar(env.coolBoost) });
     const bankGeo = new THREE.PlaneGeometry(11, 4.2);
     const stripGeo = new THREE.PlaneGeometry(24, 1.4);
 
@@ -67,9 +70,9 @@ export function buildArenaEnvMap(
       }
     }
 
-    // Subtle team-colored LED ribbon glow around the arena horizon.
-    const pCol = new THREE.Color(primary).multiplyScalar(1.3);
-    const sCol = new THREE.Color(secondary).multiplyScalar(1.1);
+    // Subtle team-colored horizon glow (softened in pre-LED eras).
+    const pCol = new THREE.Color(primary).multiplyScalar(env.horizonPrimaryBoost);
+    const sCol = new THREE.Color(secondary).multiplyScalar(env.horizonSecondaryBoost);
     const ribbonP = new THREE.MeshBasicMaterial({ color: pCol, side: THREE.DoubleSide });
     const ribbonS = new THREE.MeshBasicMaterial({ color: sCol, side: THREE.DoubleSide });
     const sideRibbon = new THREE.PlaneGeometry(112, 2.2);

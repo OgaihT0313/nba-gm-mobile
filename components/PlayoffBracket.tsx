@@ -58,7 +58,7 @@ export const seriesWins = (s: PlayoffSeries): [number, number] => {
   return [parts[0] || 0, parts[1] || 0];
 };
 
-/** One series: two 20px rows — seed · tricode · wins. */
+/** One series: two rows — seed · tricode · wins. */
 const Box: React.FC<{
   series: PlayoffSeries | undefined;
   left: number;
@@ -70,50 +70,72 @@ const Box: React.FC<{
   live?: boolean;
   /** PC: 29px rows with seed, tricode AND nickname. */
   big?: boolean;
-}> = ({ series, left, centerY, width, color, seed, userTeamId, live, big }) => {
-  const rowH = big ? ROW_H_BIG : ROW_H;
+  /** Compact landscape override: custom row height and optional nickname visibility. */
+  rowHeight?: number;
+  compact?: boolean;
+  showNickname?: boolean;
+}> = ({ series, left, centerY, width, color, seed, userTeamId, live, big, rowHeight, compact, showNickname }) => {
+  const rowH = rowHeight ?? (big ? ROW_H_BIG : ROW_H);
   const boxH = rowH * 2;
   const [a, b] = series?.m ?? [null, null];
   const [wa, wb] = series ? seriesWins(series) : [0, 0];
   const decided = !!series?.w;
   const mine = !!userTeamId && (a?.id === userTeamId || b?.id === userTeamId);
   const playing = !!(a && b) && !decided;
-  const outline = live ? COLORS.bad : mine ? getTeamAccent(userTeamId!).primary : playing ? '#3A3A40' : COLORS.lineStrong;
+  const outline = live
+    ? COLORS.bad
+    : mine
+      ? getTeamAccent(userTeamId).primary
+      : playing
+        ? (compact ? COLORS.dim : '#3A3A40')
+        : COLORS.lineStrong;
 
   const league = useLeague();
+  const openTeam = league?.openTeam;
+  const wideCompact = !!compact && width >= 56;
+  const withNick = !!big || !!showNickname;
+
   const Row: React.FC<{ team: Team | null; wins: number; top: boolean }> = ({ team, wins, top }) => {
     if (!team) {
       return (
         <View className="flex-row items-center justify-center" style={{ height: rowH, opacity: 0.45, borderTopWidth: top ? 0 : 1, borderTopColor: COLORS.line }}>
-          <Text style={{ fontFamily: FONT.cond700, fontSize: big ? 11.5 : 9, color: COLORS.dim }}>{series?.bye ? 'folga' : '—'}</Text>
+          <Text style={{ fontFamily: FONT.cond700, fontSize: big ? 11.5 : compact ? 10 : 9, color: COLORS.dim }}>{series?.bye ? 'folga' : '—'}</Text>
         </View>
       );
     }
-    const won = decided && series!.w!.id === team.id;
+    const won = decided && series?.w?.id === team.id;
     const lost = decided && !won;
     const isUser = team.id === userTeamId;
+    const seedFontSize = big ? 11 : compact ? (wideCompact ? 10 : 9) : 8.5;
+    const codeFontSize = big ? 14 : compact ? (wideCompact ? 12 : 11) : 11;
+    const winsFontSize = big ? 16 : compact ? (wideCompact ? 13 : 11.5) : 12;
     return (
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={getTeamNickname(team)}
-        onPress={league?.openTeam ? () => league.openTeam!(team.id) : undefined}
-        disabled={!league?.openTeam}
+        accessibilityLabel={`${getTeamNickname(team)}${a && b ? `, ${wins} vitórias` : ''}`}
+        onPress={openTeam ? () => openTeam(team.id) : undefined}
+        disabled={!openTeam}
         className="flex-row items-center active:opacity-70"
         style={{
-          height: rowH, paddingLeft: big ? 8 : 2, paddingRight: big ? 8 : 3, gap: big ? 6 : 1.5, opacity: lost ? 0.38 : 1,
+          height: rowH,
+          paddingLeft: big ? 8 : compact ? (withNick ? 6 : 3) : 2,
+          paddingRight: big ? 8 : compact ? (withNick ? 6 : 3) : 3,
+          gap: big ? 6 : compact ? (withNick ? 5 : 2) : 1.5,
+          opacity: lost ? 0.38 : 1,
           backgroundColor: isUser ? withAlpha(getTeamAccent(team.id).primary, 0.32) : 'transparent',
-          borderTopWidth: top ? 0 : 1, borderTopColor: COLORS.line,
+          borderTopWidth: top ? 0 : 1,
+          borderTopColor: COLORS.line,
         }}
       >
-        <Text style={{ fontFamily: FONT.cond600, fontSize: big ? 11 : 8.5, color: COLORS.dim, minWidth: big ? 10 : 5 }}>{seed(team.id)}</Text>
+        <Text style={{ fontFamily: FONT.cond600, fontSize: seedFontSize, color: COLORS.dim, minWidth: big ? 10 : compact ? 7 : 5 }}>{seed(team.id)}</Text>
         {/* Never ellipsized: a tricode is three letters, and "N…" names nobody. */}
-        <Text style={{ flex: big ? 0 : 1, fontFamily: FONT.cond800, fontSize: big ? 14 : 11, letterSpacing: -0.2, color: COLORS.text }}>
+        <Text style={{ flex: withNick ? 0 : 1, fontFamily: FONT.cond800, fontSize: codeFontSize, letterSpacing: -0.2, color: COLORS.text }}>
           {tricodeOf(team.id)}
         </Text>
-        {big ? (
-          <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontFamily: FONT.cond600, fontSize: 13, color: COLORS.muted }}>{getTeamNickname(team)}</Text>
+        {withNick ? (
+          <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontFamily: FONT.cond600, fontSize: big ? 13 : 12, color: COLORS.muted }}>{getTeamNickname(team)}</Text>
         ) : null}
-        <Text style={{ fontFamily: FONT.cond800, fontSize: big ? 16 : 12, color: won ? color : COLORS.textSoft, fontVariant: ['tabular-nums'] }}>
+        <Text style={{ fontFamily: FONT.cond800, fontSize: winsFontSize, color: won ? color : COLORS.textSoft, fontVariant: ['tabular-nums'] }}>
           {a && b ? wins : ''}
         </Text>
       </Pressable>
@@ -124,7 +146,7 @@ const Box: React.FC<{
     <View
       style={{
         position: 'absolute', left, top: centerY - boxH / 2, width, height: boxH,
-        backgroundColor: COLORS.surface, borderRadius: big ? 9 : 7, borderWidth: 1, borderColor: outline, overflow: 'hidden',
+        backgroundColor: COLORS.surface, borderRadius: big ? 9 : compact ? 6 : 7, borderWidth: 1, borderColor: outline, overflow: 'hidden',
       }}
     >
       <Row team={a} wins={wa} top />
@@ -134,16 +156,16 @@ const Box: React.FC<{
 };
 
 /** 1px staple from two source boxes (at y1, y2) into one target (at yT). */
-const Staple: React.FC<{ fromX: number; dir: 1 | -1; y1: number; y2: number; yT: number; toX: number; color: string }> = ({
-  fromX, dir, y1, y2, yT, toX, color,
+const Staple: React.FC<{ fromX: number; dir: 1 | -1; y1: number; y2: number; yT: number; toX: number; color: string; arm?: number }> = ({
+  fromX, dir, y1, y2, yT, toX, color, arm = 6,
 }) => {
-  const midX = fromX + dir * 6;
+  const midX = fromX + dir * arm;
   const line = { position: 'absolute' as const, backgroundColor: color };
   const xMin = Math.min(fromX, midX);
   return (
     <>
-      <View style={[line, { left: xMin, top: y1, width: 6, height: 1 }]} />
-      <View style={[line, { left: xMin, top: y2, width: 6, height: 1 }]} />
+      <View style={[line, { left: xMin, top: y1, width: arm, height: 1 }]} />
+      <View style={[line, { left: xMin, top: y2, width: arm, height: 1 }]} />
       <View style={[line, { left: midX, top: Math.min(y1, y2), width: 1, height: Math.abs(y2 - y1) + 1 }]} />
       <View style={[line, { left: Math.min(midX, toX), top: yT, width: Math.abs(toX - midX), height: 1 }]} />
     </>
@@ -158,25 +180,41 @@ const PlayInColumn: React.FC<{
   userTeamId?: string;
   width: number;
   big?: boolean;
-}> = ({ label, color, playIn, conf, userTeamId, width, big }) => {
-  const boxH = (big ? ROW_H_BIG : ROW_H) * 2;
+  compact?: boolean;
+  rowHeight?: number;
+}> = ({ label, color, playIn, conf, userTeamId, width, big, compact, rowHeight }) => {
+  const effectiveRowH = rowHeight ?? (big ? ROW_H_BIG : ROW_H);
+  const boxH = effectiveRowH * 2;
   const seed = (id: string) => {
     const i = conf.initialSeeds.findIndex((t) => t.id === id);
     return i !== -1 ? i + 1 : '?';
   };
   const boxW = width;
+  const games: [string, PlayoffSeries][] = [
+    ['7 × 8', playIn.sevenEight],
+    ['9 × 10', playIn.nineTen],
+    ['Decisão', playIn.finalSeed],
+  ];
   return (
-    <View style={{ flex: 1, gap: 8 }}>
+    <View style={{ flex: 1, gap: compact ? 5 : 8 }}>
       <SectionLabel color={color}>{label}</SectionLabel>
-      {[
-        ['7 × 8', playIn.sevenEight],
-        ['9 × 10', playIn.nineTen],
-        ['Decisão', playIn.finalSeed],
-      ].map(([title, s]) => (
-        <View key={title as string} style={{ gap: 4 }}>
-          <Text style={{ fontFamily: FONT.cond700, fontSize: 10.5, letterSpacing: 1, color: COLORS.dim, textTransform: 'uppercase' }}>{title as string}</Text>
+      {games.map(([title, s]) => (
+        <View key={title} style={{ gap: compact ? 2 : 4 }}>
+          <Text style={{ fontFamily: FONT.cond700, fontSize: compact ? 12 : 10.5, letterSpacing: 1, color: COLORS.dim, textTransform: 'uppercase' }}>{title}</Text>
           <View style={{ height: boxH }}>
-            <Box series={s as PlayoffSeries} left={0} centerY={boxH / 2} width={boxW} color={color} seed={seed} userTeamId={userTeamId} big={big} />
+            <Box
+              series={s}
+              left={0}
+              centerY={boxH / 2}
+              width={boxW}
+              color={color}
+              seed={seed}
+              userTeamId={userTeamId}
+              big={big}
+              compact={compact}
+              rowHeight={effectiveRowH}
+              showNickname={compact && boxW >= 155}
+            />
           </View>
         </View>
       ))}
@@ -307,13 +345,25 @@ const PhoneBracket: React.FC<{ playoffState: PlayoffState; userTeamId?: string }
   );
 };
 
-const PlayoffBracket: React.FC<{ playoffState: PlayoffState | null; userTeamId?: string }> = ({
+interface PlayoffBracketProps {
+  playoffState: PlayoffState | null;
+  userTeamId?: string;
+  /** Compact landscape converging bracket scaled to fit inside `height` without scrolling. */
+  compact?: boolean;
+  /** Target height in dp for the compact landscape bracket. */
+  height?: number;
+}
+
+const PlayoffBracket: React.FC<PlayoffBracketProps> = ({
   playoffState,
   userTeamId,
+  compact = false,
+  height,
 }) => {
   const big = useDesktop();
   const maxW = big ? MAX_W_BIG : REF_W;
   const [width, setWidth] = useState(() => Math.max(0, Math.min(maxW, Dimensions.get('window').width - 24)));
+  const [compactWidth, setCompactWidth] = useState(0);
   if (!playoffState) return null;
   const vy = big ? VY_BIG : 1;
   const yR1 = Y_R1.map((v) => v * vy);
@@ -341,6 +391,187 @@ const PlayoffBracket: React.FC<{ playoffState: PlayoffState | null; userTeamId?:
     const w = seedWithinConference(west, id);
     return w !== -1 ? w : '';
   };
+
+  if (compact) {
+    // Compact landscape Play-in: West and East side by side, sized to fit height.
+    if (east.bracket.round1.length === 0 && west.bracket.round1.length === 0) {
+      if (!east.playIn && !west.playIn) return null;
+      const targetH = height && height > 120 ? height : 240;
+      const playInRowH = Math.max(19, Math.min(26, Math.floor((targetH - 85) / 6)));
+      const colW = compactWidth > 0 ? Math.max(0, (compactWidth - 12) / 2) : 180;
+      return (
+        <View
+          style={{ flex: 1, minHeight: 0, width: '100%' }}
+          onLayout={(e) => {
+            const w = Math.round(e.nativeEvent.layout.width);
+            if (w > 0 && w !== compactWidth) setCompactWidth(w);
+          }}
+        >
+          <View style={{ flexDirection: 'row', gap: 12 }}>
+            {west.playIn ? (
+              <PlayInColumn
+                label="Oeste · Play-in"
+                color={COLORS.west}
+                playIn={west.playIn}
+                conf={west}
+                userTeamId={userTeamId}
+                width={colW}
+                compact
+                rowHeight={playInRowH}
+              />
+            ) : null}
+            {east.playIn ? (
+              <PlayInColumn
+                label="Leste · Play-in"
+                color={COLORS.east}
+                playIn={east.playIn}
+                conf={east}
+                userTeamId={userTeamId}
+                width={colW}
+                compact
+                rowHeight={playInRowH}
+              />
+            ) : null}
+          </View>
+        </View>
+      );
+    }
+
+    // Compact landscape converging bracket: all 7 columns fit inside measured width & height.
+    const w = compactWidth > 0 ? compactWidth : Math.max(350, Dimensions.get('window').width - 270);
+    const stapleGap = w >= 460 ? 10 : 7;
+    const centerGap = w >= 460 ? 8 : 5;
+    const totalGaps = stapleGap * 4 + centerGap * 2;
+    const cBw = Math.max(42, (w - totalGaps) / 7.12);
+    const cFw = Math.max(46, w - totalGaps - cBw * 6);
+    const arm = Math.max(3, Math.floor(stapleGap / 2));
+
+    const xWR1 = 0;
+    const xWR2 = xWR1 + cBw + stapleGap;
+    const xWR3 = xWR2 + cBw + stapleGap;
+    const xFin = xWR3 + cBw + centerGap;
+    const xER3 = xFin + cFw + centerGap;
+    const xER2 = xER3 + cBw + stapleGap;
+    const xER1 = xER2 + cBw + stapleGap;
+
+    const targetH = height && height > 120 ? height : 260;
+    const headerH = 44;
+    const canvasH = Math.max(168, targetH - headerH);
+    const cRowH = Math.max(17, Math.min(22, Math.floor((canvasH / 4 - 8) / 2)));
+    const cBoxH = cRowH * 2;
+    const cYR1 = [0.125, 0.375, 0.625, 0.875].map((f) => f * canvasH);
+    const cYR2 = [0.25, 0.75].map((f) => f * canvasH);
+    const cYMid = 0.5 * canvasH;
+    const spaceAboveFinals = cYMid - cBoxH / 2 - 6;
+    const cTrophyH = Math.max(26, Math.min(canvasH < 210 ? 40 : 46, Math.floor(spaceAboveFinals * 0.65)));
+
+    const COMPACT_LABELS: [number, number, string][] = [
+      [xWR1, cBw, '1ª rod.'], [xWR2, cBw, 'Semi'], [xWR3, cBw, 'Final'],
+      [xFin, cFw, 'NBA'],
+      [xER3, cBw, 'Final'], [xER2, cBw, 'Semi'], [xER1, cBw, '1ª rod.'],
+    ];
+
+    return (
+      <View
+        style={{ width: '100%', gap: 4 }}
+        onLayout={(e) => {
+          const measured = Math.round(e.nativeEvent.layout.width);
+          if (measured > 0 && measured !== compactWidth) setCompactWidth(measured);
+        }}
+      >
+        {/* Conference bands */}
+        <View style={{ flexDirection: 'row', width: w, gap: 4 }}>
+          <View style={{ flex: 3, height: 20, borderRadius: 5, backgroundColor: COLORS.west, alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={{ fontFamily: FONT.cond800, fontSize: 12, letterSpacing: 1.4, color: '#fff' }}>OESTE</Text>
+          </View>
+          <View style={{ flex: 1.25, height: 20, borderRadius: 5, borderWidth: 1, borderColor: withAlpha(COLORS.gold, 0.6), alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={{ fontFamily: FONT.cond800, fontSize: 12, letterSpacing: 1.1, color: COLORS.gold }}>FINAIS</Text>
+          </View>
+          <View style={{ flex: 3, height: 20, borderRadius: 5, backgroundColor: COLORS.east, alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={{ fontFamily: FONT.cond800, fontSize: 12, letterSpacing: 1.4, color: '#fff' }}>LESTE</Text>
+          </View>
+        </View>
+
+        {/* Round labels */}
+        <View style={{ width: w, height: 16 }}>
+          {COMPACT_LABELS.map(([lx, lw, text], i) => (
+            <Text
+              key={i}
+              numberOfLines={1}
+              style={{
+                position: 'absolute', left: lx, width: lw, textAlign: 'center',
+                fontFamily: FONT.cond700, fontSize: cBw >= 54 ? 12 : 11, letterSpacing: 0.3, color: i === 3 ? COLORS.gold : COLORS.dim, textTransform: 'uppercase',
+              }}
+            >
+              {text}
+            </Text>
+          ))}
+        </View>
+
+        <View style={{ width: w, height: canvasH }}>
+          {/* West connectors */}
+          {[0, 1].map((p) => (
+            <Staple key={`cw12${p}`} fromX={xWR1 + cBw} dir={1} y1={cYR1[p * 2]} y2={cYR1[p * 2 + 1]} yT={cYR2[p]} toX={xWR2} color={COLORS.westLine} arm={arm} />
+          ))}
+          <Staple fromX={xWR2 + cBw} dir={1} y1={cYR2[0]} y2={cYR2[1]} yT={cYMid} toX={xWR3} color={COLORS.westLine} arm={arm} />
+          <View style={{ position: 'absolute', left: xWR3 + cBw, top: cYMid, width: Math.max(0, xFin - (xWR3 + cBw)), height: 1, backgroundColor: COLORS.westLine }} />
+
+          {/* East connectors */}
+          {[0, 1].map((p) => (
+            <Staple key={`ce12${p}`} fromX={xER1} dir={-1} y1={cYR1[p * 2]} y2={cYR1[p * 2 + 1]} yT={cYR2[p]} toX={xER2 + cBw} color={COLORS.eastLine} arm={arm} />
+          ))}
+          <Staple fromX={xER2} dir={-1} y1={cYR2[0]} y2={cYR2[1]} yT={cYMid} toX={xER3 + cBw} color={COLORS.eastLine} arm={arm} />
+          <View style={{ position: 'absolute', left: xFin + cFw, top: cYMid, width: Math.max(0, xER3 - (xFin + cFw)), height: 1, backgroundColor: COLORS.eastLine }} />
+
+          {/* West boxes */}
+          {cYR1.map((cy, i) => (
+            <Box key={`cwr1${i}`} series={west.bracket.round1[i]} left={xWR1} centerY={cy} width={cBw} color={COLORS.west} seed={seedOf(west)} userTeamId={userTeamId} compact rowHeight={cRowH} live={isLive('west', 'round1', i)} />
+          ))}
+          {cYR2.map((cy, i) => (
+            <Box key={`cwr2${i}`} series={west.bracket.round2[i]} left={xWR2} centerY={cy} width={cBw} color={COLORS.west} seed={seedOf(west)} userTeamId={userTeamId} compact rowHeight={cRowH} live={isLive('west', 'round2', i)} />
+          ))}
+          <Box series={west.bracket.round3[0]} left={xWR3} centerY={cYMid} width={cBw} color={COLORS.west} seed={seedOf(west)} userTeamId={userTeamId} compact rowHeight={cRowH} live={isLive('west', 'round3', 0)} />
+
+          {/* East boxes */}
+          {cYR1.map((cy, i) => (
+            <Box key={`cer1${i}`} series={east.bracket.round1[i]} left={xER1} centerY={cy} width={cBw} color={COLORS.east} seed={seedOf(east)} userTeamId={userTeamId} compact rowHeight={cRowH} live={isLive('east', 'round1', i)} />
+          ))}
+          {cYR2.map((cy, i) => (
+            <Box key={`cer2${i}`} series={east.bracket.round2[i]} left={xER2} centerY={cy} width={cBw} color={COLORS.east} seed={seedOf(east)} userTeamId={userTeamId} compact rowHeight={cRowH} live={isLive('east', 'round2', i)} />
+          ))}
+          <Box series={east.bracket.round3[0]} left={xER3} centerY={cYMid} width={cBw} color={COLORS.east} seed={seedOf(east)} userTeamId={userTeamId} compact rowHeight={cRowH} live={isLive('east', 'round3', 0)} />
+
+          {/* Finals under scaled trophy */}
+          <View style={{ position: 'absolute', left: xFin + cFw / 2 - (cTrophyH * 20) / 64, top: Math.max(0, cYMid - cBoxH / 2 - cTrophyH - 5) }}>
+            <Trophy size={cTrophyH} />
+          </View>
+          <Box
+            series={playoffState.finals ?? undefined}
+            left={xFin}
+            centerY={cYMid}
+            width={cFw}
+            color={COLORS.gold}
+            seed={finalsSeed}
+            userTeamId={userTeamId}
+            compact
+            rowHeight={cRowH}
+            live={pending?.scope === 'finals'}
+          />
+          {playoffState.champion ? (
+            <Text
+              numberOfLines={1}
+              style={{
+                position: 'absolute', left: xFin - 24, width: cFw + 48, top: cYMid + cBoxH / 2 + 5, textAlign: 'center',
+                fontFamily: FONT.cond800, fontSize: 12, letterSpacing: 0.8, color: COLORS.gold,
+              }}
+            >
+              {tricodeOf(playoffState.champion.id)} CAMPEÃO
+            </Text>
+          ) : null}
+        </View>
+      </View>
+    );
+  }
 
   // Before Round 1 exists the play-in is the whole story: same boxes, its own
   // simple layout.
