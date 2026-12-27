@@ -114,12 +114,12 @@ export const Option: React.FC<{
 export const Stepper: React.FC<{ value: string; onMinus: () => void; onPlus: () => void; label: string }> = ({ value, onMinus, onPlus, label }) => (
   <View className="flex-row items-center" style={{ gap: 10 }}>
     <Pressable accessibilityRole="button" accessibilityLabel={`Diminuir ${label}`} onPress={onMinus} className="active:opacity-70"
-      style={{ width: 44, height: 40, borderRadius: 10, backgroundColor: COLORS.sunken, alignItems: 'center', justifyContent: 'center' }}>
+      style={{ width: 44, height: 44, borderRadius: 10, backgroundColor: COLORS.sunken, alignItems: 'center', justifyContent: 'center' }}>
       <Text style={{ fontFamily: FONT.cond800, fontSize: 22, color: COLORS.text }}>−</Text>
     </Pressable>
     <Text style={{ flex: 1, textAlign: 'center', fontFamily: FONT.cond800, fontSize: 24, color: COLORS.text }}>{value}</Text>
     <Pressable accessibilityRole="button" accessibilityLabel={`Aumentar ${label}`} onPress={onPlus} className="active:opacity-70"
-      style={{ width: 44, height: 40, borderRadius: 10, backgroundColor: COLORS.sunken, alignItems: 'center', justifyContent: 'center' }}>
+      style={{ width: 44, height: 44, borderRadius: 10, backgroundColor: COLORS.sunken, alignItems: 'center', justifyContent: 'center' }}>
       <Text style={{ fontFamily: FONT.cond800, fontSize: 22, color: COLORS.text }}>+</Text>
     </Pressable>
   </View>

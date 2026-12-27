@@ -19,6 +19,7 @@ import { getRotationWeights } from '../simulationService';
 import { personalityOf } from '../personalityService';
 import { lockerMoraleShift, lockerTraitShift } from '../staffService';
 import type { CareerState } from './careerTypes';
+import { pressLossMultiplier } from './careerOrigin';
 import { favorFor, gameScore, expectedGameScore } from './careerTrust';
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -156,12 +157,18 @@ export const answerPress = (s: CareerState, answerId: string): CareerState => {
   const r = relationsOf(s);
   // The star personality doesn't do humble: the room hears it either way.
   const starTax = personalityOf(s.league.players[s.meId]).id === 'estrela' && a.locker > 0 ? 0.5 : 1;
+  // Legacy origin: what the press takes away hurts 25% more.
+  const lossMult = pressLossMultiplier(s.creation.origin);
+  const scaleLoss = (delta: number) => (delta < 0 ? delta * lossMult : delta);
   return {
     ...s,
     press: undefined,
     lastPressDay: s.league.gamesPlayed,
-    trust: clamp(s.trust + a.trust, 0, 100),
-    relations: { locker: clamp(r.locker + a.locker * starTax, 0, 100), front: clamp(r.front + a.front, 0, 100) },
+    trust: clamp(s.trust + scaleLoss(a.trust), 0, 100),
+    relations: {
+      locker: clamp(r.locker + (a.locker > 0 ? a.locker * starTax : scaleLoss(a.locker)), 0, 100),
+      front: clamp(r.front + scaleLoss(a.front), 0, 100),
+    },
     feed: [{ day: s.league.gamesPlayed, text: `Coletiva: "${a.label}"` }, ...s.feed].slice(0, 40),
   };
 };
@@ -211,17 +218,24 @@ export const requestTrade = (s: CareerState, rng: () => number = Math.random): C
       feed: [{ day: s.league.gamesPlayed, text: `A diretoria do ${mine.name} recusou o seu pedido de troca. O clima esfriou.` }, ...s.feed].slice(0, 40),
     };
   }
-  // A partner: a team where you would play, with someone of about your level to send back.
-  const candidates = s.league.teams
+  // A partner: a team with a comparable player to send back, preferring teams
+  // where you enter the rotation right away and falling back to the shallowest
+  // depth chart so a buried rookie's accepted trade request still completes.
+  const allMatches = s.league.teams
     .filter((t) => t.id !== mine.id)
     .map((t) => {
       const back = t.roster.map((id) => s.league.players[id]).filter((x): x is Player => !!x && !x.prospect && Math.abs(x.ovr - p.ovr) <= 4)
         .sort((a, b) => Math.abs(a.ovr - p.ovr) - Math.abs(b.ovr - p.ovr))[0];
-      const rot = getRotationWeights({ ...t, roster: [...t.roster.filter((id) => id !== back?.id), s.meId] }, s.league.players).ids;
-      return { t, back, slot: rot.indexOf(s.meId) };
+      const nextRoster = [...t.roster.filter((id) => id !== back?.id), s.meId];
+      const rot = getRotationWeights({ ...t, roster: nextRoster }, s.league.players).ids;
+      const rank = [...nextRoster]
+        .sort((a, b) => (s.league.players[b]?.ovr ?? 0) - (s.league.players[a]?.ovr ?? 0))
+        .indexOf(s.meId);
+      return { t, back, slot: rot.indexOf(s.meId), rank };
     })
-    .filter((c) => c.back && c.slot >= 0)
-    .sort((a, b) => a.slot - b.slot);
+    .filter((c) => !!c.back);
+  const inRotation = allMatches.filter((c) => c.slot >= 0).sort((a, b) => a.slot - b.slot);
+  const candidates = inRotation.length ? inRotation : allMatches.sort((a, b) => a.rank - b.rank);
   const pick = candidates[Math.floor(rng() * Math.min(5, candidates.length))];
   if (!pick || !pick.back) {
     return { ...s, tradeRequestSeason: season, feed: [{ day: s.league.gamesPlayed, text: 'A diretoria aceitou te trocar, mas nenhum time topou o negócio por enquanto.' }, ...s.feed].slice(0, 40) };

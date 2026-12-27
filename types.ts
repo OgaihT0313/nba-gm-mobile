@@ -1,4 +1,6 @@
 
+import type { CareerLook } from './services/career/careerLook';
+
 // 2K-style attribute breakdown, all on the same 60-99 scale as ovr/off/def.
 // Derived from real nba_api box-score/advanced/hustle/tracking-defense stats
 // (see pipeline/fetch_data.py). off is a roll-up of the offensive three and
@@ -115,6 +117,9 @@ export interface Player {
   heightCm?: number;
   weightKg?: number;
   skinTone?: string;
+  // Optional visual customization chosen in Minha Carreira (services/career/careerLook.ts).
+  // Absent for GM players and older saves, which keep the seeded look.
+  look?: CareerLook;
   // The user's training focus for him. Only read while he is on the user's
   // team; a CPU club never sets one.
   trainingFocus?: TrainingFocus;

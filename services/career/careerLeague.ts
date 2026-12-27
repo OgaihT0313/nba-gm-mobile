@@ -15,7 +15,8 @@ import { createSeason } from '../seasonLifecycle';
 import { MAX_ROSTER_SIZE } from '../tradeService';
 import { eraById } from '../../data/eras';
 import { NO_TEAM, type CareerGame, type CareerSeasonLine, type CareerState, type CareerCreation, type CombineResult } from './careerTypes';
-import { buildCareerPlayer, rollPotential, STARTING_OVR } from './careerCreate';
+import { buildCareerPlayer, rollPotential, startingOvrFor } from './careerCreate';
+import { initialRelationsForOrigin, originById } from './careerOrigin';
 import { afterGame, favorFor, roleOf, roleFromMinutes, initialTrust, applyWeeklyTraining, TRAINING_DAYS, capAtCeiling } from './careerTrust';
 import { trustFromMoments, momentTotals, type MomentResult } from './careerMoments';
 import { relationsAfterGame, tickPress } from './careerLife';
@@ -41,8 +42,11 @@ export const startYearOf = (s: CareerState) => s.startYear ?? 2025;
 
 /** A new career: the prospect exists, the league starts the season before his draft. */
 export const newCareer = (creation: CareerCreation, eraId?: string): CareerState => {
-  const { tier, ceiling } = rollPotential();
-  const me = buildCareerPlayer(creation, STARTING_OVR, tier);
+  const origin = originById(creation.origin);
+  const startOvr = startingOvrFor(creation);
+  const { tier, ceiling: rolledCeiling } = rollPotential();
+  const ceiling = Math.max(startOvr, rolledCeiling + origin.ceilingDelta);
+  const me = buildCareerPlayer(creation, startOvr, tier);
   const era = eraId ? eraById(eraId) : undefined;
   return {
     version: 1,
@@ -53,7 +57,8 @@ export const newCareer = (creation: CareerCreation, eraId?: string): CareerState
     meId: me.id,
     creation,
     ceiling,
-    trust: 50,
+    trust: Math.max(0, Math.min(100, 50 + origin.trustDelta)),
+    relations: initialRelationsForOrigin(creation.origin),
     training: 'shooting',
     devPoints: 0,
     spent: {},
@@ -325,10 +330,20 @@ export const runSummer = (s: CareerState, draftProspect?: { player: Player; comb
   let next: CareerState = { ...s, league, draft, draftNight, phase: draftProspect ? 'draft' : 'season', games: [], lastTrainingDay: 0 };
   if (line) next = { ...next, seasons: [...s.seasons, line] };
   next = ensureOnRoster(next);
-  next = capAtCeiling(next);
   if (draftProspect) {
-    next = { ...next, prospect: undefined, trust: initialTrust(next.draft?.pick ?? null) };
+    const origin = originById(next.creation.origin);
+    const draftedOvr = next.league.players[next.meId]?.ovr ?? draftProspect.player.ovr;
+    next = {
+      ...next,
+      prospect: undefined,
+      // Ceiling can never end up below his actual entering OVR (e.g. after a big combine).
+      ceiling: Math.max(next.ceiling, draftedOvr),
+      // Origin trust shift survives the draft/summer onto opening night.
+      trust: Math.max(0, Math.min(100, initialTrust(next.draft?.pick ?? null) + origin.trustDelta)),
+      relations: initialRelationsForOrigin(next.creation.origin),
+    };
   }
+  next = capAtCeiling(next);
   const t = myTeam(next);
   if (t) next = { ...next, feed: [{ day: 0, text: draftProspect ? `${next.draft?.label ?? ''}: você é do ${t.name}.` : `Nova temporada no ${t.name}.` }, ...next.feed].slice(0, 40) };
   return next;

@@ -2,6 +2,8 @@
 // the league treats like any prospect (same fields, same scales), plus the
 // pieces only the career keeps (his hidden ceiling).
 import type { Player, PlayerAttributes } from '../../types';
+import { normalizeCareerLook } from './careerLook';
+import { originById } from './careerOrigin';
 import type { CareerCreation, CareerStyleId, CombineResult } from './careerTypes';
 
 type AttrKey = keyof PlayerAttributes;
@@ -54,9 +56,10 @@ const heightNorm = (c: CareerCreation) => {
 };
 
 /** The attribute breakdown around an OVR: the style's two strengths high, its
- *  weakness low, height trading length for touch and spring. */
-export const attributesFor = (c: CareerCreation, ovr: number): PlayerAttributes => {
+ *  weakness low, height trading length for touch and spring, plus origin deltas. */
+export const attributesFor = (c: CareerCreation, ovr: number, deterministic = false): PlayerAttributes => {
   const style = styleById(c.style);
+  const origin = originById(c.origin);
   const h = heightNorm(c);
   const base = (k: AttrKey) => {
     let v = ovr;
@@ -64,7 +67,8 @@ export const attributesFor = (c: CareerCreation, ovr: number): PlayerAttributes 
     if (k === style.weakness) v -= 7;
     if (k === 'rebounding' || k === 'interiorD') v += Math.round(h * 4);
     if (k === 'shooting' || k === 'athleticism') v -= Math.round(h * 3);
-    return clamp(v + jitter(2), 55, 92);
+    v += origin.attrDeltas[k] ?? 0;
+    return clamp(v + (deterministic ? 0 : jitter(2)), 55, 92);
   };
   return {
     shooting: base('shooting'),
@@ -79,6 +83,10 @@ export const attributesFor = (c: CareerCreation, ovr: number): PlayerAttributes 
 
 /** A prospect's starting OVR before the combine: a mid-first-round talent. */
 export const STARTING_OVR = 69;
+
+/** Starting OVR for a creation, including any origin adjustment (e.g. college +2). */
+export const startingOvrFor = (c: CareerCreation): number =>
+  STARTING_OVR + originById(c.origin).ovrDelta;
 
 /** Hidden potential: the tier the league reads, and the OVR he can grow to. */
 export const rollPotential = (): { tier: Player['potential']; ceiling: number } => {
@@ -100,6 +108,7 @@ export const careerPlayerId = (c: CareerCreation) =>
  */
 export const buildCareerPlayer = (c: CareerCreation, ovr: number, potential: Player['potential']): Player => {
   const style = styleById(c.style);
+  const origin = originById(c.origin);
   const off = clamp(ovr + Math.round(style.tilt / 2) + jitter(1), 58, 92);
   const def = clamp(ovr - Math.round(style.tilt / 2) + jitter(1), 58, 92);
   return {
@@ -113,7 +122,7 @@ export const buildCareerPlayer = (c: CareerCreation, ovr: number, potential: Pla
     attributes: attributesFor(c, ovr),
     espnId: null,
     nbaId: null,
-    age: 19,
+    age: origin.startAge,
     number: c.number,
     potential,
     salary: 1_050_000,
@@ -121,6 +130,7 @@ export const buildCareerPlayer = (c: CareerCreation, ovr: number, potential: Pla
     heightCm: c.heightCm,
     weightKg: c.weightKg,
     skinTone: c.skinTone,
+    look: c.look ? normalizeCareerLook(c.look) : undefined,
     personality: c.personality,
     prospect: true,
   } as Player;

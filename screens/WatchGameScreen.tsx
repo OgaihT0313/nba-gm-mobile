@@ -226,7 +226,7 @@ const WatchGameScreen: React.FC<WatchGameScreenProps> = ({
     const out: { [id: string]: RigPlayer } = {};
     [...home.roster, ...away.roster].forEach((id) => {
       const p = players[id];
-      if (p) out[id] = { number: p.number, name: p.name, heightCm: p.heightCm, weightKg: p.weightKg, skinTone: p.skinTone, marked: id === career?.meId };
+      if (p) out[id] = { number: p.number, name: p.name, heightCm: p.heightCm, weightKg: p.weightKg, skinTone: p.skinTone, look: p.look, marked: id === career?.meId };
     });
     return out;
   }, [home, away, players, career?.meId]);

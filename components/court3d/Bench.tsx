@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber/native';
 import * as THREE from 'three';
 
 import type { CourtState } from '../../services/watchDirector';
+import { normalizeCareerLook, resolveLookForTeam } from '../../services/career/careerLook';
 import type { CrowdHype } from './Arena';
 import type { BenchModelGeometries } from './benchModel';
 import {
@@ -16,6 +17,7 @@ import {
 } from './benchRoster';
 import { withInstancedAttributes } from './crowd';
 import type { EraArena } from './eraArena';
+import { getHairStyleGeo, getHeadbandGeo } from './PlayerRig';
 
 const HALF_W = 25;
 const BENCH_Z = BENCH_ROW_Z;         // -33.6: centered on the 20 team bench chairs
@@ -116,6 +118,73 @@ const phaseFor = (id: string, fallbackIdx: number) => {
 };
 
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+const clamp01 = (v: number) => (v <= 0 ? 0 : v >= 1 ? 1 : v);
+const smoothstep = (e0: number, e1: number, x: number) => {
+  const t = clamp01((x - e0) / Math.max(1e-5, e1 - e0));
+  return t * t * (3 - 2 * t);
+};
+
+interface HeadAnchor {
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+}
+
+/** Measures the head center and scale of one bench morph pose from its top vertices. */
+const measurePoseHead = (attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): HeadAnchor => {
+  let maxY = -Infinity;
+  for (let i = 0; i < attr.count; i++) {
+    const y = attr.getY(i);
+    if (y > maxY) maxY = y;
+  }
+  const cutoff = maxY - 0.84;
+  let minX = Infinity, maxX = -Infinity;
+  let minZ = Infinity, maxZ = -Infinity;
+  let minY = maxY;
+  for (let i = 0; i < attr.count; i++) {
+    const y = attr.getY(i);
+    if (y < cutoff) continue;
+    const x = attr.getX(i);
+    const z = attr.getZ(i);
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+    if (y < minY) minY = y;
+  }
+  const headH = Math.max(0.55, maxY - minY);
+  return {
+    x: Number.isFinite(minX) ? (minX + maxX) * 0.5 : 0,
+    y: maxY - headH * 0.5,
+    z: Number.isFinite(minZ) ? (minZ + maxZ) * 0.5 : 0,
+    // PlayerRig head is 0.40 * 1.06 * 2 ~= 0.848 ft tall, centered at y = 0.66 in neck space.
+    scale: (headH / 0.848) * 1.04,
+  };
+};
+
+// Shared bald skullcap geometry (covers bench.glb's dark painted scalp when hair === 0).
+let baldCapGeo: THREE.BufferGeometry | null = null;
+const getBaldCapGeo = (): THREE.BufferGeometry => {
+  if (!baldCapGeo) {
+    const g = new THREE.SphereGeometry(0.425, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.48);
+    g.scale(0.94, 1.06, 1.01);
+    g.translate(0, 0.68, -0.01);
+    baldCapGeo = g;
+  }
+  return baldCapGeo;
+};
+
+interface BenchLookOverlay {
+  group: THREE.Group;
+  x: number;
+  z: number;
+  side: 0 | 1;
+  phase: number;
+  h: number;
+  rank: number;
+  materials: THREE.Material[];
+}
 
 /* ------------------------------------------------------------------ */
 /* Custom MeshLambert shaders: 3-pose vertex morphing + RGB part mask. */
@@ -368,6 +437,9 @@ export default function Bench({
     return {
       seatedMesh, seatedGeo, seatedMat, sColors, sMeta,
       coachMesh, coachGeo, coachMat, cColors, cMeta,
+      headA: measurePoseHead(model.playerGeo.getAttribute('position')),
+      headB: measurePoseHead(model.playerGeo.getAttribute('aPosB')),
+      headC: measurePoseHead(model.playerGeo.getAttribute('aPosC')),
     };
   }, [model, seatedUniforms, coachUniforms]);
 
@@ -561,6 +633,71 @@ export default function Bench({
     built.cMeta.needsUpdate = true;
   }, [built, benches, primary, secondary, awayPrimary, awaySecondary, era, tmp]);
 
+  // Custom hair/headband overlays for seated reserves carrying `BenchPerson.look`
+  // (in Career mode, shows the user's chosen hairstyle & headband on the bench;
+  // in GM mode, nobody sets `look` so this stays empty with zero overhead).
+  const lookOverlays = useMemo<BenchLookOverlay[]>(() => {
+    if (!benches) return [];
+    const awayMain = awayPrimary ?? secondary;
+    const awaySec = awaySecondary ?? '#e8eaef';
+    const out: BenchLookOverlay[] = [];
+
+    const addSide = (list: BenchPerson[], side: 0 | 1, teamKit: { primary: string; secondary: string }) => {
+      for (let i = 0; i < Math.min(MAX_BENCH_RESERVES, list.length); i++) {
+        const person = list[i];
+        if (!person?.look) continue;
+        const resolved = resolveLookForTeam(normalizeCareerLook(person.look), teamKit);
+        const group = new THREE.Group();
+        const materials: THREE.Material[] = [];
+
+        if (resolved.hairStyleIdx > 0) {
+          const hGeo = getHairStyleGeo(resolved.hairStyleIdx);
+          if (hGeo) {
+            const hMat = new THREE.MeshLambertMaterial({ color: resolved.hairHex });
+            materials.push(hMat);
+            const hMesh = new THREE.Mesh(hGeo, hMat);
+            hMesh.castShadow = shadows;
+            group.add(hMesh);
+          }
+        } else {
+          // Bald player: mask bench.glb's baked dark scalp with his skin tone.
+          const capMat = new THREE.MeshLambertMaterial({ color: person.skinTone });
+          materials.push(capMat);
+          const capMesh = new THREE.Mesh(getBaldCapGeo(), capMat);
+          group.add(capMesh);
+        }
+
+        if (resolved.headbandOn) {
+          const hbMat = new THREE.MeshLambertMaterial({ color: resolved.headbandHex });
+          materials.push(hbMat);
+          const hbMesh = new THREE.Mesh(getHeadbandGeo(), hbMat);
+          hbMesh.position.set(0, 0.79, 0);
+          group.add(hbMesh);
+        }
+
+        const x = side === 1 ? -12.5 - (i + 2) * 2.1 : 12.5 + (i + 2) * 2.1;
+        out.push({
+          group,
+          x,
+          z: BENCH_Z,
+          side,
+          phase: phaseFor(person.id, side === 1 ? i : i + 7),
+          h: heightScaleFor(person.heightCm),
+          rank: RESERVE_REACT_RANKS[i],
+          materials,
+        });
+      }
+    };
+
+    addSide(benches.home, 1, { primary, secondary });
+    addSide(benches.away, 0, { primary: awayMain, secondary: awaySec });
+    return out;
+  }, [benches, primary, secondary, awayPrimary, awaySecondary, shadows]);
+
+  useEffect(() => () => {
+    lookOverlays.forEach((ov) => ov.materials.forEach((m) => m.dispose()));
+  }, [lookOverlays]);
+
   // Mutable animation state for cheer envelopes & 2 pacing head coaches (no per-frame allocations).
   const cheerState = useRef({
     homeLastUntil: 0,
@@ -624,6 +761,50 @@ export default function Bench({
     seatedUniforms.uAwayHype.value = cs.awayLevel;
     seatedUniforms.uHomeAge.value = cs.homeLevel > 0 ? Math.max(0, homeAge) : 0;
     seatedUniforms.uAwayAge.value = cs.awayLevel > 0 ? Math.max(0, awayAge) : 0;
+
+    // Mirror the seated shader's exact morph + cheer offsets on any bench hair overlays.
+    for (let i = 0; i < lookOverlays.length; i++) {
+      const ov = lookOverlays[i];
+      const rawHype = ov.side === 1 ? cs.homeLevel : cs.awayLevel;
+      const age = ov.side === 1 ? seatedUniforms.uHomeAge.value : seatedUniforms.uAwayAge.value;
+      const delay = ov.phase * 0.35;
+      const gate = smoothstep(delay, delay + 0.22, age);
+      const stand = smoothstep(ov.rank * 0.80, ov.rank * 0.80 + 0.16, rawHype) * gate;
+      const clap = (1 - stand) * smoothstep(0.18, 0.38, rawHype) * gate;
+      const period = 15.0 + ov.phase * 25.0;
+      const backW = smoothstep(0.32, 0.68, 0.5 + 0.5 * Math.sin(t * ((Math.PI * 2) / period) + ov.phase * 19.3));
+
+      const hxSit = built.headA.x + (built.headB.x - built.headA.x) * backW;
+      const hySit = built.headA.y + (built.headB.y - built.headA.y) * backW;
+      const hzSit = built.headA.z + (built.headB.z - built.headA.z) * backW;
+      const hsSit = built.headA.scale + (built.headB.scale - built.headA.scale) * backW;
+
+      let hx = hxSit + (built.headC.x - hxSit) * stand;
+      let hy = hySit + (built.headC.y - hySit) * stand;
+      let hz = hzSit + (built.headC.z - hzSit) * stand;
+      const hs = hsSit + (built.headC.scale - hsSit) * stand;
+
+      const upperY = Math.max(0, hy - 1.48);
+      const ySeated = Math.min(hy, 1.48) + upperY * ov.h;
+      const yStand = hy * ov.h;
+      hy = ySeated + (yStand - ySeated) * stand;
+      const xzScale = 1 + (ov.h - 1) * 0.35;
+      hx *= xzScale;
+      hz *= xzScale;
+
+      const torsoW = smoothstep(1.75, 3.60, hy);
+      hy += Math.sin(t * (1.45 + ov.phase * 0.55) + ov.phase * Math.PI * 2) * 0.024 * torsoW;
+      hx += Math.sin(t * (0.42 + ov.phase * 0.26) + ov.phase * 11.7) * 0.042 * torsoW;
+      const clapWave = Math.abs(Math.sin(t * 22.0 + ov.phase * Math.PI * 2)) * clap;
+      hy += clapWave * 0.065 * torsoW;
+      hz += clapWave * 0.075 * smoothstep(2.1, 4.1, hy);
+      hy += Math.abs(Math.sin(t * 10.5 + ov.phase * Math.PI * 2)) * 0.14 * stand;
+
+      const headScale = hs * xzScale;
+      // Place neck-space origin so head center (0, 0.66, 0) lands on (hx, hy, hz).
+      ov.group.position.set(ov.x + hx, hy - 0.66 * headScale, ov.z + hz);
+      ov.group.scale.setScalar(headScale);
+    }
 
     // Update the 2 head coaches: pace within +-2.8 ft, track the ball (<= 2.5 rad/s), cycle poses every 6-14 s.
     const ball = courtRef?.current?.ball;
@@ -689,6 +870,9 @@ export default function Bench({
     <>
       <primitive object={built.seatedMesh} />
       <primitive object={built.coachMesh} />
+      {lookOverlays.map((ov, i) => (
+        <primitive key={i} object={ov.group} />
+      ))}
     </>
   );
 }

@@ -3,6 +3,7 @@
 // Picks up to 7 real active reserves per team (roster minus the 5 on court and
 // injured/suspended players, ordered by who plays the most) and resolves
 // deterministic skin tones and heights for reserves and head coaches.
+import type { CareerLook } from '../../services/career/careerLook';
 
 export const MAX_BENCH_RESERVES = 7;
 export const DEFAULT_PLAYER_HEIGHT_CM = 198;
@@ -24,12 +25,15 @@ export interface BenchPerson {
   id: string;
   skinTone: string;
   heightCm: number;
+  /** Optional custom career visual, so the career player keeps his hair on the bench. */
+  look?: CareerLook;
 }
 
 export interface BenchPlayerLike {
   ovr?: number;
   heightCm?: number;
   skinTone?: string;
+  look?: CareerLook;
 }
 
 export interface BenchRosterData {
@@ -110,6 +114,7 @@ export function benchFor(
       id,
       skinTone: p?.skinTone ?? skinToneFor(id, idx),
       heightCm: p?.heightCm ?? DEFAULT_PLAYER_HEIGHT_CM,
+      look: p?.look,
     };
   });
 }

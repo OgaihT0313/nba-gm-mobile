@@ -5,6 +5,8 @@
 // Around it, the career keeps what is yours: the player, the coach's trust,
 // training, and the record of your games and seasons.
 import type { Player, PlayerAttributes, SeasonState } from '../../types';
+import type { CareerLook } from './careerLook';
+import type { CareerOriginId } from './careerOrigin';
 import type { CareerPress, ContractOffer, Relations } from './careerLife';
 import type { RetirementSummary } from './careerLegacy';
 
@@ -24,6 +26,10 @@ export interface CareerCreation {
   weightKg: number;
   skinTone: string;
   personality: string;
+  /** Optional custom visual; absent on older saves (seeded look). */
+  look?: CareerLook;
+  /** Optional background origin; absent on older saves (neutral). */
+  origin?: CareerOriginId;
 }
 
 /** The pre-draft combine: three tests and the interview. */

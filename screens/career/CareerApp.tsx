@@ -28,6 +28,8 @@ import CareerDraftScreen from './CareerDraftScreen';
 import CareerHub from './CareerHub';
 import { Page, Label, Body, Box, Option, Cta, Ghost } from './careerUi';
 import { showSeason } from '../../src/seasonOnScreen';
+import { loadPlayerBodyTemplate } from '../../components/court3d/SkinnedBody';
+import { loadPainterFont } from '../../components/court3d/painter';
 
 
 /** Days simulated per timer tick while a run is going. */
@@ -50,6 +52,13 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
   const [run, setRun] = useState<Run>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmNew, setConfirmNew] = useState(false);
+
+  // Start loading the 3D player body & painter font as soon as Minha Carreira opens
+  // so the creation preview appears immediately without waiting.
+  useEffect(() => {
+    void loadPlayerBodyTemplate();
+    void loadPainterFont();
+  }, []);
 
   // Autosave: debounced; during a run, at most every SAVE_EVERY.
   const lastSave = useRef(0);

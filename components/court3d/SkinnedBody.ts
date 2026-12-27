@@ -10,7 +10,6 @@ import {
   HEAD_UV_PAD,
   buildChinstrapHalf,
   buildFullBeardHalf,
-  buildGoateeHalf,
   createSkinnedHairLibrary,
   earOutline,
   getHeadRoughnessMap,
@@ -627,12 +626,68 @@ const drawBeard = (p: Painter, head: HeadUvMapper, beardColor: string, skinTone:
       head.poly(p, pts, isLight ? lightTint : darkTint);
     }
   } else if (beardIdx === 2) {
-    // Goatee + mustache with 8-step soft edge and subtle under-chin depth.
-    paintFeathered(8, 0.92, 1.3, buildGoateeHalf);
+    // Goatee + mustache framing the mouth (lips at |phi| <= 14.5 deg, vLoc ~ 0.176..0.208 stay clear):
+    // thin mustache above the upper lip, narrow side connectors outside the mouth corners, and a rounded chin patch.
+    const paintMustache = (expand: number): [number, number][] => {
+      const dV = expand * 0.012;
+      const dP = expand * 2.2;
+      return [
+        [0, 0.252 + dV],
+        [8 + dP * 0.3, 0.250 + dV],
+        [15 + dP * 0.7, 0.242 + dV * 0.85],
+        [21.5 + dP, 0.222 + dV * 0.6],
+        [21.5 + dP, 0.198 - dV * 0.45],
+        [15 + dP * 0.5, 0.214 - dV * 0.35],
+        [8, 0.220 - dV * 0.25],
+        [0, 0.221 - dV * 0.25],
+      ];
+    };
+    const paintChin = (expand: number): [number, number][] => {
+      const dV = expand * 0.014;
+      const dP = expand * 2.6;
+      return [
+        [0, 0.132 + dV * 0.45],
+        [9 + dP * 0.3, 0.129 + dV * 0.45],
+        [16.5 + dP * 0.7, 0.120 + dV * 0.45],
+        [20.8 + dP, 0.104 + dV * 0.35],
+        [20.2 + dP, 0.062 - dV * 0.25],
+        [17.0 + dP * 0.8, 0.022 - dV * 0.55],
+        [10.5 + dP * 0.5, -0.012 - dV * 0.6],
+        [0, -0.022 - dV * 0.6],
+      ];
+    };
+    const paintSideConnector = (side: 1 | -1, expand: number): [number, number][] => {
+      const dIn = expand * 1.4;
+      const dOut = expand * 2.2;
+      const dV = expand * 0.010;
+      return [
+        [side * (16.4 - dIn), 0.208 + dV],
+        [side * (21.6 + dOut), 0.218 + dV],
+        [side * (22.0 + dOut), 0.164],
+        [side * (21.2 + dOut), 0.108 - dV],
+        [side * (19.6 + dOut), 0.074 - dV],
+        [side * (15.4 - dIn), 0.092 - dV],
+        [side * (16.8 - dIn), 0.145],
+        [side * (16.6 - dIn), 0.184],
+      ];
+    };
+
+    paintFeathered(8, 0.88, 1.35, paintMustache);
+    paintFeathered(8, 0.90, 1.35, paintChin);
+    for (const side of [1, -1] as const) {
+      let prevCum = 0;
+      for (let k = 0; k < 7; k++) {
+        const expand = 1 - k / 6;
+        const targetCum = 0.86 * Math.pow((k + 1) / 7, 1.35);
+        const stepAlpha = (targetCum - prevCum) / Math.max(1e-4, 1 - prevCum);
+        prevCum = targetCum;
+        head.poly(p, paintSideConnector(side, expand), hexRgba(beardColor, stepAlpha));
+      }
+    }
     head.frontSymmetric(
       p,
-      [[0, 0.075], [16, 0.065], [19, 0.015], [12, -0.04], [0, -0.04]],
-      'rgba(0,0,0,0.07)',
+      [[0, 0.068], [15, 0.056], [17.5, 0.016], [10.5, -0.018], [0, -0.022]],
+      'rgba(0,0,0,0.065)',
     );
   } else if (beardIdx === 3) {
     // Chinstrap: sleek 8-step feathered jawline strip meeting the mid-ear sideburn.
