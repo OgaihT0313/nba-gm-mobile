@@ -148,9 +148,11 @@ export const simDay = (s: CareerState, played?: PlayedGame): CareerState => {
   let league = simulateOneDay(withFavor(before, started.meId, started.trust), played?.pinned).season;
   // Your moments on top of the box score the engine split: it already counts a
   // player of your rating deciding like an average one, so only the
-  // difference is added (careerMoments.ts).
+  // difference is added (careerMoments.ts). With the game's own box score
+  // (pinned.box) the baskets of your moments are in it already.
   if (played && league.players[started.meId]?.seasonStats) {
-    const add = momentTotals(played.results);
+    const totals = momentTotals(played.results);
+    const add = played.pinned.box ? { ...totals, pts: 0 } : totals;
     const st = league.players[started.meId].seasonStats!;
     const bump = (avg: number, delta: number) => Math.max(0, avg * st.gp + delta) / st.gp;
     league = {

@@ -136,6 +136,15 @@ export const periodLine = (box: WatchBox): PeriodEntry[] => {
   return out;
 };
 
+/** Every player's points and assists by id, the shape PinnedGameResult.box takes into the season. */
+export const boxLines = (box: WatchBox): { [playerId: string]: { pts: number; ast: number } } => {
+  const out: { [playerId: string]: { pts: number; ast: number } } = {};
+  box.players.forEach((p) => {
+    if (p.id) out[p.id] = { pts: (out[p.id]?.pts ?? 0) + p.pts, ast: (out[p.id]?.ast ?? 0) + p.ast };
+  });
+  return out;
+};
+
 /** Players sorted by points descending (then assists, then name), optionally filtered by side. */
 export const topScorers = (box: WatchBox, side?: CourtSide, limit?: number): BoxPlayer[] => {
   const list: BoxPlayer[] = [];

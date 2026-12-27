@@ -1,7 +1,7 @@
 
 import { getPlayerPositions, getPlayerAttributes, LINEUP_POSITIONS } from '../constants';
 import type { Team, Player, Coach, Event, PlayoffState, PlayoffSeries, PlayoffConference, PlayInBracket, PlayoffFormat, AllStarResult, CupState, ScheduleGame, LiveTactic, WatchPlay } from '../types';
-import { tradeDeadlineGame } from './tradeService';
+import { evaluateTradeLegality, playerValue, tradeDeadlineGame } from './tradeService';
 import { onSeasonScale, sortStandings, compareStandings } from './scheduleService';
 import { coachOffenseMod, coachDefenseMod } from './coachService';
 import { trainerInjuryMult, trainerDurationMult, trainerLoadMult, lockerMoraleShift, lockerTraitShift } from './staffService';
@@ -775,10 +775,11 @@ export const threeRate = (player: Player | undefined): number => {
 };
 
 // Breaks one team's final point total into a sequence of made baskets
-// (1s/2s/3s) attributed to players, using the SAME scoring-weight formula
-// recordGameStats uses to split points across the rotation (pow(off-58,1.9)
-// weighted by rotation minutes) — the player who leads the real box score is
-// the player who visibly scores the most on screen, not an independent RNG.
+// (1s/2s/3s) attributed to players, using the SAME scoring weight
+// recordGameStats splits points with (scoringWeight below): what is seen on
+// screen is what goes into the season's averages (PinnedGameResult.box), so the
+// two must agree. They had drifted apart: this one kept an older formula and
+// gave a team's best player 38 a night against 24 in the box score.
 //
 // `pool` narrows who is eligible to score. The watch screen passes the five
 // actually standing on the court (substitutions aren't implemented yet — see
@@ -792,28 +793,24 @@ export const generateScoringPlays = (
     const { ids, weights } = pool ?? getRotationWeights(team, players);
     if (ids.length === 0 || points <= 0) return [];
 
-    const pow = (v: number, e: number) => Math.pow(Math.max(0, v), e);
-    const ptsW = ids.map((pId, i) => pow(players[pId].off - 58, 1.9) * weights[i]);
+    const ptsW = ids.map((pId, i) => scoringWeight(players[pId]) * weights[i]);
     const totalW = ptsW.reduce((a, b) => a + b, 0) || 1;
-    const target = ptsW.map((w) => (w / totalW) * points);
-    const earned = ids.map(() => 0);
 
     const events: GameEvent[] = [];
     let remaining = points;
     while (remaining > 0) {
-        // Whoever is furthest below their target share scores next — spreads
-        // baskets across the rotation instead of one player running the whole
-        // sequence, while still converging on the real weighted split.
-        let idx = 0;
-        let bestDeficit = -Infinity;
-        ids.forEach((_, i) => {
-            const deficit = target[i] - earned[i];
-            if (deficit > bestDeficit) { bestDeficit = deficit; idx = i; }
-        });
+        // Drawn by weight, one basket at a time. It used to go to whoever was
+        // furthest below his share, which over a quarter's worth of points
+        // always rounded the bench down to nothing.
+        let roll = Math.random() * totalW;
+        let idx = ids.length - 1;
+        for (let i = 0; i < ids.length; i++) {
+            roll -= ptsW[i];
+            if (roll < 0) { idx = i; break; }
+        }
         const basketPts: 1 | 2 | 3 = remaining === 1 ? 1 : remaining === 2 ? 2
             : (Math.random() < threeRate(players[ids[idx]]) ? 3 : 2);
         remaining -= basketPts;
-        earned[idx] += basketPts;
         events.push({ team: side, playerId: ids[idx], playerName: players[ids[idx]].name, points: basketPts, clockSeconds: 0 });
     }
     return events;
@@ -1034,6 +1031,8 @@ export const usageOf = (p: Player): number => {
     return clampMod(0.56 * p.off + 0.12 * a.shooting + 0.13 * a.finishing + 0.18 * a.playmaking - 55.5, 10, 35);
 };
 const tsOf = (p: Player): number => p.ts ?? 0.57;
+/** A player's share of his team's points per minute on the floor: possessions used x points per possession. */
+const scoringWeight = (p: Player): number => usageOf(p) * tsOf(p);
 
 // Splits a team total across the rotation proportionally to `weights`, with
 // mild per-player game-to-game noise so box scores aren't identical every
@@ -1042,6 +1041,16 @@ const splitTotal = (total: number, weights: number[]): number[] => {
     const noisy = weights.map(w => Math.max(0, w) * (0.7 + Math.random() * 0.6));
     const sum = noisy.reduce((a, b) => a + b, 0) || 1;
     return noisy.map(w => (total * w) / sum);
+};
+
+// A watched game's points as they were scored. The final score can differ from
+// the baskets by a point or two (a moment of Minha Carreira with no trip left to
+// stage, the overtime tiebreaker): those are spread so the lines still add up.
+const screenPoints = (scored: number[], total: number, weights: number[]): number[] => {
+    const sum = scored.reduce((a, b) => a + b, 0);
+    if (sum > total) return scored.map(v => (v * total) / sum);
+    const rest = splitTotal(total - sum, weights);
+    return scored.map((v, i) => v + rest[i]);
 };
 
 // Records a game's box score: updates the team's per-game averages AND
@@ -1057,6 +1066,8 @@ const splitTotal = (total: number, weights: number[]): number[] => {
 const recordGameStats = (
     team: Team, pointsScored: number, pointsAllowed: number, players: { [key: string]: Player },
     playedMinutes?: { [playerId: string]: number },
+    /** The box on screen when the game was watched: his points, the team's assists. */
+    playedBox?: { [playerId: string]: { pts: number; ast: number } },
 ) => {
     if (!team.stats) {
         team.stats = { ppg: 0, oppg: 0, rpg: 0, apg: 0, spg: 0, bpg: 0, tpg: 0 };
@@ -1072,7 +1083,10 @@ const recordGameStats = (
     // 0.19, not 0.22: the coefficient is a share of points scored, so raising
     // the league's scoring to a modern 113 dragged team assists to ~30 a night.
     // The real NBA sits at ~26.5.
-    const teamAssists = Math.floor((pointsScored * 0.19) + (ratings.offense / 30) + (Math.random() * 5));
+    const seen = playedBox && playedMinutes ? team.roster.filter(id => playedBox[id]) : [];
+    const teamAssists = seen.length
+        ? seen.reduce((sum, id) => sum + playedBox![id].ast, 0)
+        : Math.floor((pointsScored * 0.19) + (ratings.offense / 30) + (Math.random() * 5));
     const teamSteals = Math.floor(5 + (ratings.defense / 25) + (Math.random() * 4));
     const teamBlocks = Math.floor(3 + (ratings.defense / 30) + (Math.random() * 4));
     const teamTurnovers = Math.floor(16 - (ratings.offense / 25) + (Math.random() * 5));
@@ -1094,7 +1108,7 @@ const recordGameStats = (
     // load-management factored in), so who plays and who the sim thinks is
     // good never disagree.
     const watched = playedMinutes
-        ? team.roster.filter(id => players[id] && (playedMinutes[id] ?? 0) >= 0.5)
+        ? team.roster.filter(id => players[id] && ((playedMinutes[id] ?? 0) >= 0.5 || seen.includes(id)))
             .sort((a, b) => (playedMinutes[b] ?? 0) - (playedMinutes[a] ?? 0))
         : [];
     const fromRotation = getRotationWeights(team, players);
@@ -1102,7 +1116,7 @@ const recordGameStats = (
     if (rotation.length === 0) return;
 
     const minutes = watched.length >= 5
-        ? watched.map(id => playedMinutes![id])
+        ? watched.map(id => playedMinutes![id] ?? 0)
         : splitTotal(TEAM_MINUTES, fromRotation.weights);
 
     // Per-stat weights: rating for the relevant skill × minutes played, so a
@@ -1128,7 +1142,7 @@ const recordGameStats = (
         // Points are possessions used x points per possession x time on the
         // floor. The old weight, (off - 58)^1.9, read efficiency as volume and
         // handed a bench gunner like Cam Spencer 27.7 a night (real: 11.1).
-        ptsW.push(usageOf(p) * tsOf(p) * m);
+        ptsW.push(scoringWeight(p) * m);
         rebW.push(pow(a.rebounding - 58, 0.72) * m);
         // 1.2, not 1.3: with the 2026-12-25 ratings the assist leader averaged
         // 11.9-12.2 a night, over the real range; at 1.2 he lands near 11.3.
@@ -1141,8 +1155,11 @@ const recordGameStats = (
         tovW.push((pow(p.off - 58, 1.2) + pow(a.playmaking - 58, 1.0)) * m);
     });
 
-    const pts = splitTotal(pointsScored, ptsW);
+    const fromScreen = seen.length > 0 && watched.length >= 5;
+    const pts = fromScreen ? screenPoints(rotation.map(id => playedBox![id]?.pts ?? 0), pointsScored, ptsW) : splitTotal(pointsScored, ptsW);
     const reb = splitTotal(teamRebounds, rebW);
+    // The team's assists on screen, but shared by profile: the court's sets all
+    // run through the guard, and night after night he would average 14.
     const ast = splitTotal(teamAssists, astW);
     const stl = splitTotal(teamSteals, stlW);
     const blk = splitTotal(teamBlocks, blkW);
@@ -1184,6 +1201,9 @@ const recordGameStats = (
         p.load = clampMod(getLoad(p) + (target - getLoad(p)) * 0.25, 0, 100);
     });
 };
+
+/** In a CPU trade the lesser player is worth at least this share of the other (tradeService.playerValue). */
+const CPU_TRADE_FAIRNESS = 0.8;
 
 const handleRandomEvents = (currentTeams: Team[], players: { [key: string]: Player }, gamesPlayed: number, userTeamId?: string) => {
     let newTeams: Team[] = JSON.parse(JSON.stringify(currentTeams));
@@ -1232,7 +1252,21 @@ const handleRandomEvents = (currentTeams: Team[], players: { [key: string]: Play
                 let p1Id = team1.roster[Math.floor(Math.random() * team1.roster.length)];
                 let p2Id = team2.roster[Math.floor(Math.random() * team2.roster.length)];
                 
-                if (players[p1Id] && players[p2Id] && Math.abs(players[p1Id].ovr - players[p2Id].ovr) <= 8) {
+                const similar = (id: string) => !!players[p1Id] && !!players[id] && Math.abs(players[p1Id].ovr - players[id].ovr) <= 8;
+                if (similar(p2Id)) {
+                    // The same rules the user's trades answer to (roster size,
+                    // salary matching over the cap), and a deal neither GM
+                    // would laugh at: contract and age count, not only OVR.
+                    // The one drawn if he fits, else anyone on his team who does.
+                    const fits = (id: string) => {
+                        const [a, b] = [playerValue(players[p1Id]), playerValue(players[id])];
+                        return similar(id) && Math.min(a, b) >= Math.max(a, b) * CPU_TRADE_FAIRNESS
+                            && evaluateTradeLegality(team1, [p1Id], team2, [id], players, gamesPlayed).legal;
+                    };
+                    const options = fits(p2Id) ? [p2Id] : team2.roster.filter(fits);
+                    p2Id = options[Math.floor(Math.random() * options.length)];
+                }
+                if (p2Id && similar(p2Id)) {
                     // Re-sort by OVR after the swap, not a plain append — roster
                     // order is the rotation order getGameRatings reads from
                     // (top 8), so an unsorted append can bury the incoming

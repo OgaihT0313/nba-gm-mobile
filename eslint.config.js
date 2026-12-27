@@ -14,7 +14,7 @@ module.exports = defineConfig([
   expoConfig,
   {
     // Builds and generated output: dist (expo export), .check (npm run check).
-    ignores: ['dist/*', '.check/*', '.expo/*', 'web-build/*'],
+    ignores: ['dist/*', '.check/*', '.expo/*', 'web-build/*', '.claude/**'],
   },
   {
     // The React Compiler's rules. The app does not run the compiler (app.json

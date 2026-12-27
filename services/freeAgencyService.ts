@@ -12,6 +12,8 @@ import { personalityOf } from './personalityService';
 // 530 players, so if the CPU refilled every roster to the brim there'd be
 // nothing left on the market.
 const CPU_TARGET_ROSTER = 14;
+/** After the market, a CPU team below this fills up at the minimum from whoever is left. */
+const CPU_FLOOR_ROSTER = 12;
 
 type PlayerMap = { [key: string]: Player };
 
@@ -471,6 +473,17 @@ export const runCpuFreeAgency = (
             }
         }
     }
+
+    // Pass 3: depth. Two injuries used to leave a CPU team that ended the summer
+    // with 8 or 9 players short of a rotation.
+    cpuIdx.forEach(i => {
+        while (workTeams[i].roster.length < CPU_FLOOR_ROSTER) {
+            const left = pool.filter(p => p.birdTeamId !== userTeamId && p.salary <= MINIMUM_CONTRACT);
+            const pick = pickBestForTeam(workTeams[i], left, updatedPlayers);
+            if (!pick) break;
+            sign(i, pick, 1);
+        }
+    });
 
     // Merge back onto the original team objects (preserving every other field
     // the caller set on them).

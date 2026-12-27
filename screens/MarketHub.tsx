@@ -183,6 +183,48 @@ const MarketHub: React.FC<MarketHubProps> = ({
     );
   };
 
+  // After the deadline nothing can be traded: say so and when it reopens,
+  // instead of a builder whose every button ends in "o prazo já passou".
+  const renderClosedTrades = () => {
+    const notice = (
+      <Panel bar={COLORS.bad}>
+        <SectionLabel color={COLORS.bad}>Prazo encerrado</SectionLabel>
+        <BodyText style={{ marginTop: 6 }}>
+          As trocas desta temporada acabaram no jogo {tradeDeadlineGame()}. Elas voltam na offseason, com o Draft. Até lá, o elenco é este: dá para mudar a rotação e observar jogadores para o verão.
+        </BodyText>
+        <View style={{ flexDirection: landscape ? 'column' : 'row', gap: 8, marginTop: 12 }}>
+          <GhostButton filled label="Abrir Scout" onPress={() => onChangeTab('scout')} style={landscape ? undefined : { flex: 1 }} />
+        </View>
+      </Panel>
+    );
+    const picks = userTeam ? <PickAssets team={userTeam} teams={season.teams} currentDraft={currentDraft} /> : null;
+    if (desktop) {
+      return (
+        <DPage>
+          <DTitle eyebrow="Mercado" title="Trocas" />
+          <Cols style={{ marginTop: 20, maxWidth: 1200 }}>
+            <Col>{picks}</Col>
+            <Col width={380}>{notice}</Col>
+          </Cols>
+        </DPage>
+      );
+    }
+    if (landscape) {
+      return (
+        <LandscapeColumns>
+          <LandscapeScrollCol flex={1}>{picks ? <Panel padding={14}>{picks}</Panel> : null}</LandscapeScrollCol>
+          <LandscapeScrollCol width={narrow ? 225 : 260}>{notice}</LandscapeScrollCol>
+        </LandscapeColumns>
+      );
+    }
+    return (
+      <Screen>
+        <TabHeader eyebrow="Trocas" title="Voltam na offseason" />
+        <Body top={SPACE.sm}><View style={{ gap: 12 }}>{notice}{picks}</View></Body>
+      </Screen>
+    );
+  };
+
   const renderClosedDraft = () => {
     const nextDraft = (
       <>
@@ -278,6 +320,9 @@ const MarketHub: React.FC<MarketHubProps> = ({
     );
   };
 
+  const tradeDaysLeft = Math.max(0, tradeDeadlineGame() - season.gamesPlayed);
+  const tradeOffseason = season.status === 'draft' || season.status === 'free_agency';
+
   const renderBody = () => {
     if (activeTab === 'scout') {
       return (
@@ -309,13 +354,14 @@ const MarketHub: React.FC<MarketHubProps> = ({
       }
       return renderClosedDraft();
     }
+    if (!tradeOffseason && tradeDaysLeft === 0) return renderClosedTrades();
     return (
       <TradeCenter
         teams={season.teams}
         players={season.players}
         userTeamId={season.userTeamId}
         gamesPlayed={season.gamesPlayed}
-        offseason={season.status === 'draft' || season.status === 'free_agency'}
+        offseason={tradeOffseason}
         currentDraft={currentDraft}
         onTradeExecute={onTradeExecute}
         offers={season.tradeOffers || []}
@@ -329,8 +375,6 @@ const MarketHub: React.FC<MarketHubProps> = ({
     );
   };
 
-  const tradeDaysLeft = Math.max(0, tradeDeadlineGame() - season.gamesPlayed);
-  const tradeOffseason = season.status === 'draft' || season.status === 'free_agency';
   const tradeDeadlineShort = tradeOffseason
     ? 'Trocas na offseason'
     : tradeDaysLeft > 0

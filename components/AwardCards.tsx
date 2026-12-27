@@ -145,7 +145,7 @@ export const ChampionHero: React.FC<ChampionHeroProps> = ({ team, gmTitles }) =>
       <View className="flex-row items-center" style={{ gap: 12, marginTop: 10 }}>
         <TeamBadge teamId={team.id} width={52} height={52} />
         <View style={landscape ? { flex: 1, minWidth: 0 } : { flex: 1 }}>
-          <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 28, lineHeight: 28, color: COLORS.text, textTransform: 'uppercase' }}>{getTeamNickname(team)}</Text>
+          <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 28, lineHeight: 34, color: COLORS.text, textTransform: 'uppercase' }}>{getTeamNickname(team)}</Text>
           {typeof gmTitles === 'number' ? (
             <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.2, color: COLORS.gold, marginTop: 3, textTransform: 'uppercase' }}>
               Seu {gmTitles}º título como GM

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { View, Text } from 'react-native';
 import { Team, Coach } from '../types';
 import { coachOf } from '../constants';
-import { coachFit, reputation, generateCandidates } from '../services/coachService';
+import { COACH_STYLE_LABEL, coachFit, reputation, generateCandidates } from '../services/coachService';
 import Icon from './Icon';
 import { MonoLabel, Panel, CtaButton, GhostButton, BodyText } from './ui/kit';
 import { COLORS, FONT, RADIUS, withAlpha, themeMode } from '../src/theme/tokens';
@@ -40,7 +40,7 @@ const CoachCard: React.FC<{ coach: Coach; team: Team; onPress?: () => void; acti
       <View className="flex-row items-start justify-between" style={{ gap: 12 }}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={{ fontFamily: FONT.cond800, fontSize: 22, lineHeight: 22, color: COLORS.text }}>{coach.name}</Text>
-          <Text style={{ fontFamily: FONT.body500, fontSize: 12.5, color: COLORS.dim, marginTop: 4 }}>{coach.age} anos · {coach.style} · Reputação {reputation(coach)}</Text>
+          <Text style={{ fontFamily: FONT.body500, fontSize: 12.5, color: COLORS.dim, marginTop: 4 }}>{coach.age} anos · {COACH_STYLE_LABEL[coach.style] ?? coach.style} · Reputação {reputation(coach)}</Text>
         </View>
         <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1, color: meta.color, textTransform: 'uppercase' }}>{meta.label}</Text>
       </View>

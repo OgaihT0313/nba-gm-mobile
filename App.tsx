@@ -1,6 +1,6 @@
 import './global.css';
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { View, BackHandler } from 'react-native';
+import { AppState, View, BackHandler } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFonts } from 'expo-font';
@@ -310,18 +310,34 @@ export default function App() {
   // game isn't part of SeasonState, so closing the app mid-game resumes before
   // tip-off.
   const lastSimSaveRef = useRef(0);
+  /** The state not written yet, with the slot it belongs to. */
+  const unsaved = useRef<{ season: SeasonState; slot: GmSlot } | null>(null);
+  const flushSave = useCallback(() => {
+    if (!unsaved.current) return;
+    saveGame(unsaved.current.season, unsaved.current.slot);
+    unsaved.current = null;
+  }, []);
   useEffect(() => {
     if (!season) return;
+    unsaved.current = { season, slot: activeSlot };
     if (isSimulating) {
       const now = Date.now();
       if (now - lastSimSaveRef.current < SIM_SAVE_INTERVAL) return;
       lastSimSaveRef.current = now;
-      saveGame(season, activeSlot);
+      flushSave();
       return;
     }
-    const t = setTimeout(() => saveGame(season, activeSlot), 400);
+    const t = setTimeout(flushSave, 400);
     return () => clearTimeout(t);
-  }, [season, isSimulating, activeSlot]);
+  }, [season, isSimulating, activeSlot, flushSave]);
+
+  // Leaving the app: what the debounce still holds is written at once, the
+  // phone may close it. Only that: an idle copy (a second browser tab) must not
+  // write its old season over a newer one.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => { if (state !== 'active') flushSave(); });
+    return () => sub.remove();
+  }, [flushSave]);
 
   // Home's slot cards. The slot on screen is summarized from memory (the file
   // can be up to a debounce behind); the others are read from disk, once per
@@ -332,13 +348,14 @@ export default function App() {
     [view === 'home', activeSlot, slotsVersion],
   );
 
-  // Switching slots: the slot on screen is already written (autosave), so the
-  // other one simply replaces it. Both state changes land in one render, so the
+  // Switching slots: the slot on screen is written now (its autosave may still
+  // be waiting), then the other one replaces it. Both state changes land in one render, so the
   // autosave never pairs one slot's season with the other's file.
   const openSlot = (slot: GmSlot) => {
     if (slot === activeSlot && season) { setView('simulation'); return; }
     const loaded = loadGame(slot);
     if (!loaded) { addNotification('Não foi possível abrir esse save.', 'error'); return; }
+    flushSave();
     setIsSimulating(false);
     setWatchGame(null);
     setTradePartnerId(null);
@@ -359,6 +376,7 @@ export default function App() {
   };
 
   const removeSlot = (slot: GmSlot) => {
+    if (unsaved.current?.slot === slot) unsaved.current = null;
     deleteSave(slot);
     if (slot === activeSlot) {
       setIsSimulating(false);
@@ -436,7 +454,9 @@ export default function App() {
   // isn't simulated a second time with a different outcome — everything else
   // (records, box score, morale, injuries, trade offers, calendar checkpoints)
   // proceeds exactly like a normal day advance.
-  const finishWatchGame = (scoreHome: number, scoreAway: number, minutes?: { [playerId: string]: number }) => {
+  const finishWatchGame = (
+    scoreHome: number, scoreAway: number, minutes?: { [playerId: string]: number }, box?: PinnedGameResult['box'],
+  ) => {
     if (!season || !watchGame) return;
     // The final buzzer of a game you watched: a win buzzes, a loss taps.
     const userWon = (scoreHome > scoreAway ? watchGame.home.id : watchGame.away.id) === season.userTeamId;
@@ -451,6 +471,7 @@ export default function App() {
       scoreHome,
       scoreAway,
       minutes,
+      box,
     };
     const { season: next, effects, fired } = simulateOneDay(season, pinned);
     effects.forEach(applyEffect);

@@ -125,7 +125,7 @@ const StandingsTable: React.FC<StandingsTableProps> = ({
             const losses = t.losses || 0;
             const isUser = t.id === userTeamId;
             const isRivalTeam = !isUser && rivalIds.includes(t.id);
-            const diff = t.stats ? (t.stats.ppg ?? 0) - (t.stats.oppg ?? 0) : 0;
+            const diff = t.stats ? Math.round(((t.stats.ppg ?? 0) - (t.stats.oppg ?? 0)) * 10) / 10 || 0 : 0;
             const seedColor = !hasGames ? COLORS.dim : seed <= cuts.direct ? COLORS.text : cuts.playIn && seed <= cuts.playIn ? COLORS.muted : COLORS.faint;
             const cut = hasGames && seed === cuts.direct ? COLORS.text : hasGames && seed === cuts.playIn ? playInCutColor : COLORS.line;
             const last5 = showLast5 && schedule ? recentForm(schedule, t.id, 5) : [];
@@ -233,7 +233,7 @@ const StandingsTable: React.FC<StandingsTableProps> = ({
         const losses = t.losses || 0;
         const isUser = t.id === userTeamId;
         const isRivalTeam = !isUser && rivalIds.includes(t.id);
-        const diff = t.stats ? (t.stats.ppg ?? 0) - (t.stats.oppg ?? 0) : 0;
+        const diff = t.stats ? Math.round(((t.stats.ppg ?? 0) - (t.stats.oppg ?? 0)) * 10) / 10 || 0 : 0;
         const seedColor = !hasGames ? COLORS.dim : seed <= cuts.direct ? COLORS.text : cuts.playIn && seed <= cuts.playIn ? COLORS.muted : COLORS.faint;
         const cut = hasGames && seed === cuts.direct ? COLORS.text : hasGames && seed === cuts.playIn ? '#4A4950' : COLORS.line;
         const last5 = schedule ? recentForm(schedule, t.id, 5) : [];

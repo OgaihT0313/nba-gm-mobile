@@ -70,7 +70,7 @@ const ScoutAdvisor: React.FC<ScoutAdvisorProps> = ({ userTeam, teams, players, o
         disabled={alwaysOpen}
         onPress={() => setOpen((v) => !v)}
         className="flex-row items-center"
-        style={{ gap: 10, minHeight: landscape ? LAYOUT.touch : undefined }}
+        style={{ gap: 10, minHeight: LAYOUT.touch }}
       >
         <Icon name="scout" size={18} color={accent.primary} />
         <View style={{ flex: 1, minWidth: 0 }}>

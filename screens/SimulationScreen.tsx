@@ -1449,7 +1449,7 @@ const SimulationScreen: React.FC<SimulationScreenProps> = ({
             <View className="flex-row items-center justify-between">
               <Text style={[TYPE.label, { color: COLORS.muted }]}>Calendário</Text>
               {onOpenCalendar ? (
-                <Pressable accessibilityRole="button" accessibilityLabel="Ver o calendário completo" onPress={onOpenCalendar} hitSlop={{ top: 12, bottom: 12, left: 8 }} className="active:opacity-70">
+                <Pressable accessibilityRole="button" accessibilityLabel="Ver o calendário completo" onPress={onOpenCalendar} className="active:opacity-70" style={{ minHeight: LAYOUT.touch, marginVertical: -14, paddingLeft: 16, justifyContent: 'center' }}>
                   <Text style={[TYPE.label, { color: COLORS.text }]}>Ver tudo ›</Text>
                 </Pressable>
               ) : null}

@@ -249,7 +249,7 @@ const MyTeamHub: React.FC<MyTeamHubProps> = ({
         gap: 6,
         paddingHorizontal: 11,
         paddingVertical: 6,
-        minHeight: landscape ? LAYOUT.touch : undefined,
+        minHeight: desktop ? undefined : LAYOUT.touch,
         borderRadius: RADIUS.control,
         backgroundColor: COLORS.panel,
         borderWidth: 1,
@@ -951,7 +951,7 @@ const MyTeamHub: React.FC<MyTeamHubProps> = ({
             {/* --------------------------------------------------- the five */}
             <View style={{ gap: 9 }}>
               <SectionLabel right={
-                <Pressable onPress={() => setTab('rotation')} accessibilityRole="button" hitSlop={8}>
+                <Pressable onPress={() => setTab('rotation')} accessibilityRole="button" accessibilityLabel="Editar o quinteto titular" style={{ minHeight: LAYOUT.touch, marginVertical: -15, paddingLeft: 16, justifyContent: 'center' }}>
                   <Text style={{ fontFamily: FONT.cond700, fontSize: 12, letterSpacing: 1.2, color: COLORS.east }}>EDITAR</Text>
                 </Pressable>
               }>

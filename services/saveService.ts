@@ -69,11 +69,10 @@ const readSlot = (slot: GmSlot): { season: SeasonState | null; trouble: SaveTrou
 export const loadGame = (slot: GmSlot = activeSlot()): SeasonState | null => readSlot(slot).season;
 
 // Writes never overlap (the phone writes through a temp file): while one is
-// in flight the newest state waits, and states in between are skipped. Each
-// state carries its slot, so a write queued before a slot switch still lands
-// in the slot it came from.
+// in flight the newest state of each slot waits, and states in between are
+// skipped, so a write queued before a slot switch still lands in its own slot.
 let writing = false;
-let queued: { season: SeasonState; slot: GmSlot } | null = null;
+const queued = new Map<GmSlot, SeasonState>();
 // Bumped by deleteSave, so a write that was already in flight when the save
 // was deleted removes what it just wrote instead of resurrecting it. One count
 // per slot: with a single one, deleting slot 2 while slot 1 was being written
@@ -82,9 +81,9 @@ const generation: Record<GmSlot, number> = { 1: 0, 2: 0, 3: 0 };
 
 const flush = async () => {
   writing = true;
-  while (queued) {
-    const { season, slot } = queued;
-    queued = null;
+  while (queued.size) {
+    const [slot, season] = queued.entries().next().value!;
+    queued.delete(slot);
     const gen = generation[slot];
     let text = '';
     try {
@@ -102,12 +101,12 @@ const flush = async () => {
 };
 
 export const saveGame = (season: SeasonState, slot: GmSlot = activeSlot()): void => {
-  queued = { season, slot };
+  queued.set(slot, season);
   if (!writing) flush();
 };
 
 export const deleteSave = (slot: GmSlot = activeSlot()): void => {
-  if (queued?.slot === slot) queued = null;
+  queued.delete(slot);
   generation[slot]++;
   removeSave(storageOf(slot));
   reportSave(slot, null);

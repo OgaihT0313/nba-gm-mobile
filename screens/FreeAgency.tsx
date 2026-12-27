@@ -297,15 +297,6 @@ const FreeAgency: React.FC<FreeAgencyProps> = ({ season, onSign, onStartSeason }
               </Panel>
             </View>
 
-            {ownCount > 0 ? (
-              <Panel padding={10} radius={12} bar={COLORS.good}>
-                <BodyText size={12}>
-                  {ownCount === 1 ? '1 jogador seu quer' : `${ownCount} jogadores seus querem`} renovar. Você tem a preferência e pode
-                  passar do teto para mantê-los — quem você não recontratar vai ao mercado quando a temporada começar.
-                </BodyText>
-              </Panel>
-            ) : null}
-
             <View style={{ backgroundColor: COLORS.surface, borderRadius: 14, padding: 10, gap: 6 }}>
               <View style={{ gap: 2 }}>
                 <Text style={[TYPE.label, { color: COLORS.muted }]}>Posição</Text>
@@ -324,9 +315,11 @@ const FreeAgency: React.FC<FreeAgencyProps> = ({ season, onSign, onStartSeason }
                       >
                         <View
                           style={{
-                            height: 34,
-                            paddingHorizontal: 10,
+                            height: 36,
+                            minWidth: LAYOUT.touch,
+                            paddingHorizontal: 6,
                             borderRadius: 9,
+                            alignItems: 'center',
                             justifyContent: 'center',
                             backgroundColor: active ? COLORS.ctaFill : COLORS.surface2,
                           }}
@@ -377,6 +370,15 @@ const FreeAgency: React.FC<FreeAgencyProps> = ({ season, onSign, onStartSeason }
                 </View>
               </View>
             </View>
+
+            {ownCount > 0 ? (
+              <Panel padding={10} radius={12} bar={COLORS.good}>
+                <BodyText size={12}>
+                  {ownCount === 1 ? '1 jogador seu quer' : `${ownCount} jogadores seus querem`} renovar. Você tem a preferência e pode
+                  passar do teto para mantê-los — quem você não recontratar vai ao mercado quando a temporada começar.
+                </BodyText>
+              </Panel>
+            ) : null}
 
             <BodyText size={12} color={COLORS.dim}>
               Contratos expiraram pela liga inteira. Quem ninguém pôde pagar baixou o pedido. Reforce o {getTeamNickname(userTeam)} antes de começar a nova temporada.

@@ -5,8 +5,8 @@
 // Anything that runs the league for more than a day is done in small chunks on
 // timers, like the GM's day loop: RN has no worker thread, and a season in one
 // call would freeze the screen for seconds on a phone.
-import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, Pressable, BackHandler } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, View, Text, Pressable, BackHandler } from 'react-native';
 
 import { COLORS, FONT } from '../../src/theme/tokens';
 import { getTeamNickname } from '../../constants';
@@ -93,17 +93,31 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
 
   // Autosave: debounced; during a run, at most every SAVE_EVERY.
   const lastSave = useRef(0);
+  const unsaved = useRef<CareerState | null>(null);
+  const flushSave = useCallback(() => {
+    if (!unsaved.current) return;
+    saveCareer(unsaved.current);
+    unsaved.current = null;
+  }, []);
   useEffect(() => {
     if (!career) return;
+    unsaved.current = career;
     if (run) {
       if (Date.now() - lastSave.current < SAVE_EVERY) return;
       lastSave.current = Date.now();
-      saveCareer(career);
+      flushSave();
       return;
     }
-    const t = setTimeout(() => saveCareer(career), 400);
+    const t = setTimeout(flushSave, 400);
     return () => clearTimeout(t);
-  }, [career, run]);
+  }, [career, run, flushSave]);
+
+  // Leaving the app, or the mode: written at once instead of after the debounce.
+  // Only what is still waiting: an idle copy must not write over a newer one.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => { if (state !== 'active') flushSave(); });
+    return () => { sub.remove(); flushSave(); };
+  }, [flushSave]);
 
   // The pre-draft season runs by itself while you're at the combine.
   useEffect(() => {
@@ -152,6 +166,7 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
   };
 
   const begin = (c: CareerCreation) => {
+    unsaved.current = null;
     deleteCareer();
     setUnreadable(false);
     const fresh = newCareer(c, pendingEra);
@@ -200,10 +215,12 @@ const CareerApp: React.FC<{ onExit: () => void }> = ({ onExit }) => {
     }, 60);
   };
 
-  const finishGame = (scoreHome: number, scoreAway: number, minutes?: { [id: string]: number }) => {
+  const finishGame = (
+    scoreHome: number, scoreAway: number, minutes?: { [id: string]: number }, box?: { [id: string]: { pts: number; ast: number } },
+  ) => {
     if (!career || !game) return;
     const results = momentResults.current;
-    setCareer(simDay(career, { pinned: { homeTeamId: game.homeId, awayTeamId: game.awayId, scoreHome, scoreAway, minutes }, results }));
+    setCareer(simDay(career, { pinned: { homeTeamId: game.homeId, awayTeamId: game.awayId, scoreHome, scoreAway, minutes, box }, results }));
     setGame(null);
     setView('play');
   };

@@ -478,7 +478,7 @@ const TradeCenter: React.FC<TradeCenterProps> = ({
     <Panel style={{ gap: 8 }}>
       <View className="flex-row justify-between items-center">
         <MonoLabel size={9}>Negociáveis</MonoLabel>
-        <Pressable accessibilityRole="button" onPress={() => setBlockSheet(true)} hitSlop={8}>
+        <Pressable accessibilityRole="button" onPress={() => setBlockSheet(true)} style={{ minHeight: LAYOUT.touch, marginVertical: -14, paddingLeft: 16, justifyContent: 'center' }}>
           <Text style={{ fontFamily: FONT.cond700, fontSize: 12.5, color: COLORS.textSoft }}>Editar lista ›</Text>
         </Pressable>
       </View>
