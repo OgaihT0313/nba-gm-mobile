@@ -536,8 +536,45 @@ const BALL_HANDOFF = 0.12;
 const MIN_GAP = 2.1;
 /** Extra clearance between a shooter and his contester so raised arms never clip. */
 const CONTEST_GAP = 2.45;
+/** Intentional body-to-body contact (post-up backdown, box-out seal). */
+const CONTACT_GAP = 2.0;
+/** Minimum clearance in a crowded paint (>2 bodies) for non-contact pairs. */
+const PAINT_CROWD_GAP = 2.65;
+/** Hard floor between any two player centers so crossing bodies never clip. */
+const HARD_MIN_GAP = 1.66;
+/** Max per-frame separation adjustment (ft) to avoid visible lateral snaps. */
+const MAX_SEP_STEP = 0.24;
+/** Look-ahead window (s) to start steering crossing pairs aside smoothly. */
+const AVOID_HORIZON = 0.45;
+/** Minimum horizontal clearance (ft) from a dribbled ball to any opponent's center. */
+const BALL_DEF_CLEAR = 1.36;
 /** A shoe squeak at most this often, anywhere on the floor. */
 const SQUEAK_EVERY = 0.35;
+
+/** Target separation gap (ft) for a pair of players, hoisted out of useFrame to avoid closures. */
+const pairGapFor = (
+  a: CourtState['players'][number],
+  b: CourtState['players'][number],
+  paintHome: number,
+  paintAway: number,
+): number => {
+  const aFinish = a.action === 'shot' || a.action === 'layup' || a.action === 'dunk' || a.action === 'hang';
+  const bFinish = b.action === 'shot' || b.action === 'layup' || b.action === 'dunk' || b.action === 'hang';
+  const contestPair = (aFinish && b.action === 'contest') || (bFinish && a.action === 'contest');
+  const postContact = a.side !== b.side
+    && ((a.action === 'post' && b.action === 'post_d') || (b.action === 'post' && a.action === 'post_d'));
+  const boxOutContact = a.side !== b.side && !aFinish && !bFinish
+    && (a.action === 'box_out' || b.action === 'box_out');
+  const inCrowdedPaint = (paintHome > 2 && a.x >= 27.5 && b.x >= 27.5 && Math.abs(a.z) <= 9.5 && Math.abs(b.z) <= 9.5)
+    || (paintAway > 2 && a.x <= -27.5 && b.x <= -27.5 && Math.abs(a.z) <= 9.5 && Math.abs(b.z) <= 9.5);
+  return contestPair
+    ? (inCrowdedPaint ? Math.max(CONTEST_GAP, PAINT_CROWD_GAP) : CONTEST_GAP)
+    : (postContact || boxOutContact)
+      ? CONTACT_GAP
+      : inCrowdedPaint
+        ? PAINT_CROWD_GAP
+        : MIN_GAP;
+};
 
 function PlayersAndBall({
   home, away, courtRef, bodies, onSound, slow = 1, profile,
@@ -553,6 +590,12 @@ function PlayersAndBall({
   const simTime = useRef(0);
   const sep = useMemo(() => Array.from({ length: 10 }, () => ({ x: 0, z: 0 })), []);
   const push = useMemo(() => Array.from({ length: 10 }, () => ({ x: 0, z: 0 })), []);
+  const prevRaw = useMemo(() => Array.from({ length: 10 }, () => ({ x: 0, z: 0 })), []);
+  const velRaw = useMemo(() => Array.from({ length: 10 }, () => ({ x: 0, z: 0 })), []);
+  // Locked world-space lateral normal per (i,k) pair so crossing bodies never flip sides mid-pass.
+  const pairNx = useMemo(() => new Float32Array(100), []);
+  const pairNz = useMemo(() => new Float32Array(100), []);
+  const rawInit = useRef(false);
   const shadowMat = useMemo(() => new THREE.MeshBasicMaterial({
     map: buildShadowTexture(),
     transparent: true,
@@ -617,7 +660,8 @@ function PlayersAndBall({
     right: new THREE.Vector3(), left: new THREE.Vector3(), target: new THREE.Vector3(), from: new THREE.Vector3(),
     handBall: new THREE.Vector3(), dirBall: new THREE.Vector3(),
     ftBall: { mode: 'two_hands', bounceH: 1, twoHandBlend: 1 } as FreeThrowBallOut,
-    owner: -2, mode: 'loose' as string, blend: 1, blendDur: BALL_HANDOFF, lastY: 0, lastVy: 0, lastSqueak: 0,
+    owner: -2, mode: 'loose' as string, blend: 1, blendDur: BALL_HANDOFF, blendArc: 0, blendChestY: 0,
+    lastY: 0, lastVy: 0, lastSqueak: 0,
   }), []);
 
   useFrame((_, realDt) => {
@@ -631,33 +675,177 @@ function PlayersAndBall({
 
     let squeaked = false;
     const n = court.players.length;
-    for (let i = 0; i < n; i++) { push[i].x = 0; push[i].z = 0; }
-    for (let i = 0; i < n; i++) {
-      for (let k = i + 1; k < n; k++) {
-        const a = court.players[i];
-        const b = court.players[k];
-        const dx = a.x - b.x;
-        const dz = a.z - b.z;
-        const d = Math.hypot(dx, dz);
-        const aFinish = a.action === 'shot' || a.action === 'layup' || a.action === 'dunk' || a.action === 'hang';
-        const bFinish = b.action === 'shot' || b.action === 'layup' || b.action === 'dunk' || b.action === 'hang';
-        const contestPair = (aFinish && b.action === 'contest') || (bFinish && a.action === 'contest');
-        const gap = contestPair ? CONTEST_GAP : MIN_GAP;
-        if (d >= gap) continue;
-        const ux = d > 1e-3 ? dx / d : (i % 2 ? 1 : -1);
-        const uz = d > 1e-3 ? dz / d : 0;
-        const total = gap - d;
-        // Keep shooters/dunkers anchored to their rim alignment; push the contester clear instead.
-        const shareA = aFinish && !bFinish ? 0 : bFinish && !aFinish ? 1 : 0.5;
-        const shareB = 1 - shareA;
-        push[i].x += ux * total * shareA; push[i].z += uz * total * shareA;
-        push[k].x -= ux * total * shareB; push[k].z -= uz * total * shareB;
+    let paintHome = 0;
+    let paintAway = 0;
+    const invRealDt = 1 / Math.max(1 / 120, realDt);
+    if (snap || !rawInit.current) {
+      pairNx.fill(0);
+      pairNz.fill(0);
+      for (let i = 0; i < n; i++) {
+        prevRaw[i].x = court.players[i].x;
+        prevRaw[i].z = court.players[i].z;
+        velRaw[i].x = 0;
+        velRaw[i].z = 0;
+      }
+      rawInit.current = true;
+    } else {
+      for (let i = 0; i < n; i++) {
+        const vxNow = (court.players[i].x - prevRaw[i].x) * invRealDt;
+        const vzNow = (court.players[i].z - prevRaw[i].z) * invRealDt;
+        velRaw[i].x += (vxNow - velRaw[i].x) * 0.5;
+        velRaw[i].z += (vzNow - velRaw[i].z) * 0.5;
+        prevRaw[i].x = court.players[i].x;
+        prevRaw[i].z = court.players[i].z;
       }
     }
-    const ease = snap ? 1 : Math.min(1, realDt * 10);
     for (let i = 0; i < n; i++) {
-      sep[i].x += (push[i].x - sep[i].x) * ease;
-      sep[i].z += (push[i].z - sep[i].z) * ease;
+      push[i].x = 0; push[i].z = 0;
+      const pl = court.players[i];
+      if (Math.abs(pl.z) <= 9.5) {
+        if (pl.x >= 27.5) paintHome++;
+        else if (pl.x <= -27.5) paintAway++;
+      }
+    }
+
+    // Pass 0: predictive lateral steering so crossing players open room early on a locked side.
+    if (!snap) {
+      for (let i = 0; i < n; i++) {
+        for (let k = i + 1; k < n; k++) {
+          const a = court.players[i];
+          const b = court.players[k];
+          const rawDx = a.x - b.x;
+          const rawDz = a.z - b.z;
+          const rawD = Math.hypot(rawDx, rawDz);
+          const pidx = i * 10 + k;
+          if (rawD > 7.5) {
+            pairNx[pidx] = 0;
+            pairNz[pidx] = 0;
+            continue;
+          }
+          const gap = pairGapFor(a, b, paintHome, paintAway);
+          const rvx = velRaw[i].x - velRaw[k].x;
+          const rvz = velRaw[i].z - velRaw[k].z;
+          const v2 = rvx * rvx + rvz * rvz;
+          if (v2 > 1.0) {
+            const tc = -(rawDx * rvx + rawDz * rvz) / v2;
+            if (tc > 0 && tc < AVOID_HORIZON) {
+              const cx = rawDx + rvx * tc;
+              const cz = rawDz + rvz * tc;
+              const cDist = Math.hypot(cx, cz);
+              if (cDist < gap + 0.35) {
+                if (pairNx[pidx] === 0 && pairNz[pidx] === 0) {
+                  const vLen = Math.sqrt(v2);
+                  let nx = -rvz / vLen;
+                  let nz = rvx / vLen;
+                  const side = cDist > 0.05 ? (cx * nx + cz * nz >= 0 ? 1 : -1) : ((i + k) % 2 ? 1 : -1);
+                  nx *= side;
+                  nz *= side;
+                  pairNx[pidx] = nx;
+                  pairNz[pidx] = nz;
+                }
+                const lead = smoothstep(1 - tc / AVOID_HORIZON);
+                const want = Math.max(0, (gap + 0.20) - cDist) * lead;
+                const aFinish = a.action === 'shot' || a.action === 'layup' || a.action === 'dunk' || a.action === 'hang';
+                const bFinish = b.action === 'shot' || b.action === 'layup' || b.action === 'dunk' || b.action === 'hang';
+                const shareA = aFinish && !bFinish ? 0 : bFinish && !aFinish ? 1 : 0.5;
+                const shareB = 1 - shareA;
+                push[i].x += pairNx[pidx] * want * shareA;
+                push[i].z += pairNz[pidx] * want * shareA;
+                push[k].x -= pairNx[pidx] * want * shareB;
+                push[k].z -= pairNz[pidx] * want * shareB;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Two static passes so 3+ bodies crowded in the paint settle to their target gaps without moving finishers.
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < n; i++) {
+        for (let k = i + 1; k < n; k++) {
+          const a = court.players[i];
+          const b = court.players[k];
+          const dx = (a.x + push[i].x) - (b.x + push[k].x);
+          const dz = (a.z + push[i].z) - (b.z + push[k].z);
+          const d = Math.hypot(dx, dz);
+          const gap = pairGapFor(a, b, paintHome, paintAway);
+          if (d >= gap) continue;
+          const pidx = i * 10 + k;
+          let ux: number;
+          let uz: number;
+          if (d < 0.45 && (pairNx[pidx] !== 0 || pairNz[pidx] !== 0)) {
+            ux = pairNx[pidx];
+            uz = pairNz[pidx];
+          } else if (d > 1e-3) {
+            ux = dx / d;
+            uz = dz / d;
+            if (pairNx[pidx] === 0 && pairNz[pidx] === 0) {
+              pairNx[pidx] = ux;
+              pairNz[pidx] = uz;
+            }
+          } else {
+            ux = (i + k) % 2 ? 1 : -1;
+            uz = 0;
+          }
+          const total = gap - d;
+          const aFinish = a.action === 'shot' || a.action === 'layup' || a.action === 'dunk' || a.action === 'hang';
+          const bFinish = b.action === 'shot' || b.action === 'layup' || b.action === 'dunk' || b.action === 'hang';
+          // Keep shooters/dunkers anchored to their rim alignment; push non-finishers clear instead.
+          const shareA = aFinish && !bFinish ? 0 : bFinish && !aFinish ? 1 : 0.5;
+          const shareB = 1 - shareA;
+          push[i].x += ux * total * shareA; push[i].z += uz * total * shareA;
+          push[k].x -= ux * total * shareB; push[k].z -= uz * total * shareB;
+        }
+      }
+    }
+    for (let i = 0; i < n; i++) {
+      if (snap) {
+        sep[i].x = push[i].x;
+        sep[i].z = push[i].z;
+      } else {
+        const dpx = push[i].x - sep[i].x;
+        const dpz = push[i].z - sep[i].z;
+        const dp = Math.hypot(dpx, dpz);
+        if (dp > 1e-5) {
+          const step = Math.min(MAX_SEP_STEP, dp * Math.min(1, realDt * 24));
+          sep[i].x += (dpx / dp) * step;
+          sep[i].z += (dpz / dp) * step;
+        }
+      }
+    }
+    // Hard floor guard (>= 1.66 ft) so no pair ever clips even on sudden sharp cuts.
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < n; i++) {
+        for (let k = i + 1; k < n; k++) {
+          const a = court.players[i];
+          const b = court.players[k];
+          const dx = (a.x + sep[i].x) - (b.x + sep[k].x);
+          const dz = (a.z + sep[i].z) - (b.z + sep[k].z);
+          const d = Math.hypot(dx, dz);
+          if (d >= HARD_MIN_GAP) continue;
+          const pidx = i * 10 + k;
+          let ux: number;
+          let uz: number;
+          if (d < 0.35 && (pairNx[pidx] !== 0 || pairNz[pidx] !== 0)) {
+            ux = pairNx[pidx];
+            uz = pairNz[pidx];
+          } else if (d > 1e-3) {
+            ux = dx / d;
+            uz = dz / d;
+          } else {
+            ux = (i + k) % 2 ? 1 : -1;
+            uz = 0;
+          }
+          const total = HARD_MIN_GAP - d;
+          const aFinish = a.action === 'shot' || a.action === 'layup' || a.action === 'dunk' || a.action === 'hang';
+          const bFinish = b.action === 'shot' || b.action === 'layup' || b.action === 'dunk' || b.action === 'hang';
+          const shareA = aFinish && !bFinish ? 0 : bFinish && !aFinish ? 1 : 0.5;
+          const shareB = 1 - shareA;
+          sep[i].x += ux * total * shareA; sep[i].z += uz * total * shareA;
+          sep[k].x -= ux * total * shareB; sep[k].z -= uz * total * shareB;
+        }
+      }
     }
     court.players.forEach((p, i) => {
       const rig = rigs[i];
@@ -679,6 +867,7 @@ function PlayersAndBall({
         action: p.action,
         actionT: p.actionT,
         variant: p.variant,
+        hand: p.hand,
         rimDist,
       })) squeaked = true;
     });
@@ -759,6 +948,16 @@ function PlayersAndBall({
           hold.target.y += liftY;
           hold.target.z += fz * 0.18;
         }
+      } else if (pl.action === 'shot' && pl.variant === 'hook') {
+        // Skyhook: gathers in both hands, then rides up in the sweeping right hand.
+        holdMode = 'hook';
+        const tAct = pl.actionT ?? 0;
+        const oneHand = tAct <= 0.14 ? 0 : smoothstep(Math.min(1, (tAct - 0.14) / 0.12));
+        hold.handBall.addVectors(hold.right, hold.left).multiplyScalar(0.5);
+        hold.handBall.x += fx * 0.16;
+        hold.handBall.z += fz * 0.16;
+        hold.dirBall.set(hold.right.x + fx * 0.12, hold.right.y + 0.16, hold.right.z + fz * 0.12);
+        hold.target.lerpVectors(hold.handBall, hold.dirBall, oneHand);
       } else if (pl.action === 'layup') {
         // Transfer from two-hand gather into the finishing hand from mid-rise onward.
         holdMode = 'layup';
@@ -779,11 +978,128 @@ function PlayersAndBall({
         hold.target.x += fx * 0.18;
         hold.target.y += liftY;
         hold.target.z += fz * 0.18;
+      } else if (pl.action === 'post') {
+        // Low-post outside-hand dribble, gathering into two hands as the spin begins.
+        holdMode = 'dribble';
+        const tAct = pl.actionT ?? 0;
+        const f = dribblePhase(t);
+        const dHand = pl.hand === 'left' ? hold.left : hold.right;
+        const handY = Math.max(BALL_R, dHand.y - BALL_R);
+        hold.dirBall.set(
+          dHand.x + fx * 0.18,
+          BALL_R + (handY - BALL_R) * (2 * f - 1) ** 2,
+          dHand.z + fz * 0.18,
+        );
+        if (tAct > 0.82) {
+          const gatherW = smoothstep(Math.min(1, (tAct - 0.82) / 0.18));
+          hold.handBall.addVectors(hold.right, hold.left).multiplyScalar(0.5);
+          hold.handBall.x += fx * 0.16;
+          hold.handBall.z += fz * 0.16;
+          hold.target.lerpVectors(hold.dirBall, hold.handBall, gatherW);
+        } else {
+          hold.target.copy(hold.dirBall);
+        }
       } else {
         holdMode = 'dribble';
         const f = dribblePhase(t);
-        const handY = Math.max(BALL_R, hold.right.y - BALL_R);
-        hold.target.set(hold.right.x + fx * 0.25, BALL_R + (handY - BALL_R) * (2 * f - 1) ** 2, hold.right.z + fz * 0.25);
+        const fBounce = (2 * f - 1) ** 2;
+        const px = pl.x + sep[owner].x;
+        const pz = pl.z + sep[owner].z;
+        const fpx = Math.sin(pl.rotY);
+        const fpz = Math.cos(pl.rotY);
+        if (pl.variant === 'cross' || pl.variant === 'between') {
+          // Continuous crossover/between-the-legs bounce spliced to dribblePhase at both ends.
+          const toLeft = pl.hand === 'left';
+          const fromHand = toLeft ? hold.right : hold.left;
+          const toHand = toLeft ? hold.left : hold.right;
+          const tAct = pl.actionT ?? 0;
+          const fromY = Math.max(BALL_R, fromHand.y - BALL_R);
+          const toY = Math.max(BALL_R, toHand.y - BALL_R);
+          let bx: number;
+          let bz: number;
+          if (pl.variant === 'between') {
+            // Bounce directly between the two planted feet (body center, 0.15 ft forward).
+            bx = px + fpx * 0.15;
+            bz = pz + fpz * 0.15;
+          } else {
+            // Crossover bounces under the hands' midpoint, capped <= 1.35 ft ahead of body center.
+            bx = (fromHand.x + toHand.x) * 0.5;
+            bz = (fromHand.z + toHand.z) * 0.5;
+            const fwdProj = (bx - px) * fpx + (bz - pz) * fpz;
+            if (fwdProj > 1.35) {
+              const pull = fwdProj - 1.35;
+              bx -= fpx * pull;
+              bz -= fpz * pull;
+            }
+          }
+
+          if (tAct < 0.12) {
+            const wIn = smoothstep(tAct / 0.12);
+            const yDrib = BALL_R + (fromY - BALL_R) * fBounce;
+            hold.target.set(fromHand.x, yDrib + (fromY - yDrib) * wIn, fromHand.z);
+          } else if (tAct <= 0.88) {
+            const s = (tAct - 0.12) / 0.76;
+            const u2 = Math.abs(2 * s - 1);
+            // Crisp V-bounce at s = 0.5 so downward->upward reversal fires the bounce sound.
+            const bh = 1 - (1 - u2) * (1 - u2);
+            if (s <= 0.5) {
+              const q = s * 2;
+              hold.target.set(
+                fromHand.x + (bx - fromHand.x) * q,
+                BALL_R + (fromY - BALL_R) * bh,
+                fromHand.z + (bz - fromHand.z) * q,
+              );
+            } else {
+              const q = (s - 0.5) * 2;
+              hold.target.set(
+                bx + (toHand.x - bx) * q,
+                BALL_R + (toY - BALL_R) * bh,
+                bz + (toHand.z - bz) * q,
+              );
+            }
+          } else {
+            const wOut = smoothstep((tAct - 0.88) / 0.12);
+            const yDrib = BALL_R + (toY - BALL_R) * fBounce;
+            hold.target.set(toHand.x, toY + (yDrib - toY) * wOut, toHand.z);
+          }
+        } else {
+          // Keep the dribbled ball directly under the active palm (no extra forward offset) so
+          // palm stays within 0.39 ft of the ball at the top and never enters the defender.
+          const dHand = pl.hand === 'left' ? hold.left : hold.right;
+          const handY = Math.max(BALL_R, dHand.y - BALL_R);
+          let h = fBounce;
+          if (pl.variant === 'hesi') {
+            const hesiHold = Math.sin(Math.PI * Math.max(0, Math.min(1, ((pl.actionT ?? 0) - 0.18) / 0.46)));
+            h += (0.86 - h) * hesiHold * 0.65;
+          }
+          hold.target.set(dHand.x, BALL_R + (handY - BALL_R) * h, dHand.z);
+        }
+        // Keep the dribbled ball at least 1.36 ft clear of every opposing defender's center.
+        for (let k = 0; k < n; k++) {
+          const opp = court.players[k];
+          if (opp.side === pl.side) continue;
+          const ox = opp.x + sep[k].x;
+          const oz = opp.z + sep[k].z;
+          const ddx = hold.target.x - ox;
+          const ddz = hold.target.z - oz;
+          const dd = Math.hypot(ddx, ddz);
+          if (dd < BALL_DEF_CLEAR) {
+            let ux: number;
+            let uz: number;
+            if (dd > 1e-3) {
+              ux = ddx / dd;
+              uz = ddz / dd;
+            } else {
+              const tx = px - ox;
+              const tz = pz - oz;
+              const tl = Math.hypot(tx, tz) || 1;
+              ux = tx / tl;
+              uz = tz / tl;
+            }
+            hold.target.x = ox + ux * BALL_DEF_CLEAR;
+            hold.target.z = oz + uz * BALL_DEF_CLEAR;
+          }
+        }
       }
     } else {
       // Lift the ball by its radius so it rests on the floor instead of in it.
@@ -792,9 +1108,17 @@ function PlayersAndBall({
     if (effectiveOwner !== hold.owner || holdMode !== hold.mode) {
       hold.from.copy(ball.position);
       const gap = hold.from.distanceTo(hold.target);
+      const directTransfer = !snap && hold.owner >= 0 && effectiveOwner >= 0
+        && effectiveOwner !== hold.owner && !b.inFlight && gap > 3;
+      hold.blendArc = 0;
+      hold.blendChestY = 0;
       // Scale handoff duration when switching hold modes (e.g. floor dribble -> gather/FT)
-      // so the ball never leaps > 1.2 ft in a single frame at 1x speed.
-      if (effectiveOwner === hold.owner && holdMode !== hold.mode) {
+      // or when possession jumps directly to another player without a pass (e.g. FT setup).
+      if (directTransfer) {
+        hold.blendDur = Math.min(0.7, Math.max(0.12, gap / 24));
+        hold.blendArc = Math.min(2.0, 0.7 + gap * 0.06);
+        hold.blendChestY = 4.2;
+      } else if (effectiveOwner === hold.owner && holdMode !== hold.mode) {
         hold.blendDur = holdMode === 'free_throw'
           ? Math.min(0.12, Math.max(0.09, gap / 20))
           : Math.min(0.18, Math.max(0.14, gap / 24));
@@ -806,9 +1130,22 @@ function PlayersAndBall({
       hold.mode = holdMode;
     }
     if (hold.blend < 1) {
-      hold.blend = Math.min(1, hold.blend + dt / hold.blendDur);
+      // If the free-throw shot gather begins before a ref-toss transfer finishes, end the blend early.
+      const ftGathering = hold.blendChestY > 0 && holdMode === 'free_throw'
+        && (court.players[effectiveOwner]?.actionT ?? 0) >= 0.20;
+      hold.blend = ftGathering ? 1 : Math.min(1, hold.blend + dt / hold.blendDur);
       const e = hold.blend * hold.blend * (3 - 2 * hold.blend);
       ball.position.lerpVectors(hold.from, hold.target, e);
+      if (hold.blendChestY > 0 && hold.blend < 1) {
+        const lift = Math.sin(Math.PI * e);
+        const baseY = ball.position.y;
+        const chestY = Math.max(baseY, hold.blendChestY);
+        ball.position.y = baseY + (chestY - baseY) * Math.min(1, lift * 1.6) + lift * hold.blendArc;
+      }
+      if (hold.blend >= 1) {
+        hold.blendArc = 0;
+        hold.blendChestY = 0;
+      }
     } else {
       ball.position.copy(hold.target);
     }

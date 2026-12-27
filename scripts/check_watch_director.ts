@@ -12,7 +12,7 @@
 //   cp -r data .check/data && node .check/scripts/check_watch_director.js
 import './harness';
 import { teamsData, playersData } from '../constants';
-import { buildFive, planQuarter, courtStateAt, quarterSeconds, breakRecovery, rotationAt, advanceClock, playMatchup, SCREEN_SPRINT, type Energy, type FiveOnCourt, type ShotStyle } from '../services/watchDirector';
+import { buildFive, planQuarter, courtStateAt, quarterSeconds, breakRecovery, rotationAt, advanceClock, playMatchup, SCREEN_SPRINT, type Energy, type FiveOnCourt, type ShotStyle, type DribbleVariant, type PassVariant, type PlayerState } from '../services/watchDirector';
 import type { WatchPlay, Player, LiveTactic } from '../types';
 import { simulationEngine, getRotationWeights, TIMEOUT_BONUS, TIMEOUT_RUN } from '../services/simulationService';
 
@@ -33,13 +33,22 @@ const check = (label: string, ok: boolean, detail = '') => {
 
 const ALL_STYLES: ShotStyle[] = [
   'catch_shoot', 'pull_up', 'step_back', 'free_throw',
+  'turnaround', 'hook',
   'right', 'left', 'reverse', 'floater',
   'one_hand', 'two_hand', 'hang',
 ];
 const styleCounts: Record<ShotStyle, number> = {
   catch_shoot: 0, pull_up: 0, step_back: 0, free_throw: 0,
+  turnaround: 0, hook: 0,
   right: 0, left: 0, reverse: 0, floater: 0,
   one_hand: 0, two_hand: 0, hang: 0,
+};
+
+const angleToRimDeg = (p: PlayerState): number => {
+  const hoopX = (p.side === 'home' ? 1 : -1) * 41.75;
+  const toRim = Math.atan2(hoopX - p.x, -p.z);
+  const diff = Math.abs(Math.atan2(Math.sin(p.rotY - toRim), Math.cos(p.rotY - toRim)));
+  return (diff * 180) / Math.PI;
 };
 
 for (const play of PLAYS) {
@@ -128,6 +137,12 @@ console.log('styles (160 Q): ' + ALL_STYLES.map((s) => `${s}=${styleCounts[s]}`)
   let shotsSeen = 0;
   let shotsTotal = 0;
   let cuts = 0;
+  const dribCounts: Record<DribbleVariant, number> = { normal: 0, protect: 0, cross: 0, between: 0, hesi: 0 };
+  const s2Counts = { post: 0, post_d: 0, closeout: 0, on_ball: 0, help: 0, box_out: 0 };
+  let badHandSwitch = 0;
+  let badHandDetail = '';
+  let badPostAngle = 0;
+  let minPostAngle = 180;
   for (const play of PLAYS) {
     for (let n = 0; n < 10; n++) {
       const plan = planQuarter({
@@ -153,9 +168,34 @@ console.log('styles (160 Q): ' + ALL_STYLES.map((s) => `${s}=${styleCounts[s]}`)
         if (step.cut) cuts++;
         else {
           for (let i = 0; i < 10; i++) {
-            const v = Math.hypot(st.players[i].x - prev.players[i].x, st.players[i].z - prev.players[i].z) / FRAME;
-            if (v > worstSpeed) { const ps = plan.possessions.find((q) => q.start <= t && t < q.end); worstSpeed = v; worstAt = `${play} ${st.players[i].name} t=${t.toFixed(1)}s` + (ps ? ` frac ${((t - ps.start) / (ps.end - ps.start)).toFixed(2)} ${ps.side} ${ps.end - ps.start}s` : ''); }
+            const cur = st.players[i];
+            const prv = prev.players[i];
+            const v = Math.hypot(cur.x - prv.x, cur.z - prv.z) / FRAME;
+            if (v > worstSpeed) { const ps = plan.possessions.find((q) => q.start <= t && t < q.end); worstSpeed = v; worstAt = `${play} ${cur.name} t=${t.toFixed(1)}s` + (ps ? ` frac ${((t - ps.start) / (ps.end - ps.start)).toFixed(2)} ${ps.side} ${ps.end - ps.start}s` : ''); }
+            // Dribble hand may only flip on cross/between or after a loose ball.
+            if (cur.action === 'dribble' && prv.action === 'dribble' && cur.playerId === prv.playerId
+              && prv.hand && cur.hand && prv.hand !== cur.hand
+              && cur.variant !== 'cross' && cur.variant !== 'between'
+              && !prev.ball.inFlight && !st.ball.inFlight) {
+              badHandSwitch++;
+              if (!badHandDetail) badHandDetail = `${play} ${cur.name} ${prv.hand}->${cur.hand} (${cur.variant}) at t=${t.toFixed(2)}s`;
+            }
           }
+        }
+        for (let i = 0; i < 10; i++) {
+          const cur = st.players[i];
+          if (cur.action === 'dribble' && cur.variant && cur.variant in dribCounts) {
+            dribCounts[cur.variant as DribbleVariant]++;
+          } else if (cur.action === 'post') {
+            s2Counts.post++;
+            const ang = angleToRimDeg(cur);
+            if (ang < minPostAngle) minPostAngle = ang;
+            if (ang <= 110) badPostAngle++;
+          } else if (cur.action === 'post_d') s2Counts.post_d++;
+          else if (cur.action === 'closeout') s2Counts.closeout++;
+          else if (cur.action === 'on_ball') s2Counts.on_ball++;
+          else if (cur.action === 'help') s2Counts.help++;
+          else if (cur.action === 'box_out') s2Counts.box_out++;
         }
         prev = st;
       }
@@ -168,9 +208,18 @@ console.log('styles (160 Q): ' + ALL_STYLES.map((s) => `${s}=${styleCounts[s]}`)
   check('screen speed is a sprint, not a teleport', worstSpeed <= SCREEN_SPRINT * 1.05, `${worstSpeed.toFixed(1)} ft/s (${worstAt})`);
   check('every shot is on screen', shotsSeen === shotsTotal, `${shotsSeen}/${shotsTotal}`);
   check('quarter fits a watchable length', avgQ >= 90 && avgQ <= 240, `${avgQ.toFixed(0)} s`);
+  const ALL_DRIB: DribbleVariant[] = ['normal', 'protect', 'cross', 'between', 'hesi'];
+  check('every dribble variant appears', ALL_DRIB.every((d) => dribCounts[d] > 0),
+    ALL_DRIB.filter((d) => dribCounts[d] === 0).join(','));
+  check('every Stage 2 action appears', Object.values(s2Counts).every((c) => c > 0),
+    Object.entries(s2Counts).filter(([, c]) => c === 0).map(([k]) => k).join(','));
+  check('dribble hand never switches without cross/between/loose ball', badHandSwitch === 0, `${badHandSwitch} (${badHandDetail})`);
+  check('post player stays back-to-rim (>110 deg)', s2Counts.post > 0 && badPostAngle === 0, `bad=${badPostAngle} min=${minPostAngle.toFixed(1)}deg`);
   console.log(`pacing: max on-screen speed ${worstSpeed.toFixed(1)} ft/s between cuts (limit ${SCREEN_SPRINT}); `
     + `quarter ${avgQ.toFixed(0)} s real at 1x (${Math.min(...quarterReal).toFixed(0)}-${Math.max(...quarterReal).toFixed(0)}); `
     + `${(cuts / quarterReal.length).toFixed(0)} cuts per quarter; shots on screen ${shotsSeen}/${shotsTotal}`);
+  console.log('stage2 frames: ' + ALL_DRIB.map((d) => `${d}=${dribCounts[d]}`).join(' ')
+    + ' | ' + Object.entries(s2Counts).map(([k, v]) => `${k}=${v}`).join(' '));
 }
 
 // Actions (PLANO-3D Etapa 4): every basket has its finish on screen before the
@@ -181,8 +230,10 @@ console.log('styles (160 Q): ' + ALL_STYLES.map((s) => `${s}=${styleCounts[s]}`)
 {
   let baskets = 0, finished = 0, contested = 0, passTrips = 0, passShown = 0, catchShown = 0, misses = 0, rebounded = 0;
   let reacted = 0, defDejected = 0, nonFtBaskets = 0, hangs = 0, hangShown = 0;
+  let badReleaseAngle = 0, badReleaseDetail = '', bounceBad = 0;
   let detChecked = false, detOk = true;
   const finishes: Record<string, number> = { shot: 0, layup: 0, dunk: 0 };
+  const passCounts: Record<PassVariant, number> = { chest: 0, bounce: 0, overhead: 0 };
   for (const play of PLAYS) {
     for (let n = 0; n < 10; n++) {
       const plan = planQuarter({
@@ -214,6 +265,16 @@ console.log('styles (160 Q): ' + ALL_STYLES.map((s) => `${s}=${styleCounts[s]}`)
         const at = [gather + (release - gather) * 0.5, release + (p.shotAt - release) * 0.5];
         const shooterIdx = (p.side === 'home' ? 0 : 5) + p.shooter;
         const defIdx = (p.side === 'home' ? 5 : 0) + p.shooter;
+        // Release facing: shooter must face the rim (<45 deg, hook <100 deg; reverse turns in air).
+        if (p.style !== 'reverse') {
+          const stRel = courtStateAt(plan, release, fiveHome, fiveAway)!;
+          const deg = angleToRimDeg(stRel.players[shooterIdx]);
+          const lim = p.style === 'hook' ? 100 : 45;
+          if (deg >= lim) {
+            badReleaseAngle++;
+            if (!badReleaseDetail) badReleaseDetail = `${play} ${p.style} ${deg.toFixed(1)}deg >= ${lim}`;
+          }
+        }
         if (p.made) {
           baskets++;
           finishes[p.finish ?? 'shot']++;
@@ -243,12 +304,29 @@ console.log('styles (160 Q): ' + ALL_STYLES.map((s) => `${s}=${styleCounts[s]}`)
         p.beats.forEach((b, k) => {
           if (!b.pass || b.handler === null) return;
           passTrips++;
-          const mid = b.t + (p.beats[k + 1].t - b.t) * 0.5;
+          const nextT = p.beats[k + 1].t;
+          const mid = b.t + (nextT - b.t) * 0.5;
           const st = courtStateAt(plan, mid, fiveHome, fiveAway)!;
-          if (st.players[(p.side === 'home' ? 0 : 5) + b.handler].action === 'pass' && st.ball.inFlight) passShown++;
+          const passerP = st.players[(p.side === 'home' ? 0 : 5) + b.handler];
+          if (passerP.action === 'pass' && st.ball.inFlight) passShown++;
+          const pv = passerP.variant as PassVariant | undefined;
+          if (pv && pv in passCounts) passCounts[pv]++;
+          if (pv === 'bounce') {
+            // Verify bounce pass dips below y < 0.6 exactly once (at ~60% of the flight).
+            let touches = 0;
+            let below = false;
+            for (let s = 1; s < 25; s++) {
+              const ts = b.t + ((nextT - b.t) * s) / 25;
+              const sb = courtStateAt(plan, ts, fiveHome, fiveAway)!;
+              const isLow = sb.ball.y < 0.6;
+              if (isLow && !below) touches++;
+              below = isLow;
+            }
+            if (touches !== 1) bounceBad++;
+          }
           const recv = p.beats[k + 1].handler;
           if (recv !== null && recv !== b.handler) {
-            const late = b.t + (p.beats[k + 1].t - b.t) * 0.7;
+            const late = b.t + (nextT - b.t) * 0.7;
             const stLate = courtStateAt(plan, late, fiveHome, fiveAway)!;
             const rp = stLate.players[(p.side === 'home' ? 0 : 5) + recv];
             if (rp.action === 'catch' && (rp.actionT ?? 0) > 0 && (rp.actionT ?? 0) < 1) catchShown++;
@@ -273,13 +351,22 @@ console.log('styles (160 Q): ' + ALL_STYLES.map((s) => `${s}=${styleCounts[s]}`)
   check('hang dunks show rim hang', hangShown === hangs, `${hangShown}/${hangs}`);
   check('every pass is shown', passShown === passTrips, `${passShown}/${passTrips}`);
   check('every pass has a catch', catchShown === passTrips, `${catchShown}/${passTrips}`);
+  check('every pass variant appears', passCounts.chest > 0 && passCounts.bounce > 0 && passCounts.overhead > 0,
+    `chest=${passCounts.chest} bounce=${passCounts.bounce} overhead=${passCounts.overhead}`);
+  check('every bounce pass touches y < 0.6 once', passCounts.bounce > 0 && bounceBad === 0, `${bounceBad}/${passCounts.bounce}`);
+  check('shooter faces rim at release (<45 deg, hook <100 deg)', badReleaseAngle === 0, `${badReleaseAngle} (${badReleaseDetail})`);
   check('every miss is rebounded', rebounded === misses, `${rebounded}/${misses}`);
   check('courtStateAt is deterministic for same instant', detOk);
   const rim = finishes.layup + finishes.dunk;
+  const passTot = passCounts.chest + passCounts.bounce + passCounts.overhead || 1;
+  const pPct = (v: number) => `${Math.round((100 * v) / passTot)}%`;
   console.log(`actions: ${finished}/${baskets} baskets show their finish, ${reacted}/${baskets} post-shot reactions, `
     + `${passShown}/${passTrips} passes (${catchShown}/${passTrips} catches), ${hangShown}/${hangs} hangs; `
     + `made: ${finishes.shot} jumpers, ${finishes.layup} layups, ${finishes.dunk} dunks `
     + `(${rim ? Math.round((100 * finishes.dunk) / rim) : 0}% of finishes at the rim)`);
+  console.log(`passes (${passTot}): chest ${pPct(passCounts.chest)} (${passCounts.chest}), `
+    + `bounce ${pPct(passCounts.bounce)} (${passCounts.bounce}), `
+    + `overhead ${pPct(passCounts.overhead)} (${passCounts.overhead})`);
 }
 
 // A timeout mid-quarter must not rewrite points already on the board.

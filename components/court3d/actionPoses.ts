@@ -1,4 +1,4 @@
-import type { ActionVariant, PlayerAction } from '../../services/watchDirector';
+import type { ActionVariant, DribbleHand, PlayerAction } from '../../services/watchDirector';
 
 // Pure procedural action poses for basketball finishes, catches, rim hangs,
 // and post-play reactions. Everything is a deterministic function of
@@ -6,12 +6,13 @@ import type { ActionVariant, PlayerAction } from '../../services/watchDirector';
 // per-frame allocations — so slow-motion and scrubbing backwards in replays
 // stay exact.
 //
-// Coordinate & sign conventions (matching PlayerRig driver space):
-//   +Z = forward (facing), +Y = up, +X = right/shooting hand (hands().right).
+// Coordinate & sign conventions (canonical pose space; PlayerRig mirrors X once
+// when writing driver joints so anatomical right = -X = forward x up):
+//   +Z = forward (facing), +Y = up; R = anatomical right, L = anatomical left.
 //   X rotations: negative swings downward limbs forward/up (-PI = straight up),
 //                positive swings backward (knees bend +X; wrists flex forward +X).
-//   Z rotations: +Z abducts R (+X) arm outward, -Z abducts L (-X) arm outward.
-//   Y rotations: positive rotates a bent forearm toward +X.
+//   Z rotations: +Z abducts R arm/leg outward, -Z abducts L arm/leg outward.
+//   Y rotations: positive rotates a bent forearm toward canonical +X (inward for L, outward for R).
 //   Neck X: negative tilts head up, positive drops chin down.
 
 export interface Pose {
@@ -55,8 +56,12 @@ export interface ActionMeta {
   spineTwist: number;
   /** Extra whole-body yaw offset around Y (rad), e.g. reverse layup turn. */
   bodyYaw: number;
-  /** Local Z body shift in unscaled feet (e.g. rim hang reach, step-back). */
+  /** Local X lateral shift in unscaled feet (crossover weight shift, on-ball sway). */
+  bodyX: number;
+  /** Local Z body shift in unscaled feet (e.g. rim hang reach, step-back, post bumps). */
   bodyZ: number;
+  /** Weight [0,1] of action leg joints overriding base locomotion (1 = full override). */
+  legBlend: number;
   /** Weight [0,1] of pose.headPitch overriding default ball-elevation pitch. */
   headOverride: number;
   /** Free-throw tiptoe rise [0,1]: plantar-flexes feet without jumping. */
@@ -69,7 +74,9 @@ export const createActionMeta = (): ActionMeta => ({
   gather: 0,
   spineTwist: 0,
   bodyYaw: 0,
+  bodyX: 0,
   bodyZ: 0,
+  legBlend: 1,
   headOverride: 0,
   tiptoe: 0,
 });
@@ -148,9 +155,26 @@ const resetPose = (p: Pose, m: ActionMeta) => {
   m.gather = 0;
   m.spineTwist = 0;
   m.bodyYaw = 0;
+  m.bodyX = 0;
   m.bodyZ = 0;
+  m.legBlend = 1;
   m.headOverride = 0;
   m.tiptoe = 0;
+};
+
+/** Mirror a right-handed canonical pose across the sagittal plane (+X <-> -X) in place. */
+const mirrorPose = (p: Pose, m: ActionMeta) => {
+  let tmp = p.hipLx; p.hipLx = p.hipRx; p.hipRx = tmp;
+  tmp = p.kneeL; p.kneeL = p.kneeR; p.kneeR = tmp;
+  tmp = p.hipLz; p.hipLz = -p.hipRz; p.hipRz = -tmp;
+  tmp = p.shLx; p.shLx = p.shRx; p.shRx = tmp;
+  tmp = p.shLz; p.shLz = -p.shRz; p.shRz = -tmp;
+  tmp = p.shLy; p.shLy = -p.shRy; p.shRy = -tmp;
+  tmp = p.elL; p.elL = p.elR; p.elR = tmp;
+  tmp = p.wrL; p.wrL = p.wrR; p.wrR = tmp;
+  m.spineTwist = -m.spineTwist;
+  m.bodyYaw = -m.bodyYaw;
+  m.bodyX = -m.bodyX;
 };
 
 /* ------------------------------------------------------------------ */
@@ -236,21 +260,65 @@ const evalFreeThrow = (t: number, p: Pose, m: ActionMeta) => {
   p.headPitch = lerp(0.24, -0.18, smooth((u - 0.42) / 0.16)) - rel * 0.04;
 };
 
+const evalHook = (t: number, p: Pose, m: ActionMeta) => {
+  // Side-on skyhook: body stays sideways (left shoulder to rim via rotY), right arm
+  // sweeps high overhead while the left arm shields the defender.
+  const gather = hump(t, 0, 0.20) * 0.30;
+  const air = hump(t, 0.14, 0.78);
+  const land = hump(t, 0.74, 0.98);
+  const lift = smooth((t - 0.08) / 0.28);
+  const rel = smooth((t - 0.34) / 0.12);
+
+  m.leap = air * 1.24;
+  m.gather = gather + land * 0.16;
+  m.spineTwist = lerp(0.18, -0.32, lift);
+  m.headOverride = 0.65;
+
+  p.lean = lerp(0.08, -0.06, lift);
+  p.hipRx = -0.22 - 0.68 * air;
+  p.hipLx = -0.16 + 0.18 * air;
+  p.hipLz = -0.10;
+  p.hipRz = 0.10;
+  p.kneeR = 0.28 + 0.88 * air + land * 0.42;
+  p.kneeL = 0.24 + gather * 0.95 + land * 0.46;
+
+  // Shooting arm (R): sweeps out wide then arcs overhead for a soft wrist flick.
+  const sweepOut = hump(t, 0.08, 0.36);
+  p.shRx = lerp(-0.98, -2.86, lift);
+  p.shRz = lerp(0.18, 0.56 * sweepOut - 0.22 * rel, lift);
+  p.shRy = lerp(-0.16, -0.26, rel);
+  p.elR = lerp(-1.42, -0.14, lift);
+  p.wrR = lerp(-0.52, 0.96, rel);
+
+  // Off arm (L): low protective bar toward the rim/defender.
+  p.shLx = lerp(-0.92, -0.78, lift);
+  p.shLz = lerp(0.08, -0.78, lift);
+  p.shLy = 0.18 * (1 - rel);
+  p.elL = lerp(-1.38, -0.92, lift);
+  p.wrL = 0;
+  p.headPitch = -0.14;
+};
+
 const evalJumpShot = (t: number, variant: ActionVariant | undefined, p: Pose, m: ActionMeta) => {
   if (variant === 'free_throw') {
     evalFreeThrow(t, p, m);
     return;
   }
+  if (variant === 'hook') {
+    evalHook(t, p, m);
+    return;
+  }
 
   const isCatch = variant === 'catch_shoot';
   const isStepBack = variant === 'step_back';
+  const isTurnaround = variant === 'turnaround';
   const isPullUp = variant === 'pull_up';
 
-  const gatherEnd = isCatch ? 0.18 : isStepBack ? 0.24 : 0.22;
-  const gatherDepth = isCatch ? 0.18 : isStepBack ? 0.38 : 0.36;
-  const jumpStart = isCatch ? 0.12 : isStepBack ? 0.16 : 0.14;
-  const jumpEnd = isCatch ? 0.74 : isStepBack ? 0.80 : 0.78;
-  const peakLeap = isCatch ? 1.28 : isStepBack ? 1.38 : 1.46;
+  const gatherEnd = isCatch ? 0.18 : isStepBack || isTurnaround ? 0.24 : 0.22;
+  const gatherDepth = isCatch ? 0.18 : isStepBack ? 0.38 : isTurnaround ? 0.32 : 0.36;
+  const jumpStart = isCatch ? 0.12 : isStepBack || isTurnaround ? 0.16 : 0.14;
+  const jumpEnd = isCatch ? 0.74 : isStepBack || isTurnaround ? 0.80 : 0.78;
+  const peakLeap = isCatch ? 1.28 : isTurnaround ? 1.32 : isStepBack ? 1.38 : 1.46;
 
   const gather = hump(t, 0, gatherEnd) * gatherDepth;
   const air = hump(t, jumpStart, jumpEnd);
@@ -262,15 +330,15 @@ const evalJumpShot = (t: number, variant: ActionVariant | undefined, p: Pose, m:
   m.gather = gather + land * 0.16;
   m.spineTwist = -0.10;
 
-  if (isStepBack) {
+  if (isStepBack || isTurnaround) {
     const fade = hump(t, 0.14, 0.82);
-    m.bodyZ = -0.26 * fade;
-    p.lean = 0.06 * (1 - fade) - 0.20 * fade;
-    // Front leg kicks lightly forward in the air on a step-back fade.
-    p.hipRx = -0.18 - fade * 0.46;
+    m.bodyZ = (isTurnaround ? -0.20 : -0.26) * fade;
+    p.lean = 0.06 * (1 - fade) - (isTurnaround ? 0.18 : 0.20) * fade;
+    // Slight fadeaway drift with balanced lead-leg kick.
+    p.hipRx = -0.18 - fade * (isTurnaround ? 0.34 : 0.46);
     p.hipLx = -0.18 + fade * 0.08;
-    p.kneeR = 0.24 + gather * 1.15 - fade * 0.08 + land * 0.46;
-    p.kneeL = 0.24 + gather * 1.15 + fade * 0.18 + land * 0.46;
+    p.kneeR = 0.24 + gather * 1.15 - fade * 0.06 + land * 0.46;
+    p.kneeL = 0.24 + gather * 1.15 + fade * 0.16 + land * 0.46;
   } else if (isPullUp) {
     // Braking gather step on the lead leg while keeping the torso upright.
     const brake = hump(t, 0, 0.22);
@@ -386,7 +454,8 @@ const evalLayup = (t: number, variant: ActionVariant | undefined, p: Pose, m: Ac
     return;
   }
 
-  // Standard right or mirrored left layup: opposite knee drives high with the finishing hand.
+  // Standard right or mirrored left layup: opposite leg plants/pushes off (left leg on right layup),
+  // while the same-side knee drives up with the finishing hand.
   const isLeft = variant === 'left';
   const gather = hump(t, 0, 0.22) * 0.34;
   const air = hump(t, 0.16, 0.86);
@@ -416,13 +485,13 @@ const evalLayup = (t: number, variant: ActionVariant | undefined, p: Pose, m: Ac
   const offEl = lerp(-1.42, -0.78, up);
 
   if (isLeft) {
-    p.hipRx = driveHip; p.hipLx = plantHip;
-    p.kneeR = driveKnee; p.kneeL = plantKnee;
+    p.hipLx = driveHip; p.hipRx = plantHip;
+    p.kneeL = driveKnee; p.kneeR = plantKnee;
     p.shLx = finShX; p.shLz = -finShZ; p.shLy = -finShY; p.elL = finEl; p.wrL = finWr;
     p.shRx = offShX; p.shRz = -offShZ; p.shRy = -offShY; p.elR = offEl; p.wrR = 0;
   } else {
-    p.hipLx = driveHip; p.hipRx = plantHip;
-    p.kneeL = driveKnee; p.kneeR = plantKnee;
+    p.hipRx = driveHip; p.hipLx = plantHip;
+    p.kneeR = driveKnee; p.kneeL = plantKnee;
     p.shRx = finShX; p.shRz = finShZ; p.shRy = finShY; p.elR = finEl; p.wrR = finWr;
     p.shLx = offShX; p.shLz = offShZ; p.shLy = offShY; p.elL = offEl; p.wrL = 0;
   }
@@ -593,10 +662,79 @@ const evalHang = (
   p.headPitch = -0.18 * (1 - drop);
 };
 
-const evalCatch = (t: number, p: Pose, m: ActionMeta) => {
-  // 0..0.65: hands reach out at chest height, fingers up; 0.65..1: elbows absorb the catch.
+const evalCatch = (t: number, variant: ActionVariant | undefined, p: Pose, m: ActionMeta) => {
+  // 0..0.65: hands reach out toward the pass; 0.65..1: elbows absorb the catch.
   const reach = smooth(t / 0.35);
   const cushion = smooth((t - 0.62) / 0.38);
+
+  if (variant === 'post') {
+    // Low-block entry reception: wide seal stance, inside arm sealing back, target hand high.
+    m.gather = 0.26 + cushion * 0.06;
+    m.spineTwist = 0.26;
+    p.lean = 0.12;
+    p.hipLx = -0.44 - cushion * 0.08;
+    p.hipRx = p.hipLx;
+    p.hipLz = -0.24;
+    p.hipRz = 0.24;
+    p.kneeL = 0.72 + cushion * 0.12;
+    p.kneeR = p.kneeL;
+
+    p.shLx = 0.16;
+    p.shLz = -0.58;
+    p.shLy = 0.28;
+    p.elL = -1.28;
+    p.wrL = 0;
+
+    p.shRx = lerp(-1.86, -2.02, reach) + cushion * 0.76;
+    p.shRz = lerp(0.24, 0.18, reach);
+    p.elR = lerp(-0.32, -0.18, reach) - cushion * 1.06;
+    p.wrR = lerp(-0.62, -0.78, reach) + cushion * 0.44;
+    return;
+  }
+
+  if (variant === 'low') {
+    // Receiving a bounce pass at waist/knee height.
+    m.gather = 0.30 + cushion * 0.08;
+    p.lean = 0.26;
+    p.hipLx = -0.46 - cushion * 0.08;
+    p.hipRx = p.hipLx;
+    p.hipLz = -0.18;
+    p.hipRz = 0.18;
+    p.kneeL = 0.72 + cushion * 0.14;
+    p.kneeR = p.kneeL;
+
+    p.shRx = lerp(-0.90, -1.10, reach) + cushion * 0.32;
+    p.shLx = p.shRx;
+    p.shRz = lerp(0.18, 0.14, reach);
+    p.shLz = -p.shRz;
+    p.elR = lerp(-0.56, -0.22, reach) - cushion * 1.02;
+    p.elL = p.elR;
+    p.wrR = lerp(-0.34, -0.48, reach) + cushion * 0.42;
+    p.wrL = p.wrR;
+    return;
+  }
+
+  if (variant === 'high') {
+    // Plucking an overhead/skip pass above the shoulders.
+    m.gather = 0.06 + cushion * 0.10;
+    p.lean = -0.06 + cushion * 0.10;
+    p.hipLx = -0.16 - cushion * 0.08;
+    p.hipRx = p.hipLx;
+    p.hipLz = -0.12;
+    p.hipRz = 0.12;
+    p.kneeL = 0.24 + cushion * 0.18;
+    p.kneeR = p.kneeL;
+
+    p.shRx = lerp(-1.98, -2.36, reach) + cushion * 0.78;
+    p.shLx = p.shRx;
+    p.shRz = lerp(0.14, 0.10, reach);
+    p.shLz = -p.shRz;
+    p.elR = lerp(-0.46, -0.18, reach) - cushion * 1.02;
+    p.elL = p.elR;
+    p.wrR = lerp(-0.68, -0.82, reach) + cushion * 0.44;
+    p.wrL = p.wrR;
+    return;
+  }
 
   m.gather = 0.16 + cushion * 0.08;
   p.lean = 0.14;
@@ -617,6 +755,384 @@ const evalCatch = (t: number, p: Pose, m: ActionMeta) => {
   p.wrR = lerp(-0.62, -0.82, reach) + cushion * 0.46;
   p.wrL = p.wrR;
   // headOverride = 0 so PlayerRig keeps tracking the incoming ball.
+};
+
+const evalDribble = (
+  t: number,
+  variant: ActionVariant | undefined,
+  hand: DribbleHand | undefined,
+  dribPhase: number,
+  p: Pose,
+  m: ActionMeta,
+): boolean => {
+  if (!variant || variant === 'normal') return false;
+  const isLeft = hand === 'left';
+  const dribBeat = Math.cos(2 * Math.PI * dribPhase);
+
+  if (variant === 'protect') {
+    // Sideways body shielding the ball: +bodyYaw puts the left shield shoulder toward the defender
+    // and keeps the right-hand dribble beside/behind the hip (-0.6..0.3 ft forward in hoop frame).
+    m.active = true;
+    m.legBlend = 0.45;
+    m.gather = 0.24;
+    m.bodyYaw = 0.72;
+    m.spineTwist = 0.16;
+    p.lean = 0.16;
+    p.hipLx = -0.44; p.hipRx = -0.40;
+    p.hipLz = -0.22; p.hipRz = 0.22;
+    p.kneeL = 0.76; p.kneeR = 0.72;
+    // Dribbling arm tucked at the side/hip so palm stays close to body.
+    p.shRx = 0.28 - dribBeat * 0.08;
+    p.shRz = 0.34;
+    p.elR = -1.10 - dribBeat * 0.24;
+    p.wrR = 0.14 - dribBeat * 0.24;
+    // Free arm bent ~90 deg at chest height with elbow close to torso (<1.3 ft forward).
+    p.shLx = 0.26;
+    p.shLz = -0.20;
+    p.shLy = 0.68;
+    p.elL = -1.74;
+    p.wrL = -0.15;
+    if (isLeft) mirrorPose(p, m);
+    return true;
+  }
+
+  if (variant === 'cross') {
+    // Canonical: crosses low in front from left hand -> right hand (mirrored for hand === 'left').
+    // Upper arms stay beside the ribs so palms and ball remain <= 1.35 ft in front of the body.
+    const dip = hump(t, 0.10, 0.88);
+    const shift = smooth((t - 0.18) / 0.62);
+    const pushL = hump(t, 0.10, 0.56);
+    const catchR = hump(t, 0.44, 0.90);
+
+    m.active = true;
+    m.legBlend = 0.75;
+    m.gather = 0.18 + dip * 0.20;
+    m.bodyX = lerp(-0.18, 0.22, shift) * dip;
+    m.spineTwist = lerp(0.24, -0.24, shift);
+    p.lean = 0.16 + dip * 0.06;
+    p.hipLx = -0.40 - dip * 0.18;
+    p.hipRx = -0.40 - dip * 0.18;
+    p.hipLz = -0.24; p.hipRz = 0.24;
+    p.kneeL = 0.66 + dip * 0.32;
+    p.kneeR = 0.66 + dip * 0.32;
+
+    p.shLx = lerp(0.32, 0.28, shift) - pushL * 0.08;
+    p.shLz = lerp(-0.34, -0.20, shift) + pushL * 0.38;
+    p.shLy = lerp(0.10, 0.58, shift) + pushL * 0.38;
+    p.elL = lerp(-1.05, -1.68, shift) + pushL * 0.22;
+    p.wrL = pushL * 0.45;
+
+    p.shRx = lerp(0.28, 0.28, shift) - catchR * 0.08;
+    p.shRz = lerp(0.20, 0.34, shift) - catchR * 0.28;
+    p.shRy = lerp(-0.58, 0, shift) - catchR * 0.36;
+    p.elR = lerp(-1.68, -1.12, shift) + catchR * 0.26;
+    p.wrR = -catchR * 0.28;
+    if (isLeft) mirrorPose(p, m);
+    return true;
+  }
+
+  if (variant === 'between') {
+    // Canonical: grounded split stance (both feet flat on floor) with right leg stepped forward,
+    // elbows tucked beside hips so the ball bounces between the two feet (0..0.3 ft forward).
+    const split = hump(t, 0.08, 0.92);
+    const shift = smooth((t - 0.20) / 0.60);
+    const pushL = hump(t, 0.10, 0.56);
+    const catchR = hump(t, 0.44, 0.90);
+
+    m.active = true;
+    m.legBlend = 1.0;
+    m.gather = 0.18 + split * 0.14;
+    m.bodyX = lerp(-0.12, 0.18, shift) * split;
+    m.spineTwist = lerp(0.28, -0.22, shift);
+    p.lean = 0.16 + split * 0.08;
+    // Matched leg vertical heights (front -0.58/0.68 vs back +0.40/0.08) keep both soles on the floor.
+    p.hipRx = lerp(-0.22, -0.58, split);
+    p.hipLx = lerp(-0.22, 0.40, split);
+    p.hipLz = -0.22; p.hipRz = 0.20;
+    p.kneeR = lerp(0.44, 0.68, split);
+    p.kneeL = lerp(0.44, 0.08, split);
+
+    p.shLx = lerp(0.32, 0.28, shift) + pushL * 0.04;
+    p.shLz = lerp(-0.34, -0.20, shift) + pushL * 0.32;
+    p.shLy = lerp(0.10, 0.58, shift) + pushL * 0.44;
+    p.elL = lerp(-1.05, -1.68, shift) + pushL * 0.36;
+    p.wrL = pushL * 0.48;
+
+    p.shRx = lerp(0.28, 0.28, shift) + catchR * 0.04;
+    p.shRz = lerp(0.20, 0.34, shift) - catchR * 0.26;
+    p.shRy = lerp(-0.58, 0, shift) - catchR * 0.38;
+    p.elR = lerp(-1.68, -1.08, shift) + catchR * 0.34;
+    p.wrR = -catchR * 0.30;
+    if (isLeft) mirrorPose(p, m);
+    return true;
+  }
+
+  if (variant === 'hesi') {
+    // Rises upright and floats the ball beside the hip to sell a pull-up, then drops low and explodes.
+    const rise = hump(t, 0.14, 0.62);
+    const burst = smooth((t - 0.64) / 0.26);
+
+    m.active = true;
+    m.legBlend = 0.85;
+    m.gather = lerp(0.16, 0.02, rise) + burst * 0.24;
+    m.bodyZ = burst * 0.12;
+    m.spineTwist = lerp(-0.14, -0.06, rise) - burst * 0.10;
+    m.headOverride = rise * 0.70;
+    p.lean = lerp(0.14, -0.02, rise) + burst * 0.12;
+    p.hipLx = lerp(-0.28, -0.10, rise) - burst * 0.34;
+    p.hipRx = lerp(-0.28, -0.10, rise) - burst * 0.14;
+    p.hipLz = -0.14; p.hipRz = 0.14;
+    p.kneeL = lerp(0.46, 0.16, rise) + burst * 0.52;
+    p.kneeR = lerp(0.46, 0.16, rise) + burst * 0.42;
+
+    p.shRx = lerp(0.26 - dribBeat * 0.08, -0.04, rise) + burst * 0.06;
+    p.shRz = lerp(0.34, 0.30, rise);
+    p.elR = lerp(-1.14 - dribBeat * 0.24, -1.48, rise) + burst * 0.10;
+    p.wrR = lerp(0.14 - dribBeat * 0.24, -0.40, rise) + burst * 0.24;
+
+    p.shLx = lerp(0.28, 0.06, rise);
+    p.shLz = -0.20;
+    p.shLy = 0.58;
+    p.elL = lerp(-1.74, -1.60, rise);
+    p.headPitch = -0.16 * rise;
+    if (isLeft) mirrorPose(p, m);
+    return true;
+  }
+
+  return false;
+};
+
+const evalPost = (t: number, hand: DribbleHand | undefined, dribPhase: number, p: Pose, m: ActionMeta) => {
+  // Back-to-rim low-post backdown: deep wide base, two timed hip bumps, outside low dribble, inside bar arm.
+  const dribBeat = Math.cos(2 * Math.PI * dribPhase);
+  const bumpPulse = hump(t, 0.14, 0.34) + hump(t, 0.54, 0.74);
+  const prep = smooth((t - 0.82) / 0.18);
+
+  m.active = true;
+  m.gather = 0.36 - prep * 0.08;
+  m.bodyZ = (-0.34 - 0.22 * bumpPulse) * (1 - prep * 0.6);
+  m.spineTwist = lerp(-0.16, 0, prep);
+  p.lean = lerp(-0.08 - 0.10 * bumpPulse, 0.02, prep);
+  p.hipLx = -0.58; p.hipRx = -0.58;
+  p.hipLz = -0.28; p.hipRz = 0.28;
+  p.kneeL = 0.92; p.kneeR = 0.92;
+
+  p.shRx = lerp(-0.46 - dribBeat * 0.12, -1.05, prep);
+  p.shRz = lerp(0.32, -0.06, prep);
+  p.elR = lerp(-0.92 - dribBeat * 0.28, -1.42, prep);
+  p.wrR = lerp(0.14 - dribBeat * 0.24, -0.45, prep);
+
+  p.shLx = lerp(0.20, -1.02, prep);
+  p.shLz = lerp(-0.66, 0.06, prep);
+  p.shLy = lerp(0.32, 0.14, prep);
+  p.elL = lerp(-1.38, -1.40, prep);
+  p.wrL = 0;
+
+  if (hand === 'left') mirrorPose(p, m);
+};
+
+const evalPostD = (t: number, hand: DribbleHand | undefined, p: Pose, m: ActionMeta) => {
+  // Post defender: chest on the attacker's back, forearm bar + high hand, yielding half a step on each bump.
+  const yieldShift = 0.36 * smooth((t - 0.20) / 0.14) + 0.36 * smooth((t - 0.60) / 0.14);
+  const recoil = hump(t, 0.18, 0.36) + hump(t, 0.58, 0.76);
+
+  m.active = true;
+  m.gather = 0.30;
+  m.bodyZ = 0.62 - yieldShift;
+  p.lean = 0.24 - 0.06 * recoil;
+  p.hipLx = -0.52; p.hipRx = -0.52;
+  p.hipLz = -0.24; p.hipRz = 0.24;
+  p.kneeL = 0.84; p.kneeR = 0.84;
+
+  // High active hand on L (matches contest's high L arm to avoid arm-swap jerk), forearm bar on R.
+  p.shLx = -2.38; p.shLz = -0.24; p.elL = -0.30; p.wrL = -0.18;
+  p.shRx = -0.88; p.shRz = 0.18; p.shRy = -0.36; p.elR = -1.38; p.wrR = 0;
+
+  if (hand === 'left') mirrorPose(p, m);
+};
+
+const evalPass = (t: number, variant: ActionVariant | undefined, p: Pose, m: ActionMeta) => {
+  // Load [0..0.14], push [0.14..0.42], hold follow-through [0.42..0.82], ease [0.82..1].
+  const ext = smooth((t - 0.12) / 0.28) * (1 - 0.30 * smooth((t - 0.82) / 0.18));
+  const snap = smooth((t - 0.26) / 0.18) * (1 - 0.32 * smooth((t - 0.82) / 0.18));
+
+  m.active = true;
+  m.headOverride = 0.90;
+
+  if (variant === 'bounce') {
+    m.gather = 0.18 + 0.24 * ext;
+    m.bodyZ = 0.22 * ext;
+    p.lean = 0.16 + 0.18 * ext;
+    p.hipRx = -0.34 - 0.44 * ext;
+    p.hipLx = -0.26 + 0.22 * ext;
+    p.hipLz = -0.16; p.hipRz = 0.16;
+    p.kneeR = 0.56 + 0.36 * ext;
+    p.kneeL = 0.52 + 0.24 * ext;
+    p.shRx = lerp(-0.88, -1.04, ext);
+    p.shLx = p.shRx;
+    p.shRz = lerp(0.14, 0.26, ext);
+    p.shLz = -p.shRz;
+    p.elR = lerp(-1.66, -0.16, ext);
+    p.elL = p.elR;
+    p.wrR = lerp(-0.30, 0.96, snap);
+    p.wrL = p.wrR;
+    p.headPitch = 0.16;
+    return;
+  }
+
+  if (variant === 'overhead') {
+    m.gather = 0.08;
+    m.bodyZ = 0.16 * ext;
+    p.lean = lerp(-0.08, 0.12, ext);
+    p.hipRx = -0.18 - 0.32 * ext;
+    p.hipLx = -0.14 + 0.18 * ext;
+    p.hipLz = -0.12; p.hipRz = 0.12;
+    p.kneeR = 0.26 + 0.20 * ext;
+    p.kneeL = 0.24;
+    p.shRx = lerp(-2.92, -2.14, ext);
+    p.shLx = p.shRx;
+    p.shRz = lerp(-0.04, 0.08, ext);
+    p.shLz = -p.shRz;
+    p.elR = lerp(-1.18, -0.16, ext);
+    p.elL = p.elR;
+    p.wrR = lerp(-0.58, 1.18, snap);
+    p.wrL = p.wrR;
+    p.headPitch = -0.10;
+    return;
+  }
+
+  // 'chest' pass: crisp step forward and horizontal two-hand push.
+  m.gather = 0.14 + 0.08 * ext;
+  m.bodyZ = 0.26 * ext;
+  p.lean = 0.08 + 0.12 * ext;
+  p.hipRx = -0.24 - 0.46 * ext;
+  p.hipLx = -0.16 + 0.32 * ext;
+  p.hipLz = -0.14; p.hipRz = 0.14;
+  p.kneeR = 0.38 + 0.28 * ext;
+  p.kneeL = 0.34;
+  p.shRx = lerp(-1.04, -1.56, ext);
+  p.shLx = p.shRx;
+  p.shRz = lerp(0.14, 0.26, ext);
+  p.shLz = -p.shRz;
+  p.elR = lerp(-1.74, -0.14, ext);
+  p.elL = p.elR;
+  p.wrR = lerp(-0.32, 0.88, snap);
+  p.wrL = p.wrR;
+  p.headPitch = -0.04;
+};
+
+const evalCloseout = (t: number, p: Pose, m: ActionMeta) => {
+  // Short run-out early, then choppy stutter steps with contest hand rising cleanly into `contest`.
+  const chopW = smooth((t - 0.52) / 0.24);
+  const armUp = smooth((t - 0.25) / 0.65);
+  const chop = Math.sin(t * Math.PI * 14) * chopW;
+
+  m.active = true;
+  m.legBlend = 0.40 + 0.48 * chopW;
+  m.gather = 0.16 + 0.18 * chopW;
+  m.spineTwist = 0.14 * armUp;
+
+  p.lean = lerp(0.18, 0.06, chopW);
+  p.hipLx = -0.34 - chop * 0.18;
+  p.hipRx = -0.34 + chop * 0.18;
+  p.hipLz = -0.16 - 0.06 * chopW;
+  p.hipRz = 0.16 + 0.06 * chopW;
+  p.kneeL = 0.56 + Math.max(0, chop) * 0.24 + 0.16 * chopW;
+  p.kneeR = 0.56 + Math.max(0, -chop) * 0.24 + 0.16 * chopW;
+
+  // Ends at shLx=-2.88, elL=-0.14 so the transition to contest(0.4) at release is seamless.
+  p.shLx = lerp(-0.78, -2.88, armUp);
+  p.shLz = -0.14;
+  p.elL = lerp(-0.84, -0.14, armUp);
+  p.shRx = -0.58;
+  p.shRz = 0.56;
+  p.elR = -0.58;
+};
+
+const evalOnBall = (
+  t: number,
+  variant: ActionVariant | undefined,
+  hand: DribbleHand | undefined,
+  time: number,
+  p: Pose,
+  m: ActionMeta,
+) => {
+  // Low lateral slide stance: one hand digging on the ball line, the other in the passing lane.
+  // Canonical: handler ends with ball in 'right' (which sits on the defender's LEFT -X side).
+  const isSwitch = variant === 'cross' || variant === 'between';
+  const bite = isSwitch ? hump(t, 0.28, 0.72) * (variant === 'cross' ? 1.0 : 0.65) : 0;
+  const recover = isSwitch ? smooth((t - 0.62) / 0.32) : 1;
+  const slide = Math.sin(time * 9) * 0.06;
+
+  m.active = true;
+  m.legBlend = 0.50;
+  m.gather = 0.34;
+  // On a crossover, defender reacts with ~0.15s delay and sways to the wrong (+X) side before recovering.
+  m.bodyX = isSwitch ? 0.44 * bite - 0.18 * recover : slide;
+  m.spineTwist = isSwitch ? lerp(-0.20, 0.20, recover) - 0.18 * bite : 0.16;
+
+  p.lean = 0.24;
+  p.hipLx = -0.54; p.hipRx = -0.54;
+  p.hipLz = -0.26; p.hipRz = 0.26;
+  p.kneeL = 0.86; p.kneeR = 0.86;
+
+  // Dig hand (on ball line) vs passing-lane hand, switching after the delayed reaction.
+  p.shLx = lerp(-1.42, -0.82, recover);
+  p.shLz = lerp(-0.82, -0.44, recover);
+  p.elL = lerp(-0.36, -0.78, recover);
+  p.shRx = lerp(-0.82, -1.42, recover);
+  p.shRz = lerp(0.44, 0.82, recover);
+  p.elR = lerp(-0.78, -0.36, recover);
+
+  if (hand === 'left') mirrorPose(p, m);
+};
+
+const evalHelp = (hand: DribbleHand | undefined, p: Pose, m: ActionMeta) => {
+  // Open sideways "pistol" stance: one arm pointing at the ball, the other pointing at his man.
+  // Canonical: ball on defender's RIGHT (+X), man on defender's LEFT (-X).
+  m.active = true;
+  m.legBlend = 0.45;
+  m.gather = 0.24;
+  m.spineTwist = -0.18;
+  p.lean = 0.16;
+  p.hipLx = -0.40; p.hipRx = -0.40;
+  p.hipLz = -0.22; p.hipRz = 0.22;
+  p.kneeL = 0.68; p.kneeR = 0.68;
+
+  p.shRx = -1.36; p.shRz = 0.66; p.elR = -0.20;
+  p.shLx = -0.84; p.shLz = -1.04; p.elL = -0.22;
+
+  if (hand === 'left') mirrorPose(p, m);
+};
+
+const evalBoxOut = (t: number, variant: ActionVariant | undefined, time: number, p: Pose, m: ActionMeta) => {
+  // Lively low seal: choppy footwork, two backward hip bumps, wide ~100 deg bent arms, eyes on ball.
+  const w = variant === 'relax' ? 1 - smooth(t) : smooth(t / 0.22);
+  const active = variant === 'relax' ? 0 : w;
+  const step = active * (t >= 0.999 ? Math.sin(time * 8) * 0.55 : Math.sin(t * Math.PI * 6));
+  const bump = active * (hump(t, 0.12, 0.42) + hump(t, 0.52, 0.84));
+
+  m.active = true;
+  m.gather = 0.30 * w;
+  m.bodyX = step * 0.09;
+  m.bodyZ = (-0.16 - 0.18 * bump) * w;
+  p.lean = (0.20 + 0.08 * bump) * w;
+  p.hipLx = lerp(-0.14, -0.50, w) - step * 0.14;
+  p.hipRx = lerp(-0.14, -0.50, w) + step * 0.14;
+  p.hipLz = lerp(-0.08, -0.28, w);
+  p.hipRz = -p.hipLz;
+  p.kneeL = lerp(0.24, 0.80, w) + Math.max(0, step) * 0.20;
+  p.kneeR = lerp(0.24, 0.80, w) + Math.max(0, -step) * 0.20;
+  p.shLx = lerp(-0.22, -0.58, w);
+  p.shRx = p.shLx;
+  p.shLz = lerp(-0.14, -0.96, w) - 0.08 * bump;
+  p.shRz = -p.shLz;
+  // Elbows bent ~100 deg instead of stiff straight arms.
+  p.elL = lerp(-0.35, -1.72, w);
+  p.elR = p.elL;
+  p.wrL = -0.20 * w;
+  p.wrR = p.wrL;
+  // headOverride stays 0 so PlayerRig tracks the ball in the air.
 };
 
 const evalCelebrate = (t: number, variant: ActionVariant | undefined, p: Pose, m: ActionMeta) => {
@@ -796,6 +1312,9 @@ export const evalActionPose = (
   rimDist: number | undefined,
   out: Pose,
   meta: ActionMeta,
+  hand?: DribbleHand,
+  dribPhase = 0,
+  time = 0,
 ): void => {
   resetPose(out, meta);
   const ct = clamp01(t);
@@ -818,9 +1337,33 @@ export const evalActionPose = (
       meta.active = true;
       evalHang(ct, bodyScale, reachFt, dRim, out, meta);
       return;
+    case 'dribble':
+      evalDribble(ct, variant, hand, dribPhase, out, meta);
+      return;
+    case 'post':
+      evalPost(ct, hand, dribPhase, out, meta);
+      return;
+    case 'post_d':
+      evalPostD(ct, hand, out, meta);
+      return;
+    case 'pass':
+      evalPass(ct, variant, out, meta);
+      return;
     case 'catch':
       meta.active = true;
-      evalCatch(ct, out, meta);
+      evalCatch(ct, variant, out, meta);
+      return;
+    case 'closeout':
+      evalCloseout(ct, out, meta);
+      return;
+    case 'on_ball':
+      evalOnBall(ct, variant, hand, time, out, meta);
+      return;
+    case 'help':
+      evalHelp(hand, out, meta);
+      return;
+    case 'box_out':
+      evalBoxOut(ct, variant, time, out, meta);
       return;
     case 'celebrate':
       meta.active = true;
@@ -830,16 +1373,20 @@ export const evalActionPose = (
       meta.active = true;
       evalDejected(ct, variant, out, meta);
       return;
-    case 'contest':
+    case 'contest': {
       meta.active = true;
       meta.leap = hump(ct, 0.3, 0.72) * LEAP_CONTEST;
       meta.spineTwist = 0.16;
       out.lean = 0.02;
       out.hipLx = -0.22; out.hipRx = -0.22; out.hipLz = -0.14; out.hipRz = 0.14;
       out.kneeL = 0.36 + (1 - hump(ct, 0.3, 0.72)) * 0.42; out.kneeR = out.kneeL;
-      out.shLx = -3.02 * clamp01(ct / 0.34); out.shLz = -0.12; out.elL = -0.10;
+      // Start already raised with a bent elbow so post_d -> contest never sweeps horizontally
+      // through the shooter's face; reaches the exact same ct >= 0.34 pose (closeout splice at 0.4).
+      const up = clamp01(ct / 0.34);
+      out.shLx = lerp(-2.22, -3.02, up); out.shLz = -0.12; out.elL = lerp(-0.82, -0.10, up);
       out.shRx = -0.55; out.shRz = 0.58; out.elR = -0.55;
       return;
+    }
     case 'screen':
       meta.active = true;
       out.lean = 0.12;
@@ -849,16 +1396,20 @@ export const evalActionPose = (
       out.elL = -1.78; out.elR = -1.78;
       return;
     case 'rebound': {
+      // Starts from the box-out crouch and bent wide arms so box_out -> rebound stays smooth.
       meta.active = true;
-      const gather = hump(ct, 0, 0.3) * 0.62;
-      const reach = clamp01((ct - 0.15) / 0.3);
+      const load = smooth(ct / 0.22) * (1 - smooth((ct - 0.22) / 0.22));
+      const gather = 0.30 * (1 - smooth((ct - 0.14) / 0.24)) + load * 0.42;
+      const reach = smooth((ct - 0.06) / 0.40);
       meta.gather = gather;
       meta.leap = hump(ct, 0.2, 1) * LEAP_REBOUND;
-      out.lean = -0.05;
-      out.hipLx = -0.32; out.hipRx = -0.32; out.hipLz = -0.12; out.hipRz = 0.12;
-      out.kneeL = 0.32 + gather * 1.52 + reach * 0.32; out.kneeR = out.kneeL;
-      out.shLx = -2.96 * reach; out.shRx = -2.96 * reach; out.shLz = -0.18; out.shRz = 0.18;
-      out.elL = -0.14; out.elR = -0.14;
+      out.lean = lerp(0.18, -0.05, reach);
+      out.hipLx = lerp(-0.50, -0.32, reach); out.hipRx = out.hipLx;
+      out.hipLz = lerp(-0.24, -0.12, reach); out.hipRz = -out.hipLz;
+      out.kneeL = lerp(0.80, 0.58, reach) + load * 0.52; out.kneeR = out.kneeL;
+      out.shLx = lerp(-0.62, -2.96, reach); out.shRx = out.shLx;
+      out.shLz = lerp(-0.76, -0.18, reach); out.shRz = -out.shLz;
+      out.elL = lerp(-1.10, -0.14, reach); out.elR = out.elL;
       out.wrL = -0.30 * reach; out.wrR = -0.30 * reach;
       return;
     }
