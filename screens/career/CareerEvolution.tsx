@@ -958,7 +958,7 @@ const CareerEvolution: React.FC<{
   };
 
   /* ---------------------------------------------------------------- */
-  /* Layout Deitado (832x384 e 740x360): SEM rolar nas 3 abas         */
+  /* Layout Deitado (832x384 e 740x360): rola quando nao cabe         */
   /* ---------------------------------------------------------------- */
   if (landscape) {
     return (
@@ -982,11 +982,11 @@ const CareerEvolution: React.FC<{
             {renderDetailPanel(true)}
           </View>
         ) : subTab === 'attributes' ? (
-          <View
-            style={{
-              flex: 1,
-              minHeight: 0,
-              minWidth: 0,
+          <ScrollView
+            style={{ flex: 1, minHeight: 0 }}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{
+              flexGrow: 1,
               gap: 7,
               paddingTop: 6,
               paddingBottom: Math.max(8, insets.bottom),
@@ -995,7 +995,7 @@ const CareerEvolution: React.FC<{
             }}
           >
             {renderAttrSummary(true)}
-            <View style={{ flex: 1, minHeight: 0, flexDirection: 'row', gap: 10 }}>
+            <View style={{ flexGrow: 1, flexDirection: 'row', gap: 10 }}>
               <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
                 {LEFT_ATTRS.map((k) => renderAttrRow(k, true))}
               </View>
@@ -1029,13 +1029,13 @@ const CareerEvolution: React.FC<{
                 </View>
               </View>
             </View>
-          </View>
+          </ScrollView>
         ) : (
-          <View
-            style={{
-              flex: 1,
-              minHeight: 0,
-              minWidth: 0,
+          <ScrollView
+            style={{ flex: 1, minHeight: 0 }}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{
+              flexGrow: 1,
               gap: 7,
               paddingTop: 6,
               paddingBottom: Math.max(8, insets.bottom),
@@ -1044,7 +1044,7 @@ const CareerEvolution: React.FC<{
             }}
           >
             {renderTrainingStatus(true)}
-            <View style={{ flex: 1, minHeight: 0, flexDirection: 'row', gap: 10 }}>
+            <View style={{ flexGrow: 1, flexDirection: 'row', gap: 10 }}>
               <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
                 {focuses.slice(0, 3).map((item) => renderFocusCard(item, true))}
               </View>
@@ -1073,7 +1073,7 @@ const CareerEvolution: React.FC<{
                 </View>
               </View>
             </View>
-          </View>
+          </ScrollView>
         )}
       </View>
     );
